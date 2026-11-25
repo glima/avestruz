@@ -124,6 +124,8 @@ pub enum Message {
     GoToBookmarks,
     /// `s` was pressed there: show a page to search on
     GoToSearch,
+    /// `c` was pressed there: write a new note
+    GoToComposer,
     /// `n` was pressed there: show what the account is told of
     GoToNotifications,
     /// `?` was pressed there: show what the keys do

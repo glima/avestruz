@@ -13,6 +13,7 @@
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
 //! | `h`, Backspace | Back: what the arrow at the top left of the view does |
 //! | Backspace | Out of the composer too, where `h` is a letter: with something written, it asks first whether to keep it as a draft (see [`crate::handlers::compose`]) |
+//! | `c` | Write a new note, as the pencil above the feed does |
 //! | `r` | Reply to the marked note, as the arrow under it does |
 //! | `R` | Offer the ways to pass the marked note on, as its repost action does: see below |
 //! | `z` | Zap the marked note, as the bolt under it does |
@@ -437,6 +438,16 @@ impl AppModel {
             }
             None => Task::none(),
         }
+    }
+
+    /// `c` was pressed: write a new note, as the pencil above the feed
+    /// does, from whichever list is on show, with what was written to one
+    /// and not published. Not by an account that can't publish.
+    pub fn handle_go_to_composer(&mut self) -> Task<cosmic::Action<Message>> {
+        if !self.keys_go_elsewhere() {
+            return Task::none();
+        }
+        self.handle_compose_note()
     }
 
     /// `r` was pressed: reply to the note the keyboard is at, as the

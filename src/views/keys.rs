@@ -81,6 +81,7 @@ impl AppModel {
                 (&["l", "Enter"], fl!("keys-open")),
                 (&["h", "Backspace"], fl!("keys-go-back")),
                 (&["."], fl!("keys-new")),
+                (&["c"], fl!("keys-compose")),
                 (&["B"], fl!("keys-bookmarks")),
                 (&["s"], fl!("keys-search")),
                 (&["n"], fl!("keys-notifications")),

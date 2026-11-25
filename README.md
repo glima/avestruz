@@ -68,6 +68,7 @@ Early. What works today:
   | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
   | `h` or Backspace | Back, as the arrow at the top left does: out of a thread, a profile, the settings |
   | Backspace | Out of the composer too: at once with nothing written, and with something written only after asking whether to keep it as a draft (Enter), discard it (Backspace again) or go on writing (Escape). In the text it rubs out as it does anywhere, and leaves once there is nothing left to rub out and it has been let go |
+  | `c` | Write a new note |
   | `r` | Reply to the marked note |
   | `R` | Repost or quote the marked note: its menu opens, the arrows up and down choose which, and Enter does it |
   | `z` | Zap the marked note |
