@@ -370,3 +370,118 @@ emoji-font-setup:
 # Uninstalls installed files
 uninstall:
     rm -f {{ bin-dst }} {{ desktop-dst }} {{ metainfo-dst }} {{ icon-dst }} {{ icon-symbolic-dst }} {{ icon-scalable-symbolic-dst }}
+
+# What the repository is called where it is mirrored on Nostr (NIP-34): what
+# `mirror-nostr` sets it up as, the first time in a checkout, which has no
+# nip34.json yet. It is then whoever signs that owns it, and it is announced
+
+nostr-identifier := 'avestruz'
+nostr-name := 'Avestruz'
+nostr-description := 'Nostr client for the COSMIC desktop: a panel applet. Mirror of github.com/glima/avestruz.'
+
+# What its announcement says besides: where it is mirrored from, its website,
+# and the topics it is found under
+
+nostr-source := 'https://github.com/glima/avestruz'
+nostr-site := 'https://glima.github.io/avestruz/'
+nostr-topics := 'rust cosmic nostr'
+
+# Update Nostr mirrors from origin/main and tags, and their announcement if it changed (requires nak and a signer in NOSTR_SECRET_KEY)
+mirror-nostr:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${NOSTR_SECRET_KEY:-}" ]]; then
+        echo 'Missing signer: set NOSTR_SECRET_KEY to anything nak accepts as --sec.' >&2
+        exit 1
+    fi
+    if ! command -v nak >/dev/null 2>&1; then
+        echo 'Missing nak; install the Nostr CLI before mirroring.' >&2
+        exit 1
+    fi
+    if [[ ! -f nip34.json ]]; then
+        echo 'No nip34.json in this checkout: setting the repository up with nak git init.' >&2
+        # Whoever signs owns it. An announcement of theirs that is out
+        # there already is taken up; without one, nak chooses the servers.
+        owner="$(nak key public </dev/null)"
+        # nak keeps nip34.json out of git there, if there is a there.
+        mkdir -p "$(git rev-parse --git-path info)"
+        nak git init --owner "$owner" --identifier '{{ nostr-identifier }}' --name '{{ nostr-name }}' \
+            --description '{{ nostr-description }}' </dev/null
+    fi
+    # Said to exist, and to be what the justfile says it is: which the push
+    # below leaves out, and this leaves alone where it is said already.
+    '{{ just_executable() }}' --justfile '{{ justfile() }}' announce-nostr
+    git fetch origin --tags
+    nak git push --tags --no-announcement origin/main:main
+
+# Announce the repository on Nostr: its name, mirrors, pages and topics (requires nak, a signer in NOSTR_SECRET_KEY, and nip34.json)
+announce-nostr:
+    #!/usr/bin/env python3
+    # The announcement (NIP-34, kind 30617) is made here and not by nak, which
+    # keeps no topics, pages or other places to clone from in nip34.json and
+    # would announce none. What nip34.json does say is taken from it.
+    import json, os, shutil, subprocess, sys
+
+    if not os.environ.get("NOSTR_SECRET_KEY"):
+        sys.exit("Missing signer: set NOSTR_SECRET_KEY to anything nak accepts as --sec.")
+    if not shutil.which("nak"):
+        sys.exit("Missing nak; install the Nostr CLI before announcing.")
+    try:
+        with open("nip34.json") as config:
+            config = json.load(config)
+    except FileNotFoundError:
+        sys.exit("Missing local nip34.json; `just mirror-nostr` sets this checkout up, and announces it.")
+
+    identifier, name, owner = config["identifier"], config["name"], config["owner"]
+    servers = [server.split("://")[-1].strip("/") for server in config["grasp-servers"]]
+    decoded = subprocess.run(["nak", "decode", owner], check=True, capture_output=True, text=True).stdout.strip()
+    maintainer = json.loads(decoded)["pubkey"] if decoded.startswith("{") else decoded
+    source, site = "{{ nostr-source }}", "{{ nostr-site }}"
+    tags = [
+        ["d", identifier],
+        ["name", name],
+        ["description", config["description"]],
+        ["clone", *(f"https://{server}/{owner}/{identifier}.git" for server in servers), f"{source}.git"],
+        ["web", f"https://gitworkshop.dev/{owner}/{servers[0]}/{identifier}", source, site],
+        ["relays", *(f"wss://{server}" for server in servers)],
+        ["r", config["earliest-unique-commit"], "euc"],
+        ["maintainers", maintainer],
+        *(["t", topic] for topic in "{{ nostr-topics }}".split()),
+        ["alt", f"git repository: {name}"],
+    ]
+    relays = [f"wss://{server}" for server in servers]
+
+    def announced_on(relay, *asked):
+        """The newest announcement `relay` has of the repository, or the one `asked` for by id."""
+        asked = asked or ("-k", "30617", "-a", maintainer, "-t", f"d={identifier}")
+        try:
+            answer = subprocess.run(["nak", "req", *asked, relay], capture_output=True, text=True, timeout=30).stdout
+        except subprocess.TimeoutExpired:
+            return None
+        events = [json.loads(line) for line in answer.splitlines() if line.startswith("{")]
+        return max(events, key=lambda event: event["created_at"], default=None)
+
+    # Nothing to sign or send if every server that mirrors it has it as it
+    # is to be announced.
+    if all((there := announced_on(relay)) and there["tags"] == tags for relay in relays):
+        print(f"Announced already as it stands, under: {{ nostr-topics }}. Its page: {tags[4][1]}")
+        sys.exit(0)
+
+    # To the servers that mirror it, and where whoever signs writes.
+    event = json.dumps({"kind": 30617, "content": "", "tags": tags})
+    published = subprocess.run(["nak", "event", "--outbox", *relays], input=event, text=True, stdout=subprocess.PIPE)
+    if published.returncode != 0:
+        sys.exit(published.returncode)
+    announced = json.loads(published.stdout.strip().splitlines()[-1])["id"]
+
+    # A relay that was sent it need not have kept it: each server that
+    # mirrors the repository is asked for it back, and says so.
+    without = []
+    for relay in relays:
+        kept = announced_on(relay, "-i", announced)
+        print(f"{relay}: {'has the announcement' if kept else 'does NOT have the announcement'}")
+        if not kept:
+            without.append(relay)
+    if without:
+        sys.exit(f"Not announced on {', '.join(without)}: what nak said above of publishing there is why.")
+    print(f"Announced as {announced}, under: {{ nostr-topics }}. Its page: {tags[4][1]}")
