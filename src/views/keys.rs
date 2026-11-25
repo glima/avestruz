@@ -83,6 +83,7 @@ impl AppModel {
                 (&["."], fl!("keys-new")),
                 (&["B"], fl!("keys-bookmarks")),
                 (&["s"], fl!("keys-search")),
+                (&["n"], fl!("keys-notifications")),
                 (&["?"], fl!("keys-help")),
             ],
         );

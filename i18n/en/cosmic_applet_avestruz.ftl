@@ -152,6 +152,7 @@ keys-zap = Zap the marked note
 keys-bookmark = Bookmark the marked note, or take its bookmark off
 keys-bookmarks = Show your bookmarks
 keys-search = Search
+keys-notifications = Show your notifications
 keys-new = Show the new notes that wait
 keys-help = Show this list
 keys-publish = Publish what is being written

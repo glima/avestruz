@@ -18,6 +18,7 @@
 //! | `z` | Zap the marked note, as the bolt under it does |
 //! | `b` | Bookmark the marked note, or take its bookmark off, as the ribbon under it does |
 //! | `B` | Show the bookmarks, over the list on show |
+//! | `n` | Show what the account is told of, over the list on show |
 //! | `s` | Show a page to search on, with the keyboard where the search is typed; on one already, only that |
 //! | `.` | Show the notes that wait, as the button over the list does |
 //! | `?` | Show what the keys do: a view of its own, which the menu above the feed opens too |
@@ -521,6 +522,16 @@ impl AppModel {
             Some(Page::Search(_)) if self.view_state == ViewState::Page => cosmic::widget::text_input::focus(search_input_id()),
             _ => self.handle_open_search(),
         }
+    }
+
+    /// `n` was pressed: show what the account is told of, as the bell
+    /// above the feed does. Not over that itself: one way back is enough.
+    pub fn handle_go_to_notifications(&mut self) -> Task<cosmic::Action<Message>> {
+        let there = self.view_state == ViewState::Page && matches!(self.pages.last(), Some(Page::Notifications(_)));
+        if !self.keys_go_elsewhere() || there {
+            return Task::none();
+        }
+        self.handle_open_notifications()
     }
 
     /// `?` was pressed: show what the keys do, in the view that says so.
