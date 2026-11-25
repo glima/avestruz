@@ -12,7 +12,19 @@ use cosmic::prelude::*;
 use crate::fl;
 use crate::messages::Message;
 use crate::state::AppModel;
-use crate::youtube::{self, FindError};
+use crate::youtube::{self, FindError, Stream};
+
+/// Why yt-dlp found no stream of a video, or not the one a video is played
+/// from, in the user's language.
+fn find_error_text(error: FindError) -> String {
+    match error {
+        FindError::NotInstalled => fl!("video-ytdlp-missing"),
+        FindError::TimedOut => fl!("video-ytdlp-slow"),
+        FindError::NoRuntime => fl!("video-ytdlp-runtime"),
+        FindError::Outdated => fl!("video-ytdlp-outdated"),
+        FindError::Failed(why) => fl!("video-ytdlp-failed", error = why),
+    }
+}
 
 impl AppModel {
     /// The video at `url` was pressed: play it, or hold it if it plays. A
@@ -30,16 +42,18 @@ impl AppModel {
     /// yt-dlp answered for the YouTube video at `url`: with the address of
     /// a stream, which is played, or with why there is none, which is said
     /// where the video would have played.
-    pub fn handle_video_found(&mut self, url: &str, result: Result<String, FindError>) {
-        let stream = result.map_err(|e| {
-            tracing::warn!("no stream of a YouTube video was found: {e:?}");
-            match e {
-                FindError::NotInstalled => fl!("video-ytdlp-missing"),
-                FindError::TimedOut => fl!("video-ytdlp-slow"),
-                FindError::NoRuntime => fl!("video-ytdlp-runtime"),
-                FindError::Failed(why) => fl!("video-ytdlp-failed", error = why),
+    ///
+    /// A stream found by a yt-dlp that did not get past what YouTube sets
+    /// it is one of those that were left, and may not play: if it does
+    /// not, that is said, and not what the player made of the stream.
+    pub fn handle_video_found(&mut self, url: &str, result: Result<Stream, FindError>) {
+        let (stream, excuse) = match result {
+            Ok(Stream { address, short_for }) => (Ok(address), short_for.map(find_error_text)),
+            Err(e) => {
+                tracing::warn!("no stream of a YouTube video was found: {e:?}");
+                (Err(find_error_text(e)), None)
             }
-        });
-        self.videos.found(url, stream);
+        };
+        self.videos.found(url, stream, excuse);
     }
 }

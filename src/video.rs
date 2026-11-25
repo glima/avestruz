@@ -20,6 +20,12 @@
 //!     playback --> row["The row's video box"]
 //! ```
 //!
+//! A video that can't be played says why, where it would have played: as
+//! GStreamer says it, unless there is a better reason to give. There is
+//! one when what there was to play of it was not all there is, because
+//! yt-dlp did not get past YouTube: then that is said, and not what the
+//! player made of what was left (see [`crate::youtube`]).
+//!
 //! One video plays at a time, and it plays while it is on screen. The
 //! rows of a list are built anew each time the popup is, and only those in
 //! view: so [`Videos`] counts the times the popup is built, a row that
@@ -434,8 +440,13 @@ pub struct Playback {
     pub duration: Option<f64>,
     /// Where its reader is dragging it to, while they are.
     pub seeking: Option<f64>,
-    /// Why it can't be played, as GStreamer says it.
+    /// Why it can't be played, as GStreamer says it, or as
+    /// [`Self::excuse`] does.
     pub error: Option<String>,
+    /// What is said if it can't be played, in place of what GStreamer
+    /// says: what was found to play of it was not all there is, and why
+    /// is the better reason.
+    excuse: Option<String>,
     /// When a row last showed it, and which build of the popup that was.
     seen: Cell<(Instant, u64)>,
 }
@@ -479,6 +490,7 @@ impl Playback {
             duration: None,
             seeking: None,
             error,
+            excuse: None,
             seen: Cell::new((Instant::now(), 0)),
         }
     }
@@ -529,9 +541,11 @@ impl Playback {
 
     /// What there is to play of it was found, at the address `stream`, or
     /// was not, and why: play it, unless it was held meanwhile, or say why
-    /// it can't be.
-    fn found(&mut self, stream: Result<String, String>) {
+    /// it can't be. If it then can't be played, `excuse` is why, if there
+    /// is one: what was found was what was left to find.
+    fn found(&mut self, stream: Result<String, String>, excuse: Option<String>) {
         self.awaited = false;
+        self.excuse = excuse;
         match stream.and_then(|stream| Player::open(&stream)) {
             Ok(player) => {
                 if !self.playing {
@@ -541,8 +555,7 @@ impl Playback {
             }
             Err(e) => {
                 tracing::warn!("a video could not be played: {e}");
-                self.playing = false;
-                self.error = Some(e);
+                self.fail(e);
             }
         }
     }
@@ -640,6 +653,14 @@ impl Playback {
         self.speed
     }
 
+    /// It can't be played, or not any further: `why`, as GStreamer says
+    /// it, unless there is a better reason to give.
+    fn fail(&mut self, why: String) {
+        self.playing = false;
+        self.error = Some(self.excuse.take().unwrap_or(why));
+        self.player = None;
+    }
+
     /// Look at it: take its newest picture, hear whether it ended or
     /// failed, note how far in it is, and hold it if no row has shown it
     /// for a while, the popup having been built `views` times so far.
@@ -689,9 +710,7 @@ impl Playback {
             }
             Some(Happened::Failed(why)) => {
                 tracing::warn!("a video stopped playing ({}): {why}", self.url);
-                self.playing = false;
-                self.error = Some(why);
-                self.player = None;
+                self.fail(why);
             }
             None => {}
         }
@@ -757,9 +776,12 @@ impl Videos {
     /// What there is to play of the video at `url` was found, or was not,
     /// and why. Nothing comes of it if that video is no longer the one to
     /// play, or is played already.
-    pub fn found(&mut self, url: &str, stream: Result<String, String>) {
+    ///
+    /// If what was found then can't be played, `excuse` is said in place
+    /// of what GStreamer says, if there is one.
+    pub fn found(&mut self, url: &str, stream: Result<String, String>, excuse: Option<String>) {
         if let Some(playback) = self.playing.as_mut().filter(|playback| playback.url == url && playback.awaited) {
-            playback.found(stream);
+            playback.found(stream, excuse);
         }
     }
 
@@ -1002,25 +1024,25 @@ mod tests {
         assert!(videos.shown(link).is_some_and(Playback::loading));
 
         // Not found: it says why, where it would have played.
-        videos.found(link, Err("yt-dlp says no".to_string()));
+        videos.found(link, Err("yt-dlp says no".to_string()), None);
         let failed = videos.shown(link).unwrap();
         assert!(!failed.playing && !awaited(&videos));
         assert_eq!(failed.error.as_deref(), Some("yt-dlp says no"));
         // Found late, after that, nothing comes of it.
-        videos.found(link, Ok("https://example.com/stream".to_string()));
+        videos.found(link, Ok("https://example.com/stream".to_string()), None);
         assert_eq!(videos.shown(link).unwrap().error.as_deref(), Some("yt-dlp says no"));
 
         // Pressed again, it is looked for again. What is found that is not
         // an https address is not played.
         assert!(videos.press(link).is_some());
-        videos.found(link, Ok("file:///etc/passwd".to_string()));
+        videos.found(link, Ok("file:///etc/passwd".to_string()), None);
         assert_eq!(videos.shown(link).unwrap().error.as_deref(), Some("not an https address"));
 
         // Another video pressed meanwhile is the one to play: the answer
         // for the first is nobody's.
         assert!(videos.press(link).is_some());
         assert_eq!(videos.press("http://example.com/b.mp4"), None);
-        videos.found(link, Err("too late".to_string()));
+        videos.found(link, Err("too late".to_string()), None);
         assert!(videos.shown(link).is_none());
         assert_eq!(videos.shown("http://example.com/b.mp4").unwrap().error.as_deref(), Some("not an https address"));
     }
@@ -1322,6 +1344,15 @@ mod tests {
         broken.player = Some(Player::start(&broken.url).unwrap());
         broken.playing = true;
         watch(&mut broken, &|playback| playback.error.is_some());
+        assert!(!broken.playing && broken.player.is_none());
+        // If there is a better reason than the player's for it not
+        // playing, that is the one given.
+        let mut broken = Playback::held(&playback.url);
+        broken.player = Some(Player::start(&broken.url).unwrap());
+        broken.playing = true;
+        broken.excuse = Some("yt-dlp is behind".to_string());
+        watch(&mut broken, &|playback| playback.error.is_some());
+        assert_eq!(broken.error.as_deref(), Some("yt-dlp is behind"));
         assert!(!broken.playing && broken.player.is_none());
         let _ = std::fs::remove_file(&path);
     }

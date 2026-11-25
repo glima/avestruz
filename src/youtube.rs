@@ -61,6 +61,15 @@
 //! so where there is no file, it is the playlist that is asked for (see
 //! [`FORMAT`] and [`found`]).
 //!
+//! YouTube changes what it sends every few weeks, and a yt-dlp made
+//! before the change can't solve it any more. It warns of that and goes
+//! on with what it can still see, which is not the file: an error, or the
+//! playlist, of a video that is not live at all. What it warned of is
+//! kept with what it found (see [`warned`] and [`Stream`]). The playlist
+//! is handed to be played all the same; GStreamer gives up on it, and the
+//! reason then given is that yt-dlp wants updating, which is what would
+//! help, and not what the player made of the playlist.
+//!
 //! ```mermaid
 //! flowchart TD
 //!     asked["yt-dlp is asked for a stream"] --> file{"Is there one file of pictures and sound?"}
@@ -209,20 +218,49 @@ pub enum FindError {
     /// says of that is a warning; the error after it is about something
     /// else, and no help.
     NoRuntime,
+    /// yt-dlp has a runtime, ran what YouTube sent in it, and could not
+    /// solve it: YouTube has changed what it sends since this yt-dlp was
+    /// made, as it does every few weeks. A newer yt-dlp is the way out.
+    Outdated,
     /// yt-dlp could not: what it said, or what kept it from being run.
     Failed(String),
 }
 
+/// What yt-dlp found to play of a video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stream {
+    /// Where it is.
+    pub address: String,
+    /// What yt-dlp warned of while it looked, if that was of not getting
+    /// past what YouTube sets it (see [`warned`]). What it found is then
+    /// what was left to find, which may not play; and if it does not,
+    /// this is why, whatever the player says.
+    pub short_for: Option<FindError>,
+}
+
+/// What yt-dlp warned of, in what it wrote to its error output, if it
+/// was of not getting past what YouTube sets it: that it ran it and could
+/// not solve it, which a newer yt-dlp would; or that it has no JavaScript
+/// runtime, or may not use the one it has. It goes on after either, with
+/// whatever of the video it can still see: an error, or a stream that is
+/// not the one a video is played from.
+fn warned(errors: &str) -> Option<FindError> {
+    let warnings = || errors.lines().map(str::trim).filter(|line| line.starts_with("WARNING:"));
+    if warnings().any(|line| line.contains("Error solving")) {
+        return Some(FindError::Outdated);
+    }
+    warnings().any(|line| line.contains("JavaScript runtime") || line.contains("[jsc]")).then_some(FindError::NoRuntime)
+}
+
 /// What went wrong, in what yt-dlp wrote to its error output. That it
-/// has no JavaScript runtime, or may not use the one it has to solve what
-/// YouTube sets it, if it warned of either: whatever error follows comes
-/// of that. Otherwise the last of the lines it marks as errors, without
-/// the mark, or else the last line it wrote at all.
+/// did not get past what YouTube sets it, if it [`warned`] of that:
+/// whatever error follows comes of it. Otherwise the last of the lines it
+/// marks as errors, without the mark, or else the last line it wrote at
+/// all.
 fn said_wrong(errors: &str) -> FindError {
     let lines = || errors.lines().map(str::trim).filter(|line| !line.is_empty());
-    let unprepared = |line: &str| line.starts_with("WARNING:") && (line.contains("JavaScript runtime") || line.contains("[jsc]"));
-    if lines().any(unprepared) {
-        return FindError::NoRuntime;
+    if let Some(warned) = warned(errors) {
+        return warned;
     }
     let marked = lines().rev().find_map(|line| line.strip_prefix("ERROR:"));
     FindError::Failed(marked.or_else(|| lines().next_back()).unwrap_or("it said nothing").trim().to_string())
@@ -255,7 +293,7 @@ fn wait_until_available(output: &str, now: u64) -> Duration {
 /// Ask yt-dlp for an address at which `video` is to be had with both its
 /// pictures and its sound, and answer with it once it is good to fetch
 /// from. See the [module docs](self).
-pub async fn find_stream(video: Video) -> Result<String, FindError> {
+pub async fn find_stream(video: Video) -> Result<Stream, FindError> {
     let mut ytdlp = tokio::process::Command::new("yt-dlp");
     ytdlp
         .args(["--no-playlist", "--format", FORMAT])
@@ -278,14 +316,22 @@ pub async fn find_stream(video: Video) -> Result<String, FindError> {
         return Err(said_wrong(&errors));
     }
     let output = String::from_utf8_lossy(&answer.stdout);
-    let stream = found(&output).ok_or_else(|| FindError::Failed("it named no stream".to_string()))?;
+    let address = found(&output).ok_or_else(|| FindError::Failed("it named no stream".to_string()))?;
+    // It may have found one and still not have got past YouTube: the
+    // stream is then one of those that were left.
+    let short_for = warned(&String::from_utf8_lossy(&answer.stderr));
+    if let Some(short_for) = &short_for {
+        tracing::warn!("yt-dlp found a stream, but not all there are: {short_for:?}");
+    }
     tokio::time::sleep(wait_until_available(&output, unix_now())).await;
-    Ok(stream)
+    Ok(Stream { address, short_for })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AVAILABLE_WAIT_MAX, FindError, Video, VideoId, found, said_wrong, title, video_at, wait_until_available};
+    use super::{
+        AVAILABLE_WAIT_MAX, FindError, Video, VideoId, found, said_wrong, title, video_at, wait_until_available, warned,
+    };
     use std::time::Duration;
 
     fn id_at(url: &str) -> Option<String> {
@@ -439,5 +485,23 @@ mod tests {
                       WARNING: [youtube] aqz-KE-bpKQ: n challenge solving failed: Some formats may be missing.\n\
                       ERROR: [youtube] aqz-KE-bpKQ: Requested format is not available.\n";
         assert_eq!(said_wrong(unused), FindError::NoRuntime);
+
+        // With one that ran what YouTube sent and could not solve it, it
+        // is yt-dlp that is behind: said so, though the warning after it
+        // speaks of a runtime too.
+        let behind = "WARNING: [youtube] [jsc] Error solving n challenge request using \"node\" provider: Error running node process (returncode: 1): <anonymous_script>:4345\n\
+                      \x20   a.addOnDisposeCallback(g.sb(g.zk, b));\n\
+                      TypeError: a.addOnDisposeCallback is not a function\n\
+                      WARNING: [youtube] B5if2hthPCs: n challenge solving failed: Some formats may be missing. Ensure you have a supported JavaScript runtime and challenge solver script distribution installed.\n";
+        assert_eq!(
+            said_wrong(&format!("{behind}ERROR: [youtube] B5if2hthPCs: Requested format is not available.\n")),
+            FindError::Outdated
+        );
+        // It warns of it and finds a stream all the same, of those that
+        // were left: what it warned of is kept, for if that does not play.
+        assert_eq!(warned(behind), Some(FindError::Outdated));
+        assert_eq!(warned(unused), Some(FindError::NoRuntime));
+        assert_eq!(warned("WARNING: Unknown codec iamf.001.001.Opus\n"), None, "not every warning is of that");
+        assert_eq!(warned(""), None);
     }
 }

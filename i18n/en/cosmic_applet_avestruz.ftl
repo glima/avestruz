@@ -356,6 +356,7 @@ video-offer = Video
 video-ytdlp-missing = Playing a YouTube video takes yt-dlp, which is not installed.
 video-ytdlp-slow = yt-dlp did not answer in time.
 video-ytdlp-runtime = yt-dlp has no JavaScript runtime to read YouTube with. Its wiki says how to give it one: github.com/yt-dlp/yt-dlp/wiki/EJS
+video-ytdlp-outdated = YouTube has changed since your yt-dlp was made, and it can no longer read it. Update yt-dlp, then play this again.
 video-ytdlp-failed = yt-dlp says: { $error }
 
 # Media servers

@@ -58,7 +58,7 @@ use crate::previews::Linked;
 use crate::screen::Screen;
 use crate::state::Step;
 use crate::video::Speed;
-use crate::youtube::FindError;
+use crate::youtube::{FindError, Stream};
 
 /// Text from the sign-in field, which may be a secret key.
 ///
@@ -442,7 +442,7 @@ pub enum Message {
     /// The video at this address was pressed: play it, or hold it if it plays
     VideoPress(String),
     /// What there is to play of the YouTube video at this address was found: the address of a stream, or why not
-    VideoFound(String, Result<String, FindError>),
+    VideoFound(String, Result<Stream, FindError>),
     /// Turn the sound of the video that plays off, or back on
     VideoMute,
     /// The slider of the sound of the video that plays is being dragged: make it this loud, from nothing (0) to whole (1)

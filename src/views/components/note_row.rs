@@ -1847,7 +1847,7 @@ mod tests {
         let mut videos = Videos::default();
         assert!(videos.press(link).is_some());
         assert_eq!(height(&no_images(), &titled, &videos), unknown, "on its way");
-        videos.found(link, Err("yt-dlp says: sign in to confirm you are not a bot. ".repeat(10)));
+        videos.found(link, Err("yt-dlp says: sign in to confirm you are not a bot. ".repeat(10)), None);
         assert_eq!(height(&no_images(), &titled, &videos), unknown, "not found");
 
         // A click on it plays it, as any video. (The row is taller than

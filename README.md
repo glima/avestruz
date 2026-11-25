@@ -546,7 +546,10 @@ Early. What works today:
   and no choice of speed. yt-dlp runs as you have set it up, its
   configuration file included, so whatever it needs to get past YouTube
   on your machine is said there; if it can't find the video, what it
-  says is shown in the video's place.
+  says is shown in the video's place. YouTube changes what it sends
+  every few weeks, and a yt-dlp older than the change no longer gets its
+  streams: the video's place then says that yt-dlp wants updating, which
+  is the way out.
 
 Still to come: the trending and hashtag feeds,
 reposts in the feed, attachments, emoji
@@ -619,6 +622,9 @@ and, unless your yt-dlp came with its solver scripts, so is
 `--remote-components ejs:github`, which lets it fetch them from its own
 releases. Nothing that is already there is changed, and what was added
 is said. Installing into a `rootdir`, as a package does, leaves it out.
+Keep yt-dlp current: one that worked last month may not this month, and
+a distribution's package can be weeks behind
+(`yt-dlp -U` updates one installed from its releases).
 
 Emoji in colour take an emoji font whose colour glyphs are bitmaps. Where
 the system's are gradients (`fc-list | grep -i emoji` names a file called
