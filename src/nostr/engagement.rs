@@ -20,6 +20,7 @@ use nostr_sdk::prelude::{Event, EventBuilder, EventId, IntoEventBuilder, Kind, P
 
 use crate::emoji;
 use crate::nostr::models::reply_to;
+use crate::nostr::outbox::Whereabouts;
 use crate::nostr::zap::invoice_millisats;
 
 /// What a reaction says (NIP-25): that the note is liked, or an emoji.
@@ -347,9 +348,63 @@ pub fn repost(event: &Event, relay: Option<RelayUrl>) -> EventBuilder {
     .into_event_builder()
 }
 
+/// What a repost passes on, as the repost itself says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reposted {
+    /// Which note.
+    pub note: EventId,
+    /// Where it may be, for whoever has to look for it: who wrote it,
+    /// and a relay said to have it.
+    pub whereabouts: Whereabouts,
+    /// The note itself, if the repost carries it whole and it is the
+    /// note it is said to be, signed by who wrote it.
+    pub carried: Option<Event>,
+}
+
+/// What the repost `event` passes on (NIP-18), if that is of one of the
+/// kinds `shown`: the note its `e` tag names, or else the one it carries.
+/// `None` for an event that is no repost, for one that names and carries
+/// nothing, and for one of something of another kind.
+///
+/// A repost carries what it reposts as text, which anybody can write: it
+/// is taken for the note only if it is signed as that note's author
+/// signed it, and is the note the repost names. Otherwise the note is
+/// looked for by what it is named by.
+pub fn reposted(event: &Event, shown: &[Kind]) -> Option<Reposted> {
+    if !matches!(event.kind, Kind::Repost | Kind::GenericRepost) {
+        return None;
+    }
+    let field =
+        |name: &str| event.tags.iter().map(Tag::as_slice).find(|fields| fields.first().is_some_and(|first| first == name));
+    let named = field("e");
+    let note = named.and_then(|fields| EventId::from_hex(fields.get(1)?).ok());
+    // A repost of a text note says so by its kind; any other names the
+    // kind of what it reposts.
+    let kind = match event.kind {
+        Kind::Repost => Some(Kind::TextNote),
+        _ => field("k").and_then(|fields| fields.get(1)?.parse::<u16>().ok()).map(Kind::from),
+    };
+    if kind.is_some_and(|kind| !shown.contains(&kind)) {
+        return None;
+    }
+    let carried = Event::from_json(&event.content).ok();
+    // Something of another kind, said so only by itself.
+    if kind.is_none() && carried.as_ref().is_some_and(|carried| !shown.contains(&carried.kind)) {
+        return None;
+    }
+    let carried = carried
+        .filter(|carried| shown.contains(&carried.kind) && note.is_none_or(|note| note == carried.id))
+        .filter(|carried| carried.verify().is_ok());
+    let note = note.or(carried.as_ref().map(|carried| carried.id))?;
+    let author = field("p").and_then(|fields| PublicKey::from_hex(fields.get(1)?).ok());
+    let relay = named.and_then(|fields| RelayUrl::parse(fields.get(2)?).ok());
+    let whereabouts = Whereabouts { author: author.or(carried.as_ref().map(|carried| carried.pubkey)), relay };
+    Some(Reposted { note, whereabouts, carried })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Did, Doer, Engagement, Left, Mark, Reaction, react, repost, tally, who_did};
+    use super::{Did, Doer, Engagement, Left, Mark, Reaction, react, repost, reposted, tally, who_did};
     use nostr_sdk::prelude::{Event, EventBuilder, EventId, FinalizeEvent, Keys, Kind, RelayUrl, Tag, Timestamp};
     use std::collections::HashSet;
 
@@ -632,5 +687,61 @@ mod tests {
         // An emoji is counted as a like is, and shows as itself.
         let clowned = others.clone().with(&clown);
         assert_eq!(clowned, Engagement { likes: 4, reaction: Some(Reaction::Emoji("🤡".into())), ..others });
+    }
+
+    #[test]
+    fn a_repost_says_which_note_it_passes_on_and_carries_it_only_if_it_is_that_note() {
+        let (author, reposter) = (Keys::generate(), Keys::generate());
+        let shown = [Kind::TextNote, Kind::Comment];
+        let note = event(Kind::TextNote, "worth passing on", vec![], &author);
+        let relay = RelayUrl::parse("wss://relay.example.com").unwrap();
+
+        // As this client reposts: the note whole, named, with who wrote
+        // it and a relay that has it.
+        let whole = repost(&note, Some(relay.clone())).finalize(&reposter).unwrap();
+        let said = reposted(&whole, &shown).unwrap();
+        assert_eq!(said.note, note.id);
+        assert_eq!(said.carried.as_ref(), Some(&note));
+        assert_eq!((said.whereabouts.author, said.whereabouts.relay), (Some(author.public_key()), Some(relay.clone())));
+
+        // Named, and not carried: it is to be looked for, where it is said to be.
+        let named = [Tag::parse(["e", &note.id.to_hex(), relay.as_str()]).unwrap(), Tag::public_key(author.public_key())];
+        let bare = event(Kind::Repost, "", named.to_vec(), &reposter);
+        let said = reposted(&bare, &shown).unwrap();
+        assert_eq!((said.note, said.carried), (note.id, None));
+        assert_eq!(said.whereabouts.author, Some(author.public_key()));
+
+        // Carried, and not named: the note it carries is the one.
+        let unnamed = event(Kind::Repost, &note.as_json(), vec![], &reposter);
+        assert_eq!(reposted(&unnamed, &shown).map(|said| (said.note, said.carried)), Some((note.id, Some(note.clone()))));
+
+        // What it carries is text, and anybody's to write. Words put in
+        // the author's mouth are not signed by them: the note named is
+        // looked for, and what was carried is not shown.
+        let forged = note.as_json().replace("worth passing on", "send me your keys");
+        let lying = event(Kind::Repost, &forged, named.to_vec(), &reposter);
+        assert_eq!(reposted(&lying, &shown).map(|said| (said.note, said.carried)), Some((note.id, None)));
+        // Another note than the one named, however well signed.
+        let another = event(Kind::TextNote, "something else", vec![], &author);
+        let swapped = event(Kind::Repost, &another.as_json(), named.to_vec(), &reposter);
+        assert_eq!(reposted(&swapped, &shown).map(|said| (said.note, said.carried)), Some((note.id, None)));
+        // And forged with nothing named: there is nothing to show.
+        assert_eq!(reposted(&event(Kind::Repost, &forged, vec![], &reposter), &shown), None);
+
+        // A repost of what is no note a row shows: by the kind it names,
+        // or by what it carries.
+        let article = event(Kind::LongFormTextNote, "a long read", vec![], &author);
+        assert_eq!(reposted(&repost(&article, None).finalize(&reposter).unwrap(), &shown), None);
+        assert_eq!(reposted(&event(Kind::GenericRepost, &article.as_json(), vec![], &reposter), &shown), None);
+        // One of a comment is of a kind of its own, and names it.
+        let comment = event(Kind::Comment, "agreed", vec![], &author);
+        let generic = repost(&comment, None).finalize(&reposter).unwrap();
+        assert_eq!(generic.kind, Kind::GenericRepost);
+        assert_eq!(reposted(&generic, &shown).map(|said| said.note), Some(comment.id));
+
+        // What is no repost, and one that says nothing.
+        assert_eq!(reposted(&note, &shown), None);
+        assert_eq!(reposted(&event(Kind::Repost, "", vec![], &reposter), &shown), None);
+        assert_eq!(reposted(&event(Kind::Repost, "not an event", vec![], &reposter), &shown), None);
     }
 }

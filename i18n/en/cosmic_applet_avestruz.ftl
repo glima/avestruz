@@ -56,6 +56,7 @@ feed-end = That is everything the relays have.
 # A note's actions
 note-reply = Reply (r)
 note-repost = Repost
+note-reposted-by = { $name } reposted
 note-repost-how = Repost or quote (R)
 note-quote = Quote
 note-like = Like

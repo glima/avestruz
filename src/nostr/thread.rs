@@ -180,6 +180,7 @@ mod tests {
             content: content::parse(&format!("note {byte}"), 100),
             reply_to: (root != 0).then(|| ReplyTo { root: id(root), parent: id(parent) }),
             quoted: Vec::new(),
+            repost: None,
         }
     }
 

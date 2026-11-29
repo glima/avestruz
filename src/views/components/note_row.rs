@@ -39,7 +39,7 @@ use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::content::{NoteImage, Segment, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
-use crate::nostr::models::{Note, Profile, display_name};
+use crate::nostr::models::{Note, Profile, Repost, display_name};
 use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
 use crate::state::{Expanded, Passing, ReactionMenu, RepostMenu, WHO_SHOWN, WhoMenu};
@@ -447,7 +447,10 @@ pub fn estimated_note_height(note: &Note, sizes: RowSizes, width: f32, in_full: 
     let width = if width > 0.0 { width } else { UNMEASURED_LIST_WIDTH };
     let spacing = f32::from(NOTE_SPACING);
     let header = NOTE_AVATAR_SIZE.max(line_height(sizes.name()));
+    // Who reposted it, over one that is here for that.
+    let reposted = note.repost.map_or(0.0, |_| reposted_by_height(sizes) + spacing);
     f32::from(NOTE_PADDING_TOP)
+        + reposted
         + header
         + said_height(note, sizes, width, Reading::of_row(in_full))
         + spacing
@@ -1150,13 +1153,13 @@ pub(super) fn said<'a>(
 pub fn note_row<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
     let above = context.expanded.above(&note.id);
     let reading = Reading::of_row(above.is_some());
-    let body = said(
-        widget::Column::new().push(who_and_when(note, context)).spacing(NOTE_SPACING).width(Length::Fill),
-        note,
-        context,
-        reading,
-    )
-    .push(note_actions(note, context));
+    // Over a note that is here because somebody reposted it, who did.
+    let top = widget::Column::new()
+        .push_maybe(note.repost.map(|repost| reposted_by(repost, context)))
+        .push(who_and_when(note, context))
+        .spacing(NOTE_SPACING)
+        .width(Length::Fill);
+    let body = said(top, note, context, reading).push(note_actions(note, context));
 
     let row = widget::Column::new()
         .push(body)
@@ -1178,6 +1181,38 @@ pub fn note_row<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
 pub fn note_being_written<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
     let column = widget::Column::new().push(who_and_when(note, context)).spacing(NOTE_SPACING).width(Length::Fill);
     said(column, note, context, Reading::Whole).into()
+}
+
+/// How tall the line over a reposted note is: its words or its icon,
+/// whichever is taller.
+fn reposted_by_height(sizes: RowSizes) -> f32 {
+    line_height(sizes.time()).max(f32::from(sizes.time()))
+}
+
+/// The line over a note that is listed because somebody reposted it: the
+/// two arrows of a repost and who it was, in small print and quietly. It
+/// leads to their profile.
+fn reposted_by<'a>(repost: Repost, context: &RowContext<'a>) -> Element<'a, Message> {
+    let RowContext { profiles, sizes, .. } = *context;
+    let name = display_name(profiles, &repost.by);
+    let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let quiet = Color { a: NOTE_ACTION_DIM, ..on_background };
+    let arrows = icon::icon(repost_icon())
+        .size(sizes.time())
+        .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(quiet) }));
+    let who = text(fl!("note-reposted-by", name = name.as_ref()))
+        .size(sizes.time())
+        .wrapping(Wrapping::None)
+        .class(cosmic::theme::Text::Color(quiet));
+    // One line, cut where it doesn't fit, and no taller than it is said
+    // to be: the row's height is told before it is drawn.
+    let line = widget::Row::new()
+        .push(arrows)
+        .push(container(who).width(Length::Fill).clip(true))
+        .spacing(NOTE_ACTION_GAP)
+        .align_y(Alignment::Center)
+        .height(reposted_by_height(sizes));
+    opening_profile(line, repost.by)
 }
 
 /// The first line of a row: the picture of who wrote `note`, their name,
@@ -1263,6 +1298,7 @@ mod tests {
             content: content::parse(text, FEED_NOTE_MAX_CHARS),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         }
     }
 
@@ -1381,6 +1417,29 @@ mod tests {
         let mut tree = Tree::new(element.as_widget());
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, f32::INFINITY));
         element.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
+    }
+
+    #[test]
+    fn a_reposted_note_says_who_reposted_it_in_a_line_as_tall_as_it_is_said_to_be() {
+        let said = note("worth passing on");
+        let reposted = said.clone().reposted(Keys::generate().public_key(), 0);
+        for size in [10, 13, 18, 24] {
+            let sizes = RowSizes::new(size);
+            let line = super::reposted_by_height(sizes) + f32::from(NOTE_SPACING);
+            let (with, without) = (
+                measured_height_with(&reposted, &no_images(), size, WIDTH),
+                measured_height_with(&said, &no_images(), size, WIDTH),
+            );
+            assert!((with - without - line).abs() < 0.5, "{with} with it, {without} without, at size {size}");
+            // And the room the row is given before it is drawn counts it.
+            let estimated =
+                estimated_note_height(&reposted, sizes, WIDTH, false) - estimated_note_height(&said, sizes, WIDTH, false);
+            assert!((estimated - line).abs() < 0.01, "{estimated} estimated, at size {size}");
+        }
+        // A name too long for the row is cut, not wrapped.
+        let narrow =
+            measured_height_with(&reposted, &no_images(), SIZE, 120.0) - measured_height_with(&said, &no_images(), SIZE, 120.0);
+        assert!((narrow - super::reposted_by_height(RowSizes::new(SIZE)) - f32::from(NOTE_SPACING)).abs() < 0.5, "{narrow}");
     }
 
     #[test]
@@ -2643,6 +2702,8 @@ mod tests {
             let nested = Note { id: EventId::from_byte_array([6; 32]), ..quoting(&text, &quoted, true) };
             for note in [
                 plain.clone(),
+                // Here because somebody reposted it: who did is over it.
+                plain.clone().reposted(plain.author, 0),
                 quoting("see", &quoted, false),
                 quoting("see", &quoted, true),
                 quoting(&text, &plain, true),

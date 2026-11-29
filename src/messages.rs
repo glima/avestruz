@@ -47,7 +47,7 @@ use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::client::{FetchError, FollowError, ListError, NostrService, Notified, PublishError, RelayUse, Source};
 use crate::nostr::compose::Target;
 use crate::nostr::engagement::{Doer, Left, Mark, Reaction, Standing};
-use crate::nostr::feed::FeedPage;
+use crate::nostr::feed::{FeedPage, FetchedPage};
 use crate::nostr::models::{Note, Profile};
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::relay_info::RelayInfo;
@@ -179,7 +179,7 @@ pub enum Message {
     RefreshFeed,
     /// A page of the list of notes `list` arrived from the relays: the newest, or the
     /// one before the note written at `until`
-    FeedFetched { list: u64, page: FeedPage, until: Option<u64>, result: Result<Vec<Note>, FetchError> },
+    FeedFetched { list: u64, page: FeedPage, until: Option<u64>, result: Result<FetchedPage, FetchError> },
     /// It is time to look for new notes for the feed
     CheckForNewNotes,
     /// Show the notes that wait for the list with this id, and go to its top

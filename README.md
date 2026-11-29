@@ -367,8 +367,20 @@ Early. What works today:
   a relay that has it, which is asked for first. **Quote** opens the
   composer with the note on show under the text; what is written goes out
   as a note of the account's own with the quoted note's address under it,
-  and may be nothing at all. The reposts of the people followed are
-  counted, and not yet listed in the feed.
+  and may be nothing at all.
+- **Reposts in the feed** — what the people followed repost is listed
+  with what they write, in the feed and among the notes on a profile, as
+  a note of its own under **Notes** whatever it answers: where they
+  reposted it, with who did in small print over it, which leads to their
+  profile. The note is its author's, with its own time, and everything
+  under it is about the note. A note is listed once: of those who
+  reposted it, and of the note itself if its author is followed too, the
+  newest listing is the one shown, and one that is being read stays where
+  it is when it is reposted again. A repost carries the note it passes
+  on as text, which anybody can write: it is shown only if it is signed
+  as its author signed it and is the note the repost names, and looked
+  for by that name otherwise (where the repost says it is, and where its
+  author writes); one that nobody has is left out.
 - **Quoted notes** — a note another note names (NIP-18, NIP-21) shows
   under it as a card: who wrote it and when, what it says, its images and
   the preview of its link. A click on the card opens that note's thread.

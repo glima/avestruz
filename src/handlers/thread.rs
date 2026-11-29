@@ -45,7 +45,9 @@ impl AppModel {
         let told = self.notifications.list.notes();
         let at_hand =
             in_thread.chain(in_profile).chain(in_bookmarks).chain(in_search).chain(told).chain(self.following.feed.all());
-        at_hand.into_iter().find(|note| note.id == id).cloned()
+        // The note itself: not as somebody reposted it, which is how a
+        // list of what they posted has it.
+        at_hand.into_iter().find(|note| note.id == id).cloned().map(Note::itself)
     }
 
     /// Whether the thread of the note `focused` is the one on show.

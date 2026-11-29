@@ -102,6 +102,18 @@ pub struct Note {
     /// from the note of a row. The rest of what it
     /// [quotes](Content::quotes) shows as links.
     pub quoted: Vec<Note>,
+    /// Who passed it on as it is, and when, where it is listed for that:
+    /// in a list of what somebody posted, a note they reposted (NIP-18).
+    /// `None` where it is listed for itself.
+    pub repost: Option<Repost>,
+}
+
+/// A repost: who passed a note on as it is, and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repost {
+    pub by: PublicKey,
+    /// In seconds since the Unix epoch.
+    pub at: u64,
 }
 
 /// A note as a feed row shows it: a long one is cut.
@@ -126,7 +138,29 @@ impl Note {
             content: content::parse_attached(&event.content, max_chars, &attached),
             reply_to: reply_to(event),
             quoted: Vec::new(),
+            repost: None,
         }
+    }
+
+    /// This, as `by` reposted it at `at`.
+    #[must_use]
+    pub fn reposted(mut self, by: PublicKey, at: u64) -> Self {
+        self.repost = Some(Repost { by, at });
+        self
+    }
+
+    /// This, for itself: not as anybody reposted it.
+    #[must_use]
+    pub fn itself(mut self) -> Self {
+        self.repost = None;
+        self
+    }
+
+    /// When it came to be in a list of what somebody posted, which is
+    /// where it stands in one: when it was reposted, if it is there for
+    /// that, and when it was written otherwise.
+    pub fn listed_at(&self) -> u64 {
+        self.repost.map_or(self.created_at, |repost| repost.at)
     }
 
     /// The notes it quotes that its row shows, by id: the first few.
@@ -172,6 +206,7 @@ impl Note {
             content: content::parse_attached(text, usize::MAX, &attached),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         }
     }
 
@@ -181,11 +216,12 @@ impl Note {
         self.reply_to.is_some() || self.kind == Kind::Comment
     }
 
-    /// Everyone whose profile showing this note needs: its author and the
-    /// people it mentions, and those of the notes it is shown quoting, as
-    /// deep as they go.
+    /// Everyone whose profile showing this note needs: its author, who
+    /// reposted it, the people it mentions, and those of the notes it is
+    /// shown quoting, as deep as they go.
     pub fn people(&self) -> impl Iterator<Item = PublicKey> + '_ {
-        let mut people: Vec<PublicKey> = std::iter::once(self.author).chain(self.content.mentions()).collect();
+        let reposter = self.repost.map(|repost| repost.by);
+        let mut people: Vec<PublicKey> = std::iter::once(self.author).chain(reposter).chain(self.content.mentions()).collect();
         for quoted in &self.quoted {
             people.extend(quoted.people());
         }

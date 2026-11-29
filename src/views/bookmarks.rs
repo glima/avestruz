@@ -110,6 +110,7 @@ mod tests {
             content: content::parse("worth finding again", FEED_NOTE_MAX_CHARS),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         }
     }
 

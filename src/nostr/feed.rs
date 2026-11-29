@@ -6,6 +6,11 @@
 //! conversation, or those and the replies among them. Both are kept in
 //! order, so that changing the way is showing the other.
 //!
+//! What somebody reposted is listed with what they wrote, where they
+//! reposted it (see [`Note::listed_at`]), as a note of its own whatever it
+//! answers. A note is listed once, as itself or as one repost of it: the
+//! first to come stays where it is.
+//!
 //! What a list shows only changes when its reader says so. Notes that turn
 //! up after it was first filled wait beside it, as [`Pending`], until they
 //! are asked for.
@@ -59,36 +64,77 @@ pub enum FeedPage {
     Older,
 }
 
-/// The order of a feed: newest first, and by id among notes of the same
-/// second, so the order is the same however the notes arrived.
+/// The order of a feed: newest first, by when each note came to be in it
+/// (see [`Note::listed_at`]), and by id among notes of the same second, so
+/// the order is the same however the notes arrived.
 fn feed_order(note: &Note) -> (Reverse<u64>, EventId) {
-    (Reverse(note.created_at), note.id)
+    (Reverse(note.listed_at()), note.id)
 }
 
-/// The `limit` newest of `notes`, newest first, each note once.
+/// The `limit` newest of what the relays gave for a page, newest first,
+/// each once: `written` says when each was written and which it is.
 ///
 /// A page asked of several relays comes back as each relay's newest `limit`,
 /// which reach different distances into the past. Keeping only the newest
 /// `limit` of them all cuts the page where the busiest relay's answer ends, so
 /// the next page, asked from that cut down, leaves no gap in any relay's
 /// notes.
-pub fn newest(notes: impl IntoIterator<Item = Note>, limit: usize) -> Vec<Note> {
-    let mut notes: Vec<Note> = notes.into_iter().collect();
-    notes.sort_by_key(feed_order);
-    notes.dedup_by_key(|note| note.id);
-    notes.truncate(limit);
-    notes
+///
+/// It is what the relays gave that is cut, their events, before any of it
+/// is read: an event that brings no note of its own (a repost of a note
+/// the page has already) counts as the others do, or the page would
+/// reach past where the busiest relay's answer ended.
+pub fn newest<T>(given: impl IntoIterator<Item = T>, limit: usize, written: impl Fn(&T) -> (u64, EventId)) -> Vec<T> {
+    let mut given: Vec<T> = given.into_iter().collect();
+    given.sort_by_key(|one| {
+        let (at, id) = written(one);
+        (Reverse(at), id)
+    });
+    given.dedup_by_key(|one| written(one).1);
+    given.truncate(limit);
+    given
 }
 
-/// A feed's notes, newest first, each note once.
+/// One page of a list, as the relays gave it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FetchedPage {
+    /// The notes it brought, newest first, each once.
+    pub notes: Vec<Note>,
+    /// When the oldest event the page was made of was written: how far
+    /// back the page reaches. Not always the oldest note's time: a repost
+    /// of a note the page has already brings none, and neither does one
+    /// of a note nobody has, and the page reaches back to them all the
+    /// same.
+    pub reaches_back_to: Option<u64>,
+    /// Whether the relays may have had more than they gave: the page is
+    /// as long as was asked for.
+    pub full: bool,
+}
+
+impl FetchedPage {
+    /// A page that brought `notes` and reaches no further back than
+    /// they do.
+    pub fn of(notes: Vec<Note>, full: bool) -> Self {
+        let reaches_back_to = notes.iter().map(Note::listed_at).min();
+        Self { notes, reaches_back_to, full }
+    }
+}
+
+/// A feed's notes, newest first, each note once: a note that is there for
+/// itself is not there again as somebody's repost, nor the other way
+/// about, and the first to come is the one that stays, where it is.
 #[derive(Debug, Default)]
 pub struct Feed {
     /// Every note.
     notes: Vec<Note>,
-    /// Those of them that answer nothing, over again: a list shows a
-    /// run of notes, and these are not one among the others.
+    /// Those of them that answer nothing, and those somebody reposted,
+    /// whatever they answer, over again: a list shows a run of notes, and
+    /// these are not one among the others.
     starters: Vec<Note>,
     ids: HashSet<EventId>,
+    /// How far back the pages it was filled from reach, if that is
+    /// further than its oldest note (see [`FetchedPage::reaches_back_to`]).
+    reached: Option<u64>,
 }
 
 impl Feed {
@@ -115,14 +161,28 @@ impl Feed {
         self.notes.is_empty()
     }
 
-    /// When the oldest note was written; where the next older page starts.
+    /// How far back it reaches: where the next older page starts. When
+    /// its oldest note came to be in it, or further back, if the pages
+    /// it was filled from reach further than the notes they brought.
     pub fn oldest(&self) -> Option<u64> {
-        self.notes.last().map(|note| note.created_at)
+        let oldest = self.notes.last().map(Note::listed_at);
+        match (oldest, self.reached) {
+            (Some(oldest), Some(reached)) => Some(oldest.min(reached)),
+            (oldest, reached) => oldest.or(reached),
+        }
     }
 
-    /// When the newest note was written.
+    /// When its newest note came to be in it.
     pub fn newest(&self) -> Option<u64> {
-        self.notes.first().map(|note| note.created_at)
+        self.notes.first().map(Note::listed_at)
+    }
+
+    /// A page it was filled from reaches `back_to`: no page that starts
+    /// after that has anything to add.
+    pub fn reach(&mut self, back_to: Option<u64>) {
+        if let Some(back_to) = back_to {
+            self.reached = Some(self.reached.map_or(back_to, |reached| reached.min(back_to)));
+        }
     }
 
     /// Whether the note `id` is among these.
@@ -171,7 +231,9 @@ impl Feed {
                 continue;
             }
             people.extend(note.people().filter(|person| seen.insert(*person)));
-            if !note.is_reply() {
+            // What somebody reposted is theirs to show, whatever it
+            // answers: it is not their answer to anything.
+            if !note.is_reply() || note.repost.is_some() {
                 self.starters.push(note.clone());
             }
             self.notes.push(note);
@@ -227,18 +289,17 @@ impl Pending {
     }
 
     /// Take in `page`, the newest notes the relays have for the list whose
-    /// notes are `feed`, `full` if the relays may have had more than they
-    /// gave. Those `feed` doesn't have wait from now on. Returns the people
-    /// the ones that are new here are shown with.
+    /// notes are `feed`. Those `feed` doesn't have wait from now on.
+    /// Returns the people the ones that are new here are shown with.
     ///
     /// A page that is not full is everything there is. A full one reaches
     /// as far back as its oldest note, and whatever is known to be newer
     /// than that, it joins up with. If it stops short of the notes that
     /// already wait, those are let go of: the page is newer, and a hole
     /// between the two could not be shown.
-    pub fn offer(&mut self, feed: &Feed, page: Vec<Note>, full: bool) -> Vec<PublicKey> {
-        let reaches_back_to = page.iter().map(|note| note.created_at).min();
-        let fresh: Vec<Note> = page.into_iter().filter(|note| !feed.contains(note.id)).collect();
+    pub fn offer(&mut self, feed: &Feed, page: FetchedPage) -> Vec<PublicKey> {
+        let FetchedPage { notes, reaches_back_to, full } = page;
+        let fresh: Vec<Note> = notes.into_iter().filter(|note| !feed.contains(note.id)).collect();
         if fresh.is_empty() {
             return Vec::new();
         }
@@ -275,13 +336,18 @@ impl Pending {
 
 #[cfg(test)]
 mod tests {
-    use super::{Feed, FeedMode, PENDING_MAX, Pending, newest};
+    use super::{Feed, FeedMode, FetchedPage, PENDING_MAX, Pending, newest};
     use crate::nostr::content;
     use crate::nostr::models::{Note, ReplyTo};
     use nostr_sdk::prelude::{EventId, Keys, Kind, PublicKey, ToBech32};
 
     fn author() -> PublicKey {
         Keys::generate().public_key()
+    }
+
+    /// When a note was written, and which it is: what a page is cut by.
+    fn written(note: &Note) -> (u64, EventId) {
+        (note.created_at, note.id)
     }
 
     /// A note whose id is `id` repeated, written at `created_at`.
@@ -294,6 +360,7 @@ mod tests {
             content: content::parse(&format!("note {id}"), 100),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         }
     }
 
@@ -341,7 +408,7 @@ mod tests {
         let busy = [note(5, 500, a), note(4, 400, a), note(3, 300, a)];
         let quiet = [note(5, 500, a), note(2, 200, a), note(1, 100, a)];
 
-        let page = newest(busy.into_iter().chain(quiet), 3);
+        let page = newest(busy.into_iter().chain(quiet), 3, written);
 
         // Cut where the busy relay's answer ends: 2 and 1 wait for the next page.
         assert_eq!(ids(&page), [5, 4, 3]);
@@ -350,8 +417,8 @@ mod tests {
     #[test]
     fn notes_of_the_same_second_keep_one_order() {
         let a = author();
-        let one_way = newest([note(1, 100, a), note(2, 100, a), note(3, 100, a)], 10);
-        let another = newest([note(3, 100, a), note(1, 100, a), note(2, 100, a)], 10);
+        let one_way = newest([note(1, 100, a), note(2, 100, a), note(3, 100, a)], 10, written);
+        let another = newest([note(3, 100, a), note(1, 100, a), note(2, 100, a)], 10, written);
         assert_eq!(ids(&one_way), ids(&another));
     }
 
@@ -436,7 +503,7 @@ mod tests {
         let mut pending = Pending::default();
 
         // The relays' newest page: two notes the feed has, two it hasn't.
-        let people = pending.offer(&feed, page([2, 3, 4, 5], a), false);
+        let people = pending.offer(&feed, FetchedPage::of(page([2, 3, 4, 5], a), false));
 
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [5, 4]);
         assert_eq!(people, [a]);
@@ -444,8 +511,8 @@ mod tests {
         assert_eq!(ids(feed.all()), [3, 2, 1], "nothing was added to the feed");
 
         // The same page again brings nothing new, and one more note joins.
-        assert!(pending.offer(&feed, page([2, 3, 4, 5], a), false).is_empty());
-        pending.offer(&feed, page([4, 5, 6], a), false);
+        assert!(pending.offer(&feed, FetchedPage::of(page([2, 3, 4, 5], a), false)).is_empty());
+        pending.offer(&feed, FetchedPage::of(page([4, 5, 6], a), false));
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [6, 5, 4]);
 
         let (notes, detached) = pending.take();
@@ -459,7 +526,7 @@ mod tests {
         // The feed has 1, 3 and 5; a relay that was behind now has 2.
         let feed = feed_of([1, 3, 5], a);
         let mut pending = Pending::default();
-        pending.offer(&feed, page([1, 2, 3, 5], a), false);
+        pending.offer(&feed, FetchedPage::of(page([1, 2, 3, 5], a), false));
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [2]);
         assert!(!pending.is_detached());
     }
@@ -472,18 +539,18 @@ mod tests {
 
         // A full page of notes all newer than the feed's newest: there may
         // have been more in between.
-        pending.offer(&feed, page([7, 8, 9], a), true);
+        pending.offer(&feed, FetchedPage::of(page([7, 8, 9], a), true));
         assert!(pending.is_detached());
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [9, 8, 7]);
 
         // The next full page reaches back among those that wait: it joins
         // them, and they are still short of the feed.
-        pending.offer(&feed, page([9, 10, 11], a), true);
+        pending.offer(&feed, FetchedPage::of(page([9, 10, 11], a), true));
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [11, 10, 9, 8, 7]);
         assert!(pending.is_detached());
 
         // One that stops short of those that wait takes their place.
-        pending.offer(&feed, page([20, 21], a), true);
+        pending.offer(&feed, FetchedPage::of(page([20, 21], a), true));
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [21, 20]);
         assert!(pending.is_detached());
     }
@@ -495,13 +562,13 @@ mod tests {
         let mut pending = Pending::default();
 
         // Full, and its oldest note is one the feed has: no hole.
-        pending.offer(&feed, page([3, 4, 5], a), true);
+        pending.offer(&feed, FetchedPage::of(page([3, 4, 5], a), true));
         assert!(!pending.is_detached());
 
         // Detached, and then a page that is all there is: joined up again.
-        pending.offer(&feed, page([8, 9], a), true);
+        pending.offer(&feed, FetchedPage::of(page([8, 9], a), true));
         assert!(pending.is_detached());
-        pending.offer(&feed, page([1, 2, 3, 4, 5, 6, 7, 8, 9], a), false);
+        pending.offer(&feed, FetchedPage::of(page([1, 2, 3, 4, 5, 6, 7, 8, 9], a), false));
         assert!(!pending.is_detached());
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [9, 8, 7, 6, 5, 4]);
     }
@@ -514,7 +581,7 @@ mod tests {
         let parent = EventId::from_byte_array([1; 32]);
         let answer = Note { reply_to: Some(ReplyTo { root: parent, parent }), ..note(3, 30, a) };
 
-        pending.offer(&feed, vec![note(2, 20, a), answer, note(4, 40, a)], false);
+        pending.offer(&feed, FetchedPage::of(vec![note(2, 20, a), answer, note(4, 40, a)], false));
 
         assert_eq!(ids(pending.notes(FeedMode::Replies)), [4, 3, 2]);
         assert_eq!(ids(pending.notes(FeedMode::Notes)), [4, 2]);
@@ -531,7 +598,7 @@ mod tests {
             Note { id: EventId::from_byte_array(bytes), ..note(0, 1_000 + at, a) }
         });
 
-        pending.offer(&feed, many.collect(), false);
+        pending.offer(&feed, FetchedPage::of(many.collect(), false));
 
         let waiting = pending.notes(FeedMode::Replies);
         assert_eq!(waiting.len(), PENDING_MAX);
@@ -544,8 +611,69 @@ mod tests {
     fn a_note_of_ones_own_waits_with_the_rest() {
         let a = author();
         let mut pending = Pending::default();
-        pending.offer(&feed_of([1], a), page([2], a), false);
+        pending.offer(&feed_of([1], a), FetchedPage::of(page([2], a), false));
         pending.add(note(3, 30, a));
         assert_eq!(ids(&pending.take().0), [3, 2]);
+    }
+
+    #[test]
+    fn what_somebody_reposted_stands_where_they_reposted_it_and_starts_a_conversation_of_its_own() {
+        let (a, friend) = (author(), author());
+        let mut feed = Feed::default();
+        // An old note reposted lately, and an answer reposted: both are
+        // what the friend posted, and no answers of theirs.
+        let old = note(1, 10, a).reposted(friend, 300);
+        let answer = Note {
+            reply_to: Some(ReplyTo { root: EventId::from_byte_array([9; 32]), parent: EventId::from_byte_array([9; 32]) }),
+            ..note(2, 20, a)
+        };
+        let people = feed.merge([note(3, 200, a), old, answer.clone().reposted(friend, 100), answer.clone()]);
+
+        assert_eq!(ids(feed.notes(FeedMode::Replies)), [1, 3, 2], "by when each came to be there");
+        assert_eq!(ids(feed.notes(FeedMode::Notes)), [1, 3, 2], "a repost is among the notes, whatever it reposts");
+        assert_eq!((feed.newest(), feed.oldest()), (Some(300), Some(100)));
+        assert!(people.contains(&friend) && people.contains(&a), "who reposted is shown with it");
+        // The answer came as a repost first, and is not there again for
+        // itself; nor is a note the list has there again as a repost.
+        assert_eq!(feed.len(), 3);
+        assert!(feed.merge([note(3, 200, a).reposted(friend, 400)]).is_empty());
+        assert_eq!(ids(feed.all()), [1, 3, 2], "what is being read stays where it is");
+        assert_eq!(feed.all()[1].repost, None);
+
+        // An answer that is there for itself is one still.
+        let mut feed = Feed::default();
+        feed.merge([answer]);
+        assert!(feed.notes(FeedMode::Notes).is_empty());
+    }
+
+    #[test]
+    fn a_list_reaches_as_far_back_as_the_pages_it_was_filled_from() {
+        let a = author();
+        let mut feed = feed_of([5, 4, 3], a);
+        assert_eq!(feed.oldest(), Some(30));
+        // A page that reached further back than the notes it brought:
+        // the next one starts where it ended.
+        feed.reach(Some(12));
+        assert_eq!(feed.oldest(), Some(12));
+        // One that did not get as far changes nothing, and none says nothing.
+        feed.reach(Some(25));
+        feed.reach(None);
+        assert_eq!(feed.oldest(), Some(12));
+        // Notes from further back still are where it ends then.
+        feed.merge([note(1, 5, a)]);
+        assert_eq!(feed.oldest(), Some(5));
+
+        // A page says how far back it reaches by its notes, unless it is told.
+        assert_eq!(FetchedPage::of(vec![note(2, 20, a), note(1, 10, a).reposted(a, 90)], true).reaches_back_to, Some(20));
+        assert_eq!(FetchedPage::of(Vec::new(), false).reaches_back_to, None);
+
+        // Notes that wait are those the list has not, a repost of one it
+        // has being none; and they join it by how far the page reaches.
+        let feed = feed_of([1, 2, 3], a);
+        let mut pending = Pending::default();
+        let again = note(2, 20, a).reposted(a, 95);
+        pending.offer(&feed, FetchedPage { notes: vec![note(9, 90, a), again], reaches_back_to: Some(25), full: true });
+        assert_eq!(ids(pending.notes(FeedMode::Replies)), [9]);
+        assert!(!pending.is_detached(), "the page reaches back to what the list has");
     }
 }

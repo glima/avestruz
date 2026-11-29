@@ -393,6 +393,7 @@ mod tests {
             content: content::parse(&said, FEED_NOTE_MAX_CHARS),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         };
         let profiles = HashMap::from([(friend, Profile { name: Some("fiatjaf".into()), ..Profile::default() })]);
 

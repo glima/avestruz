@@ -274,6 +274,7 @@ mod tests {
             content: content::parse(text, FEED_NOTE_MAX_CHARS),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         };
         Notification { id: note.id, who: note.author, what: What::Reply, note: Some(note), ..told(What::Repost, None) }
     }

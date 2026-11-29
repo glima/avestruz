@@ -84,9 +84,9 @@ use crate::nostr::compose::Target;
 use crate::nostr::contacts;
 use crate::nostr::content::QUOTE_DEPTH;
 use crate::nostr::engagement::{self, Doer, Left, Standing};
-use crate::nostr::feed;
+use crate::nostr::feed::{self, FetchedPage};
 use crate::nostr::kept_drafts::{self, DRAFT_KIND};
-use crate::nostr::models::{Note, Profile, reply_to};
+use crate::nostr::models::{Note, Profile, Repost, reply_to};
 use crate::nostr::notifications::{self, NOTIFICATIONS_PAGE, Notification};
 use crate::nostr::outbox::{self, Listed, Whereabouts};
 use crate::nostr::private_relay::PrivateRelay;
@@ -374,9 +374,14 @@ pub fn default_store_path() -> PathBuf {
 /// each its own; a long follow list is asked about in filters of this many.
 const AUTHORS_PER_FILTER: usize = 250;
 
-/// The kinds of event a list of notes is made of: text notes, and comments
+/// The kinds of event a row shows as a note: text notes, and comments
 /// (NIP-22), which are replies to what is not a text note.
-const FEED_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
+const NOTE_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
+
+/// The kinds of event a list of what people posted is asked for: what a
+/// row shows as a note, and the reposts of such (NIP-18), each of which
+/// lists the note it passes on.
+const LISTED_KINDS: [Kind; 4] = [Kind::TextNote, Kind::Comment, Kind::Repost, Kind::GenericRepost];
 
 /// The filters that ask for one page of the notes of `authors`: text notes
 /// and comments, the `limit` newest written at or before `until`. One filter for every
@@ -392,7 +397,7 @@ fn filters_by_id(ids: &[EventId]) -> Vec<Filter> {
 }
 
 fn feed_filters(authors: &[PublicKey], until: Option<u64>, limit: usize) -> Vec<Filter> {
-    let page = Filter::new().kinds(FEED_KINDS).limit(limit);
+    let page = Filter::new().kinds(LISTED_KINDS).limit(limit);
     let page = match until {
         Some(until) => page.until(Timestamp::from_secs(until)),
         None => page,
@@ -725,7 +730,7 @@ impl NostrService {
                             slow.push(relay);
                         }
                         for event in asked.events {
-                            if FEED_KINDS.contains(&event.kind) {
+                            if NOTE_KINDS.contains(&event.kind) {
                                 sightings.record(event.id, relay);
                             }
                             events.entry(event.id).or_insert(event);
@@ -1325,7 +1330,7 @@ impl NostrService {
         if let Err(e) = self.client.database().save_event(event).await {
             tracing::warn!("the published event could not be kept in the store: {e}");
         }
-        if FEED_KINDS.contains(&event.kind) {
+        if NOTE_KINDS.contains(&event.kind) {
             // The relays that took it have it.
             let mut sightings = self.sightings();
             for relay in &took {
@@ -1450,7 +1455,7 @@ impl NostrService {
 
         found
             .into_values()
-            .filter(|event| wanted.contains(&event.id) && FEED_KINDS.contains(&event.kind))
+            .filter(|event| wanted.contains(&event.id) && NOTE_KINDS.contains(&event.kind))
             .map(|event| (event.id, Note::from(event)))
             .collect()
     }
@@ -1576,7 +1581,7 @@ impl NostrService {
         };
         let mut found: HashMap<EventId, Event> = HashMap::from([(focused, note)]);
 
-        let naming = |ids: Vec<EventId>| Filter::new().kinds(FEED_KINDS).events(ids).limit(THREAD_LIMIT);
+        let naming = |ids: Vec<EventId>| Filter::new().kinds(NOTE_KINDS).events(ids).limit(THREAD_LIMIT);
         // Relays are free to send more than the limit asks for, so it is
         // kept to here: the root, and so many of the rest.
         let keep = |found: &mut HashMap<EventId, Event>, events: Vec<Event>| {
@@ -1638,22 +1643,87 @@ impl NostrService {
 
     /// The newest notes of `authors` that are already in the store.
     pub async fn cached_feed(&self, authors: &[PublicKey], limit: usize) -> Result<Vec<Note>, String> {
-        let mut notes = Vec::new();
+        let mut events = Vec::new();
         for filter in feed_filters(authors, None, limit) {
-            let events = self.client.database().query(filter).await.map_err(|e| e.to_string())?;
-            notes.extend(events.into_iter().map(Note::from));
+            events.extend(self.client.database().query(filter).await.map_err(|e| e.to_string())?);
         }
-        Ok(self.with_quotes(feed::newest(notes, limit), Source::Store).await)
+        Ok(self.page_of(events, limit, Source::Store).await.notes)
+    }
+
+    /// The page of a list that `events` make, which is what was given for
+    /// it: its `limit` newest, each as what it lists. A note lists
+    /// itself. A repost lists the note it passes on, as reposted by
+    /// whoever did, when they did: the note it carries, if that is the
+    /// note it says it is, which is then kept in the store as any other
+    /// that was received is; or else the note `source` has by that name
+    /// (see [`Self::notes_by_id`]), and nothing if nobody has it.
+    ///
+    /// A note is listed once: of all that list it, a repost or itself,
+    /// the newest does. Each comes with the notes it quotes, as far as
+    /// `source` has them.
+    async fn page_of(&self, events: Vec<Event>, limit: usize, source: Source) -> FetchedPage {
+        let events = feed::newest(events, limit, |event| (event.created_at.as_secs(), event.id));
+        let reaches_back_to = events.last().map(|event| event.created_at.as_secs());
+        let full = events.len() >= limit;
+
+        // Newest first: the first to list a note is the one that does.
+        let mut listed = HashSet::new();
+        let mut page: Vec<(EventId, Option<Repost>)> = Vec::new();
+        let mut notes: HashMap<EventId, Note> = HashMap::new();
+        let mut sought: HashMap<EventId, Whereabouts> = HashMap::new();
+        for event in events {
+            if NOTE_KINDS.contains(&event.kind) {
+                if listed.insert(event.id) {
+                    page.push((event.id, None));
+                    notes.insert(event.id, Note::from(event));
+                }
+                continue;
+            }
+            let Some(reposted) = engagement::reposted(&event, &NOTE_KINDS) else {
+                continue;
+            };
+            if !listed.insert(reposted.note) {
+                continue;
+            }
+            page.push((reposted.note, Some(Repost { by: event.pubkey, at: event.created_at.as_secs() })));
+            match reposted.carried {
+                Some(carried) => {
+                    if let Err(e) = self.client.database().save_event(&carried).await {
+                        tracing::warn!("a reposted note could not be kept in the store: {e}");
+                    }
+                    notes.insert(reposted.note, Note::from(carried));
+                }
+                None => {
+                    sought.insert(reposted.note, reposted.whereabouts);
+                }
+            }
+        }
+        if !sought.is_empty() {
+            let found = self.notes_by_id(&sought, source, QUOTES_WAIT).await;
+            tracing::debug!("{} of {} reposted note(s) that came without the note were found", found.len(), sought.len());
+            notes.extend(found);
+        }
+        let notes = page
+            .into_iter()
+            .filter_map(|(id, repost)| {
+                let note = notes.remove(&id)?;
+                Some(match repost {
+                    Some(Repost { by, at }) => note.reposted(by, at),
+                    None => note,
+                })
+            })
+            .collect();
+        FetchedPage { notes: self.with_quotes(notes, source).await, reaches_back_to, full }
     }
 
     /// One page of the notes of `authors` from the relays: the `limit`
     /// newest written at or before `until`, or the newest of all, of what
     /// the account's own relays have and what the relays the authors
     /// write to have. Nobody's notes are none, without asking.
-    pub async fn fetch_feed(&self, authors: &[PublicKey], until: Option<u64>, limit: usize) -> Result<Vec<Note>, FetchError> {
+    pub async fn fetch_feed(&self, authors: &[PublicKey], until: Option<u64>, limit: usize) -> Result<FetchedPage, FetchError> {
         let filters = feed_filters(authors, until, limit);
         if filters.is_empty() {
-            return Ok(Vec::new());
+            return Ok(FetchedPage::default());
         }
         // The account's own relays about everyone, and at the same time
         // the relays the authors write to, each about those who do.
@@ -1667,7 +1737,7 @@ impl NostrService {
                 theirs
             }
         };
-        Ok(self.with_quotes(feed::newest(events.into_iter().map(Note::from), limit), Source::Relays).await)
+        Ok(self.page_of(events, limit, Source::Relays).await)
     }
 
     // =========================================================================
@@ -2005,7 +2075,7 @@ impl NostrService {
             for ((_, relay), answer) in asks.iter().zip(answers) {
                 match answer {
                     Ok(asked) => {
-                        for event in asked.events.iter().filter(|event| FEED_KINDS.contains(&event.kind)) {
+                        for event in asked.events.iter().filter(|event| NOTE_KINDS.contains(&event.kind)) {
                             sightings.record(event.id, relay);
                         }
                         found.push(asked.events);
@@ -2030,7 +2100,7 @@ impl NostrService {
     /// has blocked is not connected to.
     pub async fn relay_notes(&self, relay: &RelayUrl) -> Result<Vec<Note>, FetchError> {
         let answers = self.ask_named(std::slice::from_ref(relay), search::latest_notes()).await?;
-        let mut events: Vec<Event> = answers.into_iter().flatten().filter(|event| FEED_KINDS.contains(&event.kind)).collect();
+        let mut events: Vec<Event> = answers.into_iter().flatten().filter(|event| NOTE_KINDS.contains(&event.kind)).collect();
         events.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.id.cmp(&b.id)));
         let notes = events.into_iter().map(Note::from).collect();
         Ok(self.with_quotes(notes, Source::Relays).await)
@@ -2058,7 +2128,7 @@ impl NostrService {
                 Ok(Found::People(people.collect()))
             }
             SearchFor::Notes => {
-                let notes = events.into_iter().filter(|event| FEED_KINDS.contains(&event.kind)).map(Note::from).collect();
+                let notes = events.into_iter().filter(|event| NOTE_KINDS.contains(&event.kind)).map(Note::from).collect();
                 Ok(Found::Notes(self.with_quotes(notes, Source::Relays).await))
             }
         }
@@ -2618,7 +2688,7 @@ mod tests {
             // The store has the note already, and not what it quotes.
             service.client.database().save_event(&quoting).await.unwrap();
             let before = service.cached_feed(&authors, 50).await.unwrap();
-            let fetched = service.fetch_feed(&authors, None, 50).await.unwrap();
+            let fetched = service.fetch_feed(&authors, None, 50).await.unwrap().notes;
             // The relays are gone: what they sent is the store's now.
             relay.shutdown();
             let cached = service.cached_feed(&authors, 50).await.unwrap();
@@ -2670,7 +2740,7 @@ mod tests {
 
             // A page of the feed says where its notes are; and publishing
             // a note, which relays took it.
-            let feed = service.fetch_feed(&[keys.public_key()], None, 50).await.unwrap();
+            let feed = service.fetch_feed(&[keys.public_key()], None, 50).await.unwrap().notes;
             service.publish(&mine).await.unwrap();
             let seen = service.seen_on(&[everywhere.id, on_one.id, mine.id, EventId::from_byte_array([9; 32])]);
             first.shutdown();
@@ -2898,7 +2968,7 @@ mod tests {
             relays[0].add_event(here.clone()).await.unwrap();
             relays[1].add_event(there.clone()).await.unwrap();
             let authors = [near.public_key(), far.public_key()];
-            assert_eq!(service.fetch_feed(&authors, None, 50).await.unwrap().len(), 2);
+            assert_eq!(service.fetch_feed(&authors, None, 50).await.unwrap().notes.len(), 2);
 
             // Swept, neither is in the store, and each is found again
             // where it is: on the account's relay, and where its author
@@ -2911,6 +2981,63 @@ mod tests {
             // What the relays sent is the store's again.
             assert_eq!(service.stored_event(there.id).await, Some(there));
             assert_eq!(service.event(id(9), far.public_key()).await, None);
+        });
+    }
+
+    #[test]
+    fn what_somebody_reposted_is_listed_once_as_they_reposted_it() {
+        with_relays("reposts", 2, 20, async |service, relays, urls| {
+            let (friend, other, stranger) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let repost_at = |event: &Event, by: &Keys, at: u64| {
+                engagement::repost(event, None).custom_created_at(Timestamp::from_secs(at)).finalize(by).unwrap()
+            };
+            // A note of a stranger's that two of those followed reposted,
+            // each carrying it; one of the friend's own, reposted by the
+            // other; one that is reposted by name alone and is on
+            // another relay; and one nobody has.
+            let carried = note_by(&stranger, "worth passing on", 100, vec![]);
+            let own = note_by(&friend, "my own", 150, vec![]);
+            let named = note_by(&stranger, "only named", 120, vec![]);
+            let gone = note_by(&stranger, "nobody kept this", 110, vec![]);
+            let naming = |event: &Event, by: &Keys, at: u64| {
+                let tags = [Tag::parse(["e", &event.id.to_hex(), urls[1].as_str()]).unwrap(), Tag::public_key(event.pubkey)];
+                EventBuilder::new(Kind::Repost, "").tags(tags).custom_created_at(Timestamp::from_secs(at)).finalize(by).unwrap()
+            };
+            let reposts = [
+                repost_at(&carried, &friend, 300),
+                repost_at(&carried, &other, 400),
+                repost_at(&own, &other, 350),
+                naming(&named, &friend, 250),
+                naming(&gone, &friend, 200),
+            ];
+            for event in reposts.iter().chain([&own]) {
+                relays[0].add_event(event.clone()).await.unwrap();
+            }
+            relays[1].add_event(named.clone()).await.unwrap();
+
+            let authors = [friend.public_key(), other.public_key()];
+            let page = service.fetch_feed(&authors, None, 50).await.unwrap();
+            // Newest first by when each was reposted; each note once, as
+            // the newest that lists it does: the other's repost, and not
+            // the friend's earlier one, nor the note for itself.
+            assert_eq!(ids(&page.notes), [carried.id, own.id, named.id]);
+            let by: Vec<_> = page.notes.iter().map(|note| note.repost.map(|repost| (repost.by, repost.at))).collect();
+            assert_eq!(by, [Some((other.public_key(), 400)), Some((other.public_key(), 350)), Some((friend.public_key(), 250))]);
+            // The note is its author's still, written when it was.
+            assert_eq!((page.notes[0].author, page.notes[0].created_at), (stranger.public_key(), 100));
+            assert_eq!(page.notes[0].listed_at(), 400);
+            // The page reaches back to the oldest of what it was made
+            // of, which brought no note; and it is not a full one.
+            assert_eq!((page.reaches_back_to, page.full), (Some(150), false));
+
+            // What a repost carried is in the store, as any note
+            // received is; and what was only named is, once found.
+            assert!(service.stored_event(carried.id).await.is_some());
+            assert!(service.stored_event(named.id).await.is_some());
+            // The store alone gives the same page.
+            let cached = service.cached_feed(&authors, 50).await.unwrap();
+            assert_eq!(ids(&cached), [carried.id, own.id, named.id]);
+            assert_eq!(cached[0].repost.map(|repost| repost.by), Some(other.public_key()));
         });
     }
 
@@ -2932,7 +3059,7 @@ mod tests {
             relays[2].add_event(lost.clone()).await.unwrap();
 
             let authors = [near.public_key(), far.public_key(), nowhere.public_key()];
-            let page = service.fetch_feed(&authors, None, 50).await.unwrap();
+            let page = service.fetch_feed(&authors, None, 50).await.unwrap().notes;
             assert_eq!(ids(&page), [here.id, there.id, older.id], "newest first, from wherever they are");
             // Each was seen on the relay that sent it.
             let seen = service.seen_on(&[here.id, there.id]);
@@ -2945,7 +3072,7 @@ mod tests {
 
             // A page further back comes from there as well, and what came
             // is in the store.
-            let before = service.fetch_feed(&authors, Some(150), 50).await.unwrap();
+            let before = service.fetch_feed(&authors, Some(150), 50).await.unwrap().notes;
             assert_eq!(ids(&before), [older.id]);
             assert!(service.stored_event(there.id).await.is_some());
 
@@ -2953,7 +3080,7 @@ mod tests {
             // lists are in the store.
             relays[0].shutdown();
             tokio::time::sleep(Duration::from_millis(300)).await;
-            let without = service.fetch_feed(&[far.public_key()], None, 50).await.unwrap();
+            let without = service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes;
             assert_eq!(ids(&without), [there.id, older.id]);
         });
     }
@@ -2968,7 +3095,7 @@ mod tests {
             relays[1].add_event(note_by(&one, "on one", 100, vec![])).await.unwrap();
             relays[2].add_event(note_by(&other, "on the other", 200, vec![])).await.unwrap();
 
-            let page = service.fetch_feed(&[one.public_key(), other.public_key()], None, 50).await.unwrap();
+            let page = service.fetch_feed(&[one.public_key(), other.public_key()], None, 50).await.unwrap().notes;
             assert_eq!(page.len(), 1, "one relay was asked, and not the other");
             assert_eq!(service.others.relays().await.len(), 1);
         });
@@ -2977,7 +3104,7 @@ mod tests {
             let far = Keys::generate();
             relays[0].add_event(relay_list(&far, &[&urls[1]], &[])).await.unwrap();
             relays[1].add_event(note_by(&far, "on theirs", 100, vec![])).await.unwrap();
-            assert!(service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().is_empty());
+            assert!(service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes.is_empty());
             assert!(service.others.relays().await.is_empty());
         });
     }
@@ -2997,7 +3124,7 @@ mod tests {
 
             // As the applet opens it: what a list names has to be public.
             let service = NostrService::open(path.clone(), vec![mine.url().await.to_string()]).await.unwrap();
-            assert!(service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().is_empty());
+            assert!(service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes.is_empty());
             assert!(service.others.relays().await.is_empty());
             mine.shutdown();
             theirs.shutdown();
@@ -3016,14 +3143,14 @@ mod tests {
             relays[0].add_event(relay_list(&far, &[&dead, &urls[1]], &[])).await.unwrap();
             relays[1].add_event(there.clone()).await.unwrap();
 
-            let page = service.fetch_feed(&[far.public_key()], None, 50).await.unwrap();
+            let page = service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes;
             assert_eq!(ids(&page), [there.id]);
             assert_eq!(service.others.relays().await.into_keys().collect::<Vec<_>>(), [urls[1].clone()]);
             assert!(service.reached().failed.contains_key(&dead));
 
             // Asked again, it is not tried again: nothing waits for it.
             let asked = Instant::now();
-            assert_eq!(ids(&service.fetch_feed(&[far.public_key()], None, 50).await.unwrap()), [there.id]);
+            assert_eq!(ids(&service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes), [there.id]);
             assert!(asked.elapsed() < Duration::from_secs(2), "{:?}", asked.elapsed());
         });
     }
@@ -3076,7 +3203,7 @@ mod tests {
             let quoting = note_by(&me, &text, 200, vec![]);
             relays[0].add_event(quoting.clone()).await.unwrap();
 
-            let page = service.fetch_feed(&[me.public_key()], None, 50).await.unwrap();
+            let page = service.fetch_feed(&[me.public_key()], None, 50).await.unwrap().notes;
             assert_eq!(ids(&page), [quoting.id]);
             assert_eq!(
                 ids(&page[0].quoted),
@@ -3256,7 +3383,7 @@ mod tests {
             let before = note_by(&me, "before", 100, vec![]);
             assert_eq!(service.publish(&before).await, Ok(1));
             assert!(holds(&urls[0], before.id).await);
-            assert_eq!(ids(&service.fetch_feed(&[other.public_key()], None, 50).await.unwrap()), [elsewhere.id]);
+            assert_eq!(ids(&service.fetch_feed(&[other.public_key()], None, 50).await.unwrap().notes), [elsewhere.id]);
 
             // The account writes to another relay: that one is its own,
             // and the config's is neither written to nor asked.
@@ -3268,13 +3395,19 @@ mod tests {
             let unseen = note_by(&other, "on the config's relay, later", 300, vec![]);
             relays[0].add_event(unseen.clone()).await.unwrap();
             assert!(
-                service.fetch_feed(&[other.public_key()], Some(350), 50).await.unwrap().iter().all(|note| note.id != unseen.id)
+                service
+                    .fetch_feed(&[other.public_key()], Some(350), 50)
+                    .await
+                    .unwrap()
+                    .notes
+                    .iter()
+                    .all(|note| note.id != unseen.id)
             );
 
             // Signed out, the config's relay is back in use.
             assert_eq!(service.use_relays_of(None).await, 0);
             assert_eq!(service.reachable_relays().await, [urls[0].clone()]);
-            assert!(ids(&service.fetch_feed(&[other.public_key()], None, 50).await.unwrap()).contains(&unseen.id));
+            assert!(ids(&service.fetch_feed(&[other.public_key()], None, 50).await.unwrap().notes).contains(&unseen.id));
         });
         // A relay list that names nowhere that answers changes nothing.
         with_relays_reaching("own-no-stand-down", 1, reach, async |service, relays, urls| {
@@ -3603,12 +3736,12 @@ mod tests {
             relays[2].add_event(there.clone()).await.unwrap();
 
             // With nowhere to look things up, they are not found.
-            assert!(service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().is_empty());
+            assert!(service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes.is_empty());
             assert!(service.fetch_profiles_where_written(vec![far.public_key()]).await.is_empty());
 
             // With the indexer, they are, and asked for again at once.
             service.use_listed(vec![urls[1].clone()], Vec::new());
-            assert_eq!(ids(&service.fetch_feed(&[far.public_key()], None, 50).await.unwrap()), [there.id]);
+            assert_eq!(ids(&service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes), [there.id]);
             let found = service.fetch_profiles_where_written(vec![far.public_key()]).await;
             assert_eq!(found.iter().map(|(_, profile)| profile.name.as_deref()).collect::<Vec<_>>(), [Some("Far")]);
         });
@@ -3627,7 +3760,7 @@ mod tests {
 
             // Not for someone's notes, not for a note said to be there,
             // and not to search.
-            assert_eq!(ids(&service.fetch_feed(&[far.public_key()], None, 50).await.unwrap()), [other_note.id]);
+            assert_eq!(ids(&service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes), [other_note.id]);
             let said = vec![(blocked_note.id, Whereabouts { author: None, relay: Some(urls[1].clone()) })];
             assert!(service.notes_listed(said).await.is_empty());
             let searched = service.search(&[urls[1].clone()], "blocked", SearchFor::Notes).await;
@@ -3866,7 +3999,7 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_filter_names_its_authors_its_page_and_only_notes_and_comments() {
+    fn a_feed_filter_names_its_authors_its_page_and_only_notes_comments_and_reposts() {
         let authors = people(2);
         let filters = feed_filters(&authors, Some(1_000), 50);
         let filter = &filters[0];
@@ -3874,7 +4007,7 @@ mod tests {
         assert_eq!(filter.until, Some(Timestamp::from_secs(1_000)));
         assert_eq!(
             filter.kinds.as_ref().map(|kinds| kinds.iter().copied().collect::<Vec<_>>()),
-            Some(vec![Kind::TextNote, Kind::Comment])
+            Some(vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost, Kind::Comment])
         );
         let named = filter.authors.as_ref().unwrap();
         assert!(authors.iter().all(|author| named.contains(author)) && named.len() == 2);

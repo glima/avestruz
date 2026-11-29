@@ -161,6 +161,7 @@ mod tests {
             content: content::parse("one\ntwo\nthree", FEED_NOTE_MAX_CHARS),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         };
         let renderer = crate::views::components::testing::renderer();
         let (profiles, images) = (HashMap::new(), ImageStore::new(1_000_000).0);

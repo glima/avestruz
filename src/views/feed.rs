@@ -183,8 +183,11 @@ impl AppModel {
             if authors.len() == NEW_NOTES_AVATARS {
                 break;
             }
-            if !authors.contains(&note.author) {
-                authors.push(note.author);
+            // Whose doing it is that the note waits: who reposted it, of
+            // one that is there for that.
+            let whose = note.repost.map_or(note.author, |repost| repost.by);
+            if !authors.contains(&whose) {
+                authors.push(whose);
             }
         }
         // Each picture half over the one before it. The first thing in a

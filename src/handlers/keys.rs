@@ -718,6 +718,7 @@ mod tests {
             content: content::parse(said, FEED_NOTE_MAX_CHARS),
             reply_to: None,
             quoted: Vec::new(),
+            repost: None,
         }
     }
 

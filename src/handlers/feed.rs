@@ -40,7 +40,7 @@ use crate::handlers::navigation::scroll_list_to;
 use crate::handlers::relays::ALWAYS_READ;
 use crate::messages::Message;
 use crate::nostr::client::{FEED_PAGE, FetchError, NostrService, Source};
-use crate::nostr::feed::{Feed, FeedMode, FeedPage};
+use crate::nostr::feed::{Feed, FeedMode, FeedPage, FetchedPage};
 use crate::nostr::models::{Note, Profile};
 use crate::state::{AppModel, FeedState, Page, ViewState};
 use crate::views::components::RowHeights;
@@ -60,6 +60,16 @@ pub(crate) fn fetch_profiles(service: NostrService, people: Vec<PublicKey>) -> T
     };
     let theirs = Task::perform(async move { service.fetch_profiles_where_written(people).await }, arrived);
     Task::batch([own, theirs])
+}
+
+/// Whether a page that reaches `back_to` got further back than the
+/// moment it was asked from, `until`: whether there is anything before it
+/// that asking again from where it ends would bring.
+fn went_further_back(back_to: Option<u64>, until: Option<u64>) -> bool {
+    match (back_to, until) {
+        (Some(back_to), Some(until)) => back_to < until,
+        _ => false,
+    }
 }
 
 impl AppModel {
@@ -183,7 +193,7 @@ impl AppModel {
         id: u64,
         page: FeedPage,
         until: Option<u64>,
-        result: Result<Vec<Note>, FetchError>,
+        result: Result<FetchedPage, FetchError>,
     ) -> Task<cosmic::Action<Message>> {
         match page {
             FeedPage::Newest => self.handle_newest_fetched(id, result),
@@ -198,7 +208,7 @@ impl AppModel {
     /// reading it: when it is empty, or being filled for the first time and
     /// still at its top. After that they wait to be asked for, and what is
     /// on show stays as it is, unless this page was asked for by hand.
-    fn handle_newest_fetched(&mut self, id: u64, result: Result<Vec<Note>, FetchError>) -> Task<cosmic::Action<Message>> {
+    fn handle_newest_fetched(&mut self, id: u64, result: Result<FetchedPage, FetchError>) -> Task<cosmic::Action<Message>> {
         let mode = self.config.feed_mode;
         let Some(state) = self.feed_mut(id) else {
             return Task::none();
@@ -207,14 +217,14 @@ impl AppModel {
         let asked_for = std::mem::take(&mut state.show_when_fetched);
         let first = !std::mem::replace(&mut state.settled, true);
         match result {
-            Ok(notes) => {
-                let received = notes.len();
+            Ok(fetched) => {
+                let received = fetched.notes.len();
                 let unread = state.feed.is_empty() || (first && state.position.get() <= 0.0);
                 // What the store had to show came without the quoted notes
                 // only the relays have: while nobody can have been
                 // reading, it is shown with them.
-                let mut people = if unread { state.feed.take_quotes_from(&notes) } else { Vec::new() };
-                people.extend(state.pending.offer(&state.feed, notes, received >= FEED_PAGE));
+                let mut people = if unread { state.feed.take_quotes_from(&fetched.notes) } else { Vec::new() };
+                people.extend(state.pending.offer(&state.feed, fetched));
                 tracing::info!(
                     "list {id}: {received} note(s) from the relays for Newest, {} not shown yet",
                     state.pending.notes(mode).len()
@@ -246,7 +256,7 @@ impl AppModel {
         &mut self,
         id: u64,
         until: Option<u64>,
-        result: Result<Vec<Note>, FetchError>,
+        result: Result<FetchedPage, FetchError>,
     ) -> Task<cosmic::Action<Message>> {
         let mode = self.config.feed_mode;
         let Some(state) = self.feed_mut(id) else {
@@ -260,7 +270,7 @@ impl AppModel {
         }
         let (before, shown_before) = (state.feed.len(), state.feed.notes(mode).len());
         match result {
-            Ok(notes) => {
+            Ok(FetchedPage { notes, reaches_back_to, .. }) => {
                 let received = notes.len();
                 let task = self.merge_notes(id, notes);
                 let Some(state) = self.feed_mut(id) else {
@@ -269,11 +279,17 @@ impl AppModel {
                 let added = state.feed.len() - before;
                 let shown = state.feed.notes(mode).len() - shown_before;
                 tracing::info!("list {id}: {received} note(s) from the relays for Older, {added} new, {shown} to show");
-                state.end_reached = added == 0;
+                // A page may reach further back than the notes it brought:
+                // what it was made of may all be reposts of notes the list
+                // has. The list then goes on from where the page ends, and
+                // has not come to its end.
+                let further_back = went_further_back(reaches_back_to, until);
+                state.feed.reach(reaches_back_to);
+                state.end_reached = added == 0 && !further_back;
                 // Nothing to show in the page: whoever scrolled here has
                 // nothing new under them to scroll to, so the list goes on
                 // by itself, for a while.
-                let further = if shown > 0 || added == 0 {
+                let further = if shown > 0 || state.end_reached {
                     state.barren_pages = 0;
                     Task::none()
                 } else {
@@ -621,5 +637,22 @@ pub(crate) fn fetch_error_text(error: FetchError) -> String {
         FetchError::NoRelayReachable => fl!("error-no-relay"),
         FetchError::Failed(error) => fl!("error-feed", error = error),
         FetchError::Incomplete => fl!("error-feed", error = fl!("error-relays-incomplete")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::went_further_back;
+
+    #[test]
+    fn a_page_that_brought_nothing_is_the_end_only_if_it_got_no_further_back() {
+        // Asked from 500, it reaches 320: whatever it brought, there may
+        // be more before that.
+        assert!(went_further_back(Some(320), Some(500)));
+        // It reaches no further than where it was asked from, or nothing
+        // came at all: asking again would bring the same.
+        assert!(!went_further_back(Some(500), Some(500)));
+        assert!(!went_further_back(None, Some(500)));
+        assert!(!went_further_back(Some(320), None));
     }
 }
