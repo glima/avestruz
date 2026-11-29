@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `j` | The next row: marked, and put at the top of what is in view |
 //! | `k` | The one before |
-//! | Home | The very top, and no row marked |
+//! | Home | The very top: its first row is marked |
 //! | `l`, Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is |
 //! | `y` | Copy a link to the marked note that anyone can open, as the chain link under it does |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
@@ -34,9 +34,28 @@
 //! enough under it: the last rows of a list can't be, and in a thread
 //! that fits the popup none can. So where the keyboard is does not go by
 //! where the list is scrolled to alone. The row it is at is **marked**,
-//! with a line around it, and each list keeps its own mark: coming back
-//! from a thread, the note it was opened from is marked still, and `j`
-//! goes on from there.
+//! with a bar beside it (see
+//! [`Marked`](crate::views::components::Marked)), and each list keeps its
+//! own mark: coming back from a thread, the note it was opened from is
+//! marked still, and `j` goes on from there.
+//!
+//! A list that shows has a row marked from the first, before any key is
+//! pressed: with none marked, the row at the top of what is in view is,
+//! as soon as there is one (see [`AppModel::mark_where_the_view_is`]). A
+//! thread starts with the note it was opened for marked. Scrolling by
+//! hand does not carry the mark along: it stays where it was put, and
+//! the keys go by where the view is once it is out of it. A popup that
+//! opens puts it back where the view is, so that it is seen.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     any["Anything happened, with the popup open"] --> has{"Is a row of the list on show marked?"}
+//!     has -->|"yes"| stays["It stays where it is"]
+//!     has -->|"no"| first["The row at the top of what is in view is marked, if there is one"]
+//!     opens["The popup opens"] --> seen{"Is the marked row where the view is?"}
+//!     seen -->|"yes"| stays
+//!     seen -->|"no"| first
+//! ```
 //!
 //! ```mermaid
 //! flowchart TD
@@ -65,6 +84,8 @@
 //!
 //! A mark the list was scrolled away from is not gone back to: a key
 //! then goes by what is in view, as it does with nothing marked.
+
+use std::cell::Cell;
 
 use cosmic::prelude::*;
 use nostr_sdk::prelude::{EventId, PublicKey};
@@ -144,6 +165,19 @@ fn marked_row(rows: &[Row], marked: Option<EventId>, here: f32, view: f32) -> Op
     let at = rows.iter().position(|row| row.key == Some(marked))?;
     let start = rows.get(at)?.start;
     (start >= here - AT_THE_TOP && start <= here + view).then_some(at)
+}
+
+/// The row to mark for where the view is, if it is another than the one
+/// `marked`: the row at the top of what is in view, in a list scrolled to
+/// `here` that shows `view` points of itself, where none is marked or the
+/// list was scrolled away from the one that is. `None` if the mark is
+/// where the view is already, and if what is at the top is no row to
+/// mark: who a profile is of, above their notes.
+fn mark_for_view(rows: &[Row], marked: Option<EventId>, here: f32, view: f32) -> Option<EventId> {
+    if marked_row(rows, marked, here, view).is_some() {
+        return None;
+    }
+    rows.get(row_at_top(rows, here)?)?.key
 }
 
 /// The row at the top of what is in view, in a list scrolled to `here`:
@@ -335,6 +369,58 @@ impl AppModel {
         }
     }
 
+    /// Where how far the list on show is scrolled is kept. `None` where
+    /// what is on show is no list.
+    fn place_on_show(&self) -> Option<&Cell<f32>> {
+        match self.view_state {
+            ViewState::Feed => Some(&self.following.position),
+            ViewState::Page => self.pages.last().map(Page::place),
+            _ => None,
+        }
+    }
+
+    /// See that the list on show has a row marked, if the popup is open
+    /// and there is a row to mark: with none marked, the row at the top
+    /// of what is in view is, from then on. So a list shows where the
+    /// keyboard is from the first, before any key is pressed: as it
+    /// opens, as its rows arrive, and after Home.
+    ///
+    /// `anew` is for a popup that just opened: a mark the list was
+    /// scrolled away from, by hand, is then put where the view is, since
+    /// the mark is to be seen when the popup is. At any other time a mark
+    /// stays where it was put: scrolling does not carry it along.
+    pub(crate) fn mark_where_the_view_is(&mut self, anew: bool) {
+        if self.popup.is_none() {
+            return;
+        }
+        // Most of the time there is a mark, and nothing to look at.
+        if !anew && self.mark_on_show().is_none_or(|mark| mark.is_some()) {
+            return;
+        }
+        let Some(Rows { rows, here, marked }) = self.rows_at_the_keys() else {
+            return;
+        };
+        let to_mark = mark_for_view(&rows, marked, here, self.popup_max_height());
+        if let (Some(mark), Some(key)) = (self.mark_on_show(), to_mark) {
+            *mark = Some(key);
+        }
+    }
+
+    /// Have the list on show read from its top, which what it lists just
+    /// changed under it: no row is marked, so that its first one is (see
+    /// [`Self::mark_where_the_view_is`]), and it is scrolled there. The
+    /// place it keeps says so at once, and not only when it is next drawn:
+    /// the mark goes by it.
+    pub(crate) fn read_from_the_top(&mut self) -> Task<cosmic::Action<Message>> {
+        if let Some(mark) = self.mark_on_show() {
+            *mark = None;
+        }
+        if let Some(place) = self.place_on_show() {
+            place.set(0.0);
+        }
+        scroll_list_to(0.0)
+    }
+
     /// `j`, `k` or Home was pressed: with a list on show, and nothing
     /// over it, the next row, the one before, or the very top goes to the
     /// top of what is in view, as far as the list scrolls, and the row is
@@ -365,6 +451,12 @@ impl AppModel {
         };
         if let Some(mark) = self.mark_on_show() {
             *mark = to.and_then(|to| rows.get(to)).and_then(|row| row.key);
+        }
+        // Where it is about to be, said at once: a list with no row
+        // marked has the one at the top of what is in view marked (see
+        // `mark_where_the_view_is`), and that is told by this.
+        if let Some(place) = self.place_on_show() {
+            place.set(start);
         }
         scroll_list_to(start)
     }
@@ -610,7 +702,7 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leads, Pressed, Row, marked_row, pressed, row_at_top, stepped, stepped_way, under};
+    use super::{Leads, Pressed, Row, mark_for_view, marked_row, pressed, row_at_top, stepped, stepped_way, under};
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
     use crate::nostr::models::Note;
     use crate::state::{Passing, Step};
@@ -750,6 +842,8 @@ mod tests {
 
     #[test]
     fn home_goes_to_the_very_top_from_anywhere_but_there_and_marks_nothing() {
+        // Nothing itself, that is: a list with no row marked has its
+        // first one marked from there (see `mark_for_view`).
         let rows = rows(&[0.0, 100.0, 350.0]);
         assert_eq!(stepped(&rows, 350.0, Some(2), Step::Top), Some((None, 0.0)));
         assert_eq!(stepped(&rows, 12.0, None, Step::Top), Some((None, 0.0)));
@@ -785,6 +879,34 @@ mod tests {
         // With only its last line left, it is the one under it.
         assert_eq!(row_at_top(&rows, 330.0), Some(2));
         assert_eq!(row_at_top(&[], 0.0), None);
+    }
+
+    #[test]
+    fn a_list_with_no_row_marked_where_it_shows_has_the_one_at_the_top_marked() {
+        let rows = rows(&[0.0, 100.0, 350.0, 430.0]);
+        let view = 600.0;
+        // Nothing marked: a list that just got its rows, or one gone to
+        // the top of by Home. The row at the top of what is in view.
+        assert_eq!(mark_for_view(&rows, None, 0.0, view), Some(id(1)));
+        assert_eq!(mark_for_view(&rows, None, 180.0, view), Some(id(2)), "part of the way down it");
+        assert_eq!(mark_for_view(&rows, None, 330.0, view), Some(id(3)), "only its last line is left");
+        // A mark the list no longer has a row for.
+        assert_eq!(mark_for_view(&rows, Some(id(9)), 100.0, view), Some(id(2)));
+        // A mark the list was scrolled away from, as a popup that opens
+        // finds it: it is put where the view is.
+        assert_eq!(mark_for_view(&rows, Some(id(1)), 350.0, view), Some(id(3)));
+        assert_eq!(mark_for_view(&rows, Some(id(4)), 0.0, 300.0), Some(id(1)));
+        // A mark that is where the view is stays.
+        assert_eq!(mark_for_view(&rows, Some(id(3)), 100.0, view), None);
+        assert_eq!(mark_for_view(&rows, Some(id(2)), 100.0, view), None);
+        // No rows, no mark.
+        assert_eq!(mark_for_view(&[], None, 0.0, view), None);
+
+        // Who someone is, above their notes, is no row to mark: at the
+        // top of their page nothing is, until their notes are come to.
+        let rows = under(300.0, self::rows(&[0.0, 120.0, 200.0]));
+        assert_eq!(mark_for_view(&rows, None, 0.0, view), None);
+        assert_eq!(mark_for_view(&rows, None, 300.0, view), Some(id(1)));
     }
 
     #[test]

@@ -138,6 +138,7 @@ impl AppModel {
         page.heights = RowHeights::default();
         page.people_position.set(0.0);
         page.notes_position.set(0.0);
+        page.marked = None;
         page.people_progress = SearchProgress::Idle;
         page.notes_progress = SearchProgress::Idle;
         page.serial

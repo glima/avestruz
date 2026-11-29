@@ -62,7 +62,7 @@ Early. What works today:
   |---|---|
   | `j` | The next note: marked, and put at the top of what is in view |
   | `k` | The one before |
-  | Home | The very top |
+  | Home | The very top, and its first note |
   | `l` or Enter | Open the marked note: its thread |
   | `y` | Copy a share link to the marked note |
   | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
@@ -81,10 +81,15 @@ Early. What works today:
   | Ctrl+P | In the composer: what is being written as it will show, and back to writing it |
   | Ctrl+Shift+S | Save a picture of the popup, as it shows, to your pictures folder (`avestruz-<date>_<time>.png`) |
 
-  The note the keyboard is at has a line around it. A list keeps its
-  mark: back from a thread, the note it was opened from is marked
-  still, and `j` goes on from there. With nothing marked, Enter, `y`
-  and Space are for the note at the top of what is in view. On a
+  The note the keyboard is at has a short bar beside it, in the accent
+  colour, in the margin: it touches nothing of the note. It is there
+  from the first, before any key is pressed: on the note at the top of
+  what is in view, and in a thread on the note it was opened for. A
+  list keeps its mark: back from a thread, the note it was opened from
+  is marked still, and `j` goes on from there. Scrolling by hand leaves
+  the mark where it was; once it is out of view, Enter, `y` and Space
+  are for the note at the top of what is in view, and opening the popup
+  again puts the mark there. On a
   profile, who they are is the first place, above their first note.
   The keys are the text's where something is being typed. What the
   keys do is listed in a view of its own, which `?` opens, as

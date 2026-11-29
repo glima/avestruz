@@ -268,6 +268,8 @@ impl AppModel {
         }
         let new_id = Id::unique();
         self.popup.replace(new_id);
+        // Where the keyboard is shows from the first, where the list is.
+        self.mark_where_the_view_is(true);
         let anchor = popup_anchor(self.core.applet.anchor, panel_wing());
         let settings = SctkLayerSurfaceSettings {
             id: new_id,

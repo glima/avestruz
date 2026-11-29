@@ -32,6 +32,7 @@
 //! | [`constants`](mod@constants) | Sizes shared between views, and the scroller they share |
 //! | [`icons`](mod@icons) | The app icon, embedded |
 //! | [`link_preview`](mod@link_preview) | What a web page a note links to says of itself, as a card |
+//! | [`mark_bar`](mod@mark_bar) | The mark of the row the keyboard is at: a bar beside it |
 //! | [`media_placeholder`](mod@media_placeholder) | The space a picture will take, held while it loads |
 //! | [`menu`](mod@menu) | A small menu that opens under what was pressed |
 //! | [`note_row`](mod@note_row) | One note as a row of a list |
@@ -52,6 +53,7 @@ pub mod chip;
 pub mod constants;
 pub mod icons;
 pub mod link_preview;
+pub mod mark_bar;
 pub mod media_placeholder;
 pub mod menu;
 pub mod note_row;
@@ -78,6 +80,7 @@ pub use icons::{
     app_icon, bell_icon, bookmark_icon, fold_icon, like_icon, link_icon, relays_icon, reply_icon, repost_icon, zap_icon,
 };
 pub use link_preview::{link_preview, link_preview_height};
+pub use mark_bar::Marked;
 pub use media_placeholder::{MediaPlaceholder, shown_size};
 pub use menu::{MENU_GAP, MENU_WIDTH, choice_menu, menu, menu_at, menu_height};
 pub use note_row::{

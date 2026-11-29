@@ -225,15 +225,18 @@ pub struct ThreadState {
 }
 
 impl ThreadState {
-    /// `thread`, just opened: the relays are about to be asked.
+    /// `thread`, just opened: the relays are about to be asked. The
+    /// keyboard is at the note it was opened for, wherever that turns out
+    /// to be among the others.
     pub fn new(thread: Thread) -> Self {
+        let marked = Some(thread.focused());
         Self {
             thread,
             heights: RowHeights::default(),
             expanded: Expanded::default(),
             loading: true,
             position: Cell::new(0.0),
-            marked: None,
+            marked,
         }
     }
 }
@@ -630,12 +633,17 @@ pub enum Page {
 impl Page {
     /// How far the page's list is scrolled.
     pub fn position(&self) -> f32 {
+        self.place().get()
+    }
+
+    /// Where how far the page's list is scrolled is kept.
+    pub fn place(&self) -> &Cell<f32> {
         match self {
-            Self::Thread(state) => state.position.get(),
-            Self::Profile(state) => state.notes.position.get(),
-            Self::Bookmarks(page) => page.notes.position.get(),
-            Self::Search(page) => page.position().get(),
-            Self::Notifications(page) => page.position.get(),
+            Self::Thread(state) => &state.position,
+            Self::Profile(state) => &state.notes.position,
+            Self::Bookmarks(page) => &page.notes.position,
+            Self::Search(page) => page.position(),
+            Self::Notifications(page) => &page.position,
         }
     }
 }

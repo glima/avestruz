@@ -46,9 +46,9 @@ use crate::state::{Expanded, Passing, ReactionMenu, RepostMenu, WHO_SHOWN, WhoMe
 use crate::video::Videos;
 use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADDING_Y, TABLE_LINE, TableGrid, column_widths};
 use crate::views::components::{
-    MENU_GAP, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon, like_icon, link_icon,
-    link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu, relays_icon,
-    reply_icon, repost_icon, shown_size, video_box, video_height, zap_icon,
+    MENU_GAP, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon, like_icon,
+    link_icon, link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu,
+    relays_icon, reply_icon, repost_icon, shown_size, video_box, video_height, zap_icon,
 };
 
 /// The sizes a row is set in, all from one: the size of a note's text,
@@ -741,23 +741,12 @@ pub fn opening_thread<'a>(row: Element<'a, Message>, id: EventId, context: &RowC
     }
 }
 
-/// How round the corners of the line around the marked row are.
-const MARK_RADIUS: f32 = 8.0;
-
-/// `row`, the row told apart by `id`, with a line around it in the accent
-/// colour if it is the one the keyboard is at. The line is drawn over the
-/// row's edge and takes no room: a row is the same size marked and not.
+/// `row`, the row told apart by `id`, with a bar beside it in the accent
+/// colour if it is the one the keyboard is at (see [`Marked`]). The bar is
+/// beside the row and takes no room: a row is the same size marked and
+/// not.
 pub fn marking<'a>(row: Element<'a, Message>, id: EventId, context: &RowContext<'_>) -> Element<'a, Message> {
-    if context.marked != Some(id) {
-        return row;
-    }
-    let accent = context.accent;
-    container(row)
-        .class(cosmic::theme::Container::custom(move |_theme| container::Style {
-            border: Border { color: accent, width: 1.0, radius: MARK_RADIUS.into() },
-            ..container::Style::default()
-        }))
-        .into()
+    Marked::new(row, (context.marked == Some(id)).then_some(context.accent)).into()
 }
 
 /// One of a note's actions, to be pressed: its icon in `color`, the count

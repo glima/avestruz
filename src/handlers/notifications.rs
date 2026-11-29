@@ -31,7 +31,6 @@ use cosmic::prelude::*;
 use cosmic::widget::segmented_button;
 use nostr_sdk::prelude::{PublicKey, ToBech32};
 
-use crate::handlers::navigation::scroll_list_to;
 use crate::helpers::unix_now;
 use crate::messages::Message;
 use crate::nostr::client::{FetchError, Notified, Source};
@@ -303,6 +302,6 @@ impl AppModel {
             return Task::none();
         }
         self.notification_tabs.activate(chosen);
-        scroll_list_to(0.0)
+        self.read_from_the_top()
     }
 }

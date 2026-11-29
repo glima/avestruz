@@ -320,8 +320,10 @@ impl AppModel {
             state.end_reached = false;
             state.barren_pages = 0;
         }
-        // Where it is read from when it next shows, if it isn't showing.
+        // Where it is read from when it next shows, if it isn't showing;
+        // and the keyboard is at the first of them, not where it was.
         state.position.set(0.0);
+        state.marked = None;
         let to_top = if self.list_on_show(id) { scroll_list_to(0.0) } else { Task::none() };
         Task::batch([self.merge_notes(id, notes), to_top, self.look_back_if_nothing_to_show(id)])
     }
@@ -406,7 +408,7 @@ impl AppModel {
             tasks.push(self.look_back_if_nothing_to_show(id));
         }
         if self.view_state == ViewState::Feed {
-            tasks.push(scroll_list_to(0.0));
+            tasks.push(self.read_from_the_top());
         }
         Task::batch(tasks)
     }

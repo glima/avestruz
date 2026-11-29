@@ -432,6 +432,9 @@ impl cosmic::Application for AppModel {
     /// happened instead.
     fn update(&mut self, message: Self::Message) -> Task<cosmic::Action<Self::Message>> {
         let task = self.handle(message);
+        // Whatever the message did, the list on show may have got its
+        // first rows by it, or be another list: it has a row marked.
+        self.mark_where_the_view_is(false);
         // Whatever the message did, the notifications may have come into
         // view by it, or gone out of it.
         self.watch_notifications();
