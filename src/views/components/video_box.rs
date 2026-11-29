@@ -15,6 +15,10 @@
 //! opens a menu of speeds. At the end of the bar, either way, the
 //! link it came as opens in the browser.
 //!
+//! A video that has been on its way for too long says so where it would
+//! play, with a button that has all of it fetched and played from that
+//! (see [`Playback::stalled`]).
+//!
 //! Sound alone a note links to has the bar and nothing over it (see
 //! [`sound_box`]): it has no pictures to give room to. Until it is played
 //! the bar has the link it came as; why it can't be played, if it can't,
@@ -55,6 +59,10 @@ const VIDEO_BAR_SPACING: u16 = 6;
 const PLAY_ICON_SIZE: u16 = 32;
 const PLAY_PADDING: u16 = 12;
 const PLAY_DISC: f32 = 0.6;
+
+/// The room between what a video that would not start says and the
+/// button under it.
+const STALLED_SPACING: u16 = 6;
 
 /// How wide the slider is that sets how loud a video is.
 const VOLUME_WIDTH: f32 = 64.0;
@@ -220,11 +228,29 @@ fn on_dark<'a>(shown: impl Into<Element<'a, Message>>, radius: f32) -> Element<'
         .into()
 }
 
+/// What a video that has been on its way for too long says of itself,
+/// and under that the button that has all of it fetched and played from
+/// that: in a line each, and no taller than the smallest room a video
+/// has.
+fn stalled<'a>(url: &str, context: &RowContext<'a>) -> Element<'a, Message> {
+    let small = context.sizes.time();
+    let said = text(fl!("video-stalled")).size(small).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
+    let fetch = button::text(fl!("video-fetch-whole")).font_size(small).on_press(Message::VideoWhole(url.to_string()));
+    let shown = widget::Column::new().push(said).push(fetch).spacing(STALLED_SPACING).align_x(Alignment::Center);
+    on_dark(shown, CARD_RADIUS)
+}
+
 /// What a video shows where it plays: its latest picture, or before it has
 /// one a picture that stands for it; and over that the play button while
-/// it is held, that it is on its way while it is, or why it can't be
-/// played, which is said on its own.
-fn screen<'a>(playback: Option<&'a Playback>, posters: &'a [String], context: &RowContext<'a>) -> Element<'a, Message> {
+/// it is held, that it is on its way while it is, the offer to fetch all
+/// of it once that has been too long, or why it can't be played, which is
+/// said on its own.
+fn screen<'a>(
+    url: &str,
+    playback: Option<&'a Playback>,
+    posters: &'a [String],
+    context: &RowContext<'a>,
+) -> Element<'a, Message> {
     let failed = playback.is_some_and(|playback| playback.error.is_some());
     let picture = match playback.and_then(|playback| playback.frame.clone()) {
         _ if failed => None,
@@ -237,6 +263,7 @@ fn screen<'a>(playback: Option<&'a Playback>, posters: &'a [String], context: &R
             let why = truncate_chars(why.lines().next().unwrap_or_default(), VIDEO_REASON_MAX_CHARS);
             Some(container(said(fl!("video-failed", error = why.as_ref()))).padding(PLAY_PADDING).into())
         }
+        Some(playback) if playback.stalled() => Some(stalled(url, context)),
         Some(playback) if playback.loading() => Some(on_dark(said(fl!("video-loading")), CARD_RADIUS)),
         Some(playback) if playback.playing => None,
         _ => Some(play_button()),
@@ -413,7 +440,7 @@ pub fn video_box<'a>(
     // Being built is being on screen: asking for it here is what keeps it
     // playing.
     let playback = context.videos.shown(url);
-    let screen: Element<'a, Message> = Element::new(Screen { size, content: screen(playback, posters, context) });
+    let screen: Element<'a, Message> = Element::new(Screen { size, content: screen(url, playback, posters, context) });
     framed(
         pressed(url, false),
         widget::Column::new().push(screen).push(bar(url, label.into(), false, playback, context)),

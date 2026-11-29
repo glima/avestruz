@@ -589,6 +589,11 @@
 //! gives nothing away is asked for its preview like any page, and if its
 //! server calls it a video, the card it gets offers to play it.
 //!
+//! A video that has shown nothing for a while, and is not filling up,
+//! offers to be fetched whole; `VideoWhole` is that asked for, and
+//! [`Videos::fetch_whole`](crate::video::Videos::fetch_whole) starts it
+//! again that way.
+//!
 //! Sound alone that a note links to goes the same way, with
 //! `SoundPress` where a video has `VideoPress`, and with one difference in
 //! what is fetched: all of it, into a file, and not as much as is needed

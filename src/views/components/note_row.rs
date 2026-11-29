@@ -1784,6 +1784,7 @@ mod tests {
                     Message::ExpandNote(_) => "show more",
                     Message::CollapseNote(_) => "show less",
                     Message::VideoPress(_) => "play",
+                    Message::VideoWhole(_) => "whole",
                     Message::VideoMute => "mute",
                     Message::VideoSpeedMenu => "speeds",
                     Message::CloseVideoSpeedMenu => "close",
@@ -1940,7 +1941,33 @@ mod tests {
             let mut failed = Playback::held(url);
             failed.error = Some("no decoder for this, and a long account of which one. ".repeat(20));
             assert_eq!(height(&videos_having(Some(failed), &[])), unplayed, "failed");
+            // On its way for too long, with the offer to fetch it whole.
+            assert_eq!(height(&videos_having(Some(Playback::held_stalled(url)), &[])), unplayed, "stalled");
         }
+    }
+
+    #[test]
+    fn a_video_that_will_not_start_offers_to_be_fetched_whole() {
+        let url = "https://example.com/clip.mp4";
+        // Low and wide: the whole row is within reach, and it is the
+        // least room the offer has to fit in.
+        let mut with_video = note(&format!("watch this\n{url}"));
+        with_video.content.videos[0].size = Some((640, 100));
+        let down = |videos: &Videos| clicked_down_with(&with_video, &no_previews(), videos, WIDTH / 2.0);
+
+        // On its way: a click anywhere on it holds it, as on one that
+        // plays.
+        let mut loading = Playback::held(url);
+        loading.playing = true;
+        assert_eq!(down(&videos_having(Some(loading), &[])), ["thread", "play", "thread", ""]);
+        // For too long: in the middle of it is the button, which asks for
+        // all of it and does not hold it too. Around it, as before.
+        let stalled = videos_having(Some(Playback::held_stalled(url)), &[]);
+        assert_eq!(down(&stalled), ["thread", "play", "whole", "play", "thread", ""]);
+        // The offer is all within the room the video has: the row is as
+        // tall as it was.
+        let height = |videos: &Videos| measured_height_playing(&with_video, &no_images(), &no_previews(), videos, SIZE, WIDTH);
+        assert_eq!(height(&stalled), height(&Videos::default()));
     }
 
     #[test]

@@ -61,6 +61,17 @@
 //! it may be played: a short Ogg file does not play from its start
 //! otherwise.
 //!
+//! A video is read as it comes, from its start on. One that has had
+//! nothing to show for a while, and is not still filling up
+//! ([`STALLED`]), may be one that can't be played that way: a file with
+//! all its pictures first and its sound after them never has the first
+//! of both within reach, and GStreamer waits for both, for ever and
+//! without saying so. Its reader is then offered to have all of
+//! it fetched, as sound is, and played from that
+//! ([`Videos::fetch_whole`]). It is an offer and not done unasked: most
+//! videos that are slow to start are only slow, and one fetched whole is
+//! fetched whole whether it is watched to its end or not.
+//!
 //! A link to YouTube is to a page, and what there is to play of it has to
 //! be found first (see [`crate::youtube`]). Its [`Playback`] is there from
 //! the press, saying it is on its way, and gets its player when the
@@ -98,6 +109,12 @@ pub const TICK_PAUSED: Duration = Duration::from_millis(250);
 /// before it is drawn once has not been long about it.
 const UNSEEN: Duration = Duration::from_millis(700);
 const UNSEEN_VIEWS: u64 = 3;
+
+/// How long a video that is read as it comes may have nothing to show,
+/// while it is not filling up either, before its reader is offered to
+/// have all of it fetched: longer than one that is merely slow takes
+/// once it has what it needs.
+pub(crate) const STALLED: Duration = Duration::from_secs(6);
 
 /// How often a video is asked whether its sound is off, and how loud it
 /// is. That is not the mute button's alone to say: the system may start a
@@ -310,6 +327,15 @@ enum Happened {
     Failed(String),
 }
 
+/// What a player has said since it was last asked.
+#[derive(Default)]
+struct Heard {
+    /// It ended, or failed.
+    happened: Option<Happened>,
+    /// It is short of what to play, and getting more of it.
+    filling: bool,
+}
+
 /// One video, being played by GStreamer. Dropping it stops it.
 struct Player {
     playbin: gst::Element,
@@ -453,21 +479,30 @@ impl Player {
     }
 
     /// Hear what it has said since it was last asked: that it ended, or
-    /// that it failed. While it is short of what to play it is held, and
-    /// let go again, if it is `playing`, when it has enough.
-    fn poll(&self, playing: bool) -> Option<Happened> {
-        let bus = self.playbin.bus()?;
-        let mut happened = None;
+    /// that it failed; and whether it is filling up. While it is short of
+    /// what to play it is held, and let go again, if it is `playing`,
+    /// when it has enough.
+    fn poll(&self, playing: bool) -> Heard {
+        let mut heard = Heard::default();
+        let Some(bus) = self.playbin.bus() else {
+            return heard;
+        };
         while let Some(message) = bus.pop() {
             match message.view() {
-                gst::MessageView::Eos(_) => happened = happened.or(Some(Happened::Ended)),
-                gst::MessageView::Error(error) => return Some(Happened::Failed(error.error().to_string())),
-                gst::MessageView::Buffering(buffering) if buffering.percent() < 100 => self.pause(),
+                gst::MessageView::Eos(_) => heard.happened = heard.happened.or(Some(Happened::Ended)),
+                gst::MessageView::Error(error) => {
+                    heard.happened = Some(Happened::Failed(error.error().to_string()));
+                    return heard;
+                }
+                gst::MessageView::Buffering(buffering) if buffering.percent() < 100 => {
+                    heard.filling = true;
+                    self.pause();
+                }
                 gst::MessageView::Buffering(_) if playing => self.play(),
                 _ => {}
             }
         }
-        happened
+        heard
     }
 }
 
@@ -493,6 +528,13 @@ pub struct Playback {
     /// What there is to play of it is being looked for: it is a page
     /// that shows a video, not a file.
     awaited: bool,
+    /// It is a file read as it comes, which could be fetched whole
+    /// instead (see [`Playback::stalled`]): not sound, which is; not what
+    /// was found to play of a page; and not one that was already.
+    as_it_comes: bool,
+    /// Since when it has had nothing to show and was not filling up, if
+    /// it was meant to play all that time.
+    waiting_since: Instant,
     /// Its latest picture, if it has had one.
     pub frame: Option<Handle>,
     /// It is meant to be playing, whether or not it has anything to play
@@ -537,7 +579,7 @@ impl Playback {
     /// that can't be started says why, where it would have played.
     pub fn start(url: &str, sound: bool) -> Self {
         match Player::open(url, sound) {
-            Ok(player) => Self::new(url, Some(player), None),
+            Ok(player) => Self { as_it_comes: !sound, ..Self::new(url, Some(player), None) },
             Err(e) => {
                 tracing::warn!("a video could not be played: {e}");
                 Self::new(url, None, Some(e))
@@ -558,6 +600,8 @@ impl Playback {
             playing: player.is_some(),
             player,
             awaited: false,
+            as_it_comes: false,
+            waiting_since: Instant::now(),
             frame: None,
             ended: false,
             muted: false,
@@ -583,6 +627,14 @@ impl Playback {
         Self { url: url.to_string(), error: None, ..Self::start("not an address", false) }
     }
 
+    /// As [`Playback::held`], of a video that has been on its way for
+    /// too long: one to offer fetching whole.
+    #[cfg(test)]
+    pub(crate) fn held_stalled(url: &str) -> Self {
+        let long_ago = Instant::now().checked_sub(STALLED).unwrap();
+        Self { as_it_comes: true, playing: true, waiting_since: long_ago, ..Self::held(url) }
+    }
+
     /// A row shows it, in build `view` of the popup.
     fn seen(&self, view: u64) {
         self.seen.set((Instant::now(), view));
@@ -604,6 +656,43 @@ impl Playback {
     /// Whether it is on its way: meant to play, with nothing of it yet.
     pub fn loading(&self) -> bool {
         self.playing && !self.started() && self.error.is_none()
+    }
+
+    /// Whether it has been on its way for too long to be merely slow,
+    /// and could be fetched whole instead (see [`STALLED`]): what its
+    /// reader is then offered.
+    pub fn stalled(&self) -> bool {
+        self.as_it_comes && self.loading() && self.waiting_since.elapsed() >= STALLED
+    }
+
+    /// Fetch all of it and play it from that, from its start: for one
+    /// that would not start read as it comes. Its sound stays off if it
+    /// was turned off.
+    fn fetch_whole(&mut self) {
+        if !self.as_it_comes {
+            return;
+        }
+        let muted = self.player.as_ref().is_some_and(Player::muted);
+        // Let go of the one that waits before another asks for the same.
+        self.player = None;
+        self.as_it_comes = false;
+        match Player::open(&self.url, true) {
+            Ok(player) => {
+                if muted {
+                    player.set_muted(true);
+                }
+                self.player = Some(player);
+                self.playing = true;
+                self.ended = false;
+                self.position = 0.0;
+                self.speed_told = Speed::default();
+                self.waiting_since = Instant::now();
+            }
+            Err(e) => {
+                tracing::warn!("a video could not be fetched whole: {e}");
+                self.fail(e);
+            }
+        }
     }
 
     /// How often it is to be looked at, while the popup is `open`: often
@@ -668,6 +757,8 @@ impl Playback {
             self.position = 0.0;
         }
         self.playing = true;
+        // Held, it was not waiting.
+        self.waiting_since = Instant::now();
         self.seen(view);
         player.play();
     }
@@ -790,7 +881,12 @@ impl Playback {
             self.volume = shown_volume(player.volume());
             self.sound_asked = Instant::now();
         }
-        match player.poll(self.playing) {
+        let heard = player.poll(self.playing);
+        // Filling up is not waiting; nor is being held, or having begun.
+        if heard.filling || !self.playing || self.frame.is_some() || self.position > 0.0 {
+            self.waiting_since = Instant::now();
+        }
+        match heard.happened {
             Some(Happened::Ended) => {
                 self.playing = false;
                 self.ended = true;
@@ -890,6 +986,17 @@ impl Videos {
     pub fn found(&mut self, url: &str, stream: Result<String, String>, excuse: Option<String>) {
         if let Some(playback) = self.playing.as_mut().filter(|playback| playback.url == url && playback.awaited) {
             playback.found(stream, excuse);
+        }
+    }
+
+    /// The reader of the video at `url`, which would not start, asked for
+    /// all of it to be fetched and played from that (see
+    /// [`Playback::stalled`]). Nothing comes of it if that video is no
+    /// longer the one to play, or is not one to fetch so.
+    pub fn fetch_whole(&mut self, url: &str) {
+        if let Some(playback) = self.playing.as_mut().filter(|playback| playback.url == url) {
+            playback.fetch_whole();
+            playback.seen(self.views.get());
         }
     }
 
@@ -1008,7 +1115,7 @@ impl Videos {
 #[cfg(test)]
 mod tests {
     use super::{
-        FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, Speed, UNSEEN, UNSEEN_VIEWS, Videos, amplitude, box_size,
+        FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, STALLED, Speed, UNSEEN, UNSEEN_VIEWS, Videos, amplitude, box_size,
         clear_left_over, clock, picture_sink, ready, shown_volume,
     };
     use cosmic::iced::Size;
@@ -1226,6 +1333,56 @@ mod tests {
         // A folder that is not there is nothing to clear.
         std::fs::remove_dir_all(&cache).unwrap();
         clear_left_over(&cache, program);
+    }
+
+    #[test]
+    fn a_video_on_its_way_for_too_long_is_one_to_fetch_whole_and_only_when_asked() {
+        let url = "https://example.com/a.mp4";
+        let long_ago = || Instant::now().checked_sub(STALLED).unwrap();
+        let stalled = || Playback::held_stalled(url);
+        assert!(stalled().stalled());
+
+        // Not yet for too long; and filling up, or held, is not waiting:
+        // looked at, it starts counting again.
+        let mut fresh = stalled();
+        fresh.waiting_since = Instant::now();
+        assert!(fresh.loading() && !fresh.stalled());
+        // Held, with a picture, some way in or failed, it is not on its way.
+        let mut held = stalled();
+        held.playing = false;
+        assert!(!held.stalled());
+        let mut begun = stalled();
+        begun.position = 0.5;
+        assert!(!begun.stalled());
+        let mut failed = stalled();
+        failed.error = Some("no".into());
+        assert!(!failed.stalled());
+        // Sound is fetched whole from the start, and what was found to
+        // play of a page is not a file to fetch so: neither is offered.
+        let mut sound = stalled();
+        sound.as_it_comes = false;
+        assert!(sound.loading() && !sound.stalled());
+        let mut awaited = Playback::awaiting("https://youtu.be/aqz-KE-bpKQ");
+        awaited.waiting_since = long_ago();
+        assert!(awaited.loading() && !awaited.stalled());
+        // One that could not start has nothing to wait for.
+        assert!(!Playback::start("http://example.com/a.mp4", false).as_it_comes);
+
+        // Asked for, by its address: it is fetched whole, once. (This one
+        // can't be: nothing but https is, and it says so.)
+        let mut videos = Videos::default();
+        videos.playing = Some(Playback::held_stalled("http://example.com/a.mp4"));
+        videos.fetch_whole("http://example.com/other.mp4");
+        assert!(videos.playing.as_ref().is_some_and(Playback::stalled), "another video's is not this one's");
+        videos.fetch_whole("http://example.com/a.mp4");
+        let playback = videos.playing.as_ref().unwrap();
+        assert!(!playback.as_it_comes && !playback.stalled());
+        assert_eq!(playback.error.as_deref(), Some("not an https address"));
+        // Not one to fetch so: nothing comes of asking.
+        let mut videos = Videos::default();
+        videos.playing = Some(sound);
+        videos.fetch_whole(url);
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.loading() && playback.error.is_none()));
     }
 
     #[test]

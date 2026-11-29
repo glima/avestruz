@@ -779,7 +779,13 @@
 //! that gives nothing away and turns out to be a video when it is asked
 //! for its preview gets a card that says so, and plays in its place once
 //! that is pressed. Which videos play is up to the GStreamer plugins on the
-//! machine; one that can't be played says why.
+//! machine; one that can't be played says why. A video is read as it
+//! comes. One that has had nothing to show for six seconds, and is not
+//! still filling up, says it is slow to start and offers a button,
+//! **Fetch it whole**: some files have all their pictures before any of
+//! their sound, and never start read front to back. Pressed, the video is
+//! fetched whole, as sound is, and played from that. It is never done
+//! unasked.
 //!
 //! Where: [`crate::video`], [`crate::views::components::video_box`](mod@crate::views::components::video_box).
 //!

@@ -610,6 +610,10 @@ impl AppModel {
                 self.videos.press_sound(&url);
                 Task::none()
             }
+            Message::VideoWhole(url) => {
+                self.videos.fetch_whole(&url);
+                Task::none()
+            }
             Message::VideoFound(url, result) => {
                 self.handle_video_found(&url, result);
                 Task::none()
