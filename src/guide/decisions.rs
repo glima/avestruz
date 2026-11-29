@@ -374,29 +374,35 @@
 //! - **Public bookmarks.**
 //! - **A standalone window.** It is a panel applet; a window of its own
 //!   may come.
+//! - **Direct messages, long-form articles, trending and hashtag feeds,
+//!   custom emoji (NIP-30), live streams, podcasts, and playing the
+//!   sound files notes link to.** None is meant to come: a link to any of
+//!   them opens in the browser, or in a client that has them.
 //!
 //! Not built yet:
 //!
-//! - Direct messages, long-form articles.
 //! - Reading the feed from the account's inbox relays; they are asked
 //!   what names the account, and no more.
 //! - Notifications of new followers, and from the desktop while the
 //!   popup is closed, beyond the dot on the panel button.
-//! - Reposts by the people followed, in the feed.
+//! - Writing a highlight; being told that a note of the account's was
+//!   highlighted; a highlight's passage cut and shown in full, as a long
+//!   note is.
+//! - The account's own repost at the top of its feed as soon as it is
+//!   made: it is there the next time the feed is looked at.
 //! - A live subscription, in place of looking on a timer.
 //! - Older pages of a feed read from the store when no relay answers.
-//! - Pictures kept on disk; audio and live streams; animated pictures.
+//! - Pictures kept on disk; animated pictures.
 //! - A video larger than its row: full screen, or a window of its own.
 //! - YouTube in more than its smallest size, which takes playing
 //!   pictures and sound from two streams; its playlists.
-//! - Hashtags that open anything.
 //! - Taking what a video says of where it was made out of it before it
 //!   is attached; a thumbnail for a picture attached (`thumbhash`,
 //!   `blurhash`); dropping a file on the composer; deleting a file from
 //!   a media server.
 //! - Showing a picture the way up its EXIF says it is.
-//! - Custom emoji (NIP-30), to react with or shown in a reaction; skin
-//!   tones to choose from where all emoji are; taking a reaction back.
+//! - Skin tones to choose from where all emoji are; taking a reaction
+//!   back.
 //! - Drawing the colour glyphs that are gradients ([`crate::fonts`]):
 //!   where the system's emoji font has only those, emoji are in colour
 //!   once a font with bitmaps is put among the applet's own.

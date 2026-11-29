@@ -10,6 +10,7 @@
 //!
 //! | Page | What it answers |
 //! |---|---|
+//! | [`features`] | What it does, feature by feature, as whoever uses it sees it, and where the code of each is |
 //! | [`architecture`] | What the parts are, what each may know of the others, where each runs, and where things are kept |
 //! | [`flows`] | What happens, step by step: signing in, filling the feed, publishing, bookmarking, searching, zapping |
 //! | [`relays`] | Which relays there are, which of them is asked or told what, and whose word is taken for where a relay is |
@@ -21,6 +22,8 @@
 //!
 //! ```mermaid
 //! flowchart LR
+//!     use(["Wondering what it does"]) --> features
+//!     features --> architecture
 //!     new(["New here"]) --> architecture
 //!     architecture --> flows
 //!     flows --> relays
@@ -43,6 +46,7 @@
 
 pub mod architecture;
 pub mod decisions;
+pub mod features;
 pub mod flows;
 pub mod protocol;
 pub mod relays;

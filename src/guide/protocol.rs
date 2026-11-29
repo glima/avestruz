@@ -47,9 +47,10 @@
 //! | 0 | A profile | Yes | No | [`Profile`](crate::nostr::models::Profile) |
 //! | 1 | A text note: a note, a reply, a quote | Yes | Yes | [`crate::nostr::compose`], [`Note`](crate::nostr::models::Note) |
 //! | 3 | A contact list: who an account follows | Yes | Yes | [`crate::nostr::contacts`] |
-//! | 6, 16 | A repost of a note, of anything else | Counted, and told of when it is of the account's note | Yes | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
+//! | 6, 16 | A repost of a note, of anything else | Listed where the people followed made it, as the note it passes on; counted; and told of when it is of the account's note | Yes | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 7 | A reaction | Counted, and told of when it is to the account's note | Yes: a like, or an emoji | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 1111 | A comment | Yes | Yes | [`crate::nostr::compose`] |
+//! | 9802 | A highlight: a passage marked in something read | Yes | No | [`parse_highlight`](crate::nostr::content::parse_highlight) |
 //! | 9734 | A zap request | No | Signed, and sent to no relay | [`crate::nostr::zap`] |
 //! | 9735 | A zap receipt | Counted, and told of when the account's wallet service signed it | No | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 10002 | A relay list | Yes, everyone's | Yes | [`crate::nostr::outbox`], [`crate::nostr::relay_lists`] |
@@ -78,7 +79,7 @@
 //! | 10 | Replies to text notes | Threads are put in order by it, and replies are tagged by it | [`crate::nostr::thread`], [`crate::nostr::compose`] |
 //! | 11 | What a relay says of itself | Asked on the relays page, and for a relay typed in a search | [`crate::nostr::relay_info`] |
 //! | 17 | Private direct messages | Only the list of relays they go to (kind 10050) is shown and changed. Messages are not read or written | [`crate::nostr::relay_lists`] |
-//! | 18 | Reposts and quotes | Reposts are counted and made. A quote is a note with another's address in it | [`crate::nostr::engagement`], [`crate::nostr::compose`] |
+//! | 18 | Reposts and quotes | Reposts are listed in the feed, counted and made. A quote is a note with another's address in it | [`crate::nostr::engagement`], [`crate::nostr::compose`] |
 //! | 19 | Addresses: `npub`, `nsec`, `note`, `nevent`, `nprofile` | Read wherever one is typed or written in a note, relay hints included. Written in a quote, and in a note's share link, which names the relays it was seen on | [`crate::nostr::content`], [`crate::nostr::search`], [`crate::nostr::account`], [`crate::nostr::share`] |
 //! | 21 | `nostr:` links | Read in the text of notes | [`crate::nostr::content`] |
 //! | 22 | Comments | Read in threads. A reply to anything but a text note is one | [`crate::nostr::compose`] |
@@ -92,6 +93,7 @@
 //! | 57 | Zaps | Zap requests are made, receipts are counted and waited for. A receipt for a zap to the account is checked against the key its Lightning address names, before it is told of | [`crate::nostr::zap`], [`crate::nostr::notifications`] |
 //! | 65 | Relay lists | Where the account writes, where everyone else is read from, and where what names the account is looked for: the relays it reads | [`crate::nostr::outbox`] |
 //! | 70 | Protected events | A note whose author asked that it go nowhere they didn't send it is reposted without being carried whole | [`crate::nostr::engagement`] |
+//! | 84 | Highlights | Shown in the feed, on profiles and wherever a note is. Not written | [`crate::nostr::content`] |
 //! | 92 | `imeta` tags | Read for a picture's size, so that its room is held before it arrives; and for which links are videos, their proportions and the picture that stands for them. Written for each file attached to a note: its kind, hash, size, and a picture's width and height | [`crate::nostr::content`], [`crate::nostr::blossom`] |
 //!
 //! Beside the NIPs, zapping speaks LNURL-pay to a Lightning address
