@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use nostr_sdk::prelude::{CommentTarget, Event, EventId, Kind, Metadata, PublicKey, Tag, Tags, ToBech32, Url, nip22};
 
 use crate::helpers::truncate_chars;
-use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, imeta, link_label};
+use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, imeta, link_label};
 
 /// How much of what someone says about themselves is kept. It is theirs to
 /// write, at any length.
@@ -81,8 +81,8 @@ fn note_reply_to(tags: &Tags) -> Option<ReplyTo> {
 }
 
 /// Something someone wrote, as a row shows it: a short text note (kind 1),
-/// a comment (kind 1111), or, at the top of a thread of comments, whatever
-/// they are about, as far as it is text. With the notes it quotes, as far
+/// a comment (kind 1111), a highlight (kind 9802, NIP-84), or, at the top
+/// of a thread of comments, whatever they are about, as far as it is text. With the notes it quotes, as far
 /// as they were at hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -130,12 +130,21 @@ impl Note {
         // What the note says of what it links to: how large its pictures
         // are, and which of its links are videos.
         let attached: Vec<_> = event.tags.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
+        let content = match event.kind {
+            // What a highlight says is in its tags; its content is the
+            // passage it marks.
+            Kind::Highlight => {
+                let tags: Vec<&[String]> = event.tags.iter().map(Tag::as_slice).collect();
+                content::parse_highlight(&event.content, &tags, max_chars, &attached)
+            }
+            _ => content::parse_attached(&event.content, max_chars, &attached),
+        };
         Self {
             id: event.id,
             kind: event.kind,
             author: event.pubkey,
             created_at: event.created_at.as_secs(),
-            content: content::parse_attached(&event.content, max_chars, &attached),
+            content,
             reply_to: reply_to(event),
             quoted: Vec::new(),
             repost: None,
@@ -221,7 +230,13 @@ impl Note {
     /// shown quoting, as deep as they go.
     pub fn people(&self) -> impl Iterator<Item = PublicKey> + '_ {
         let reposter = self.repost.map(|repost| repost.by);
-        let mut people: Vec<PublicKey> = std::iter::once(self.author).chain(reposter).chain(self.content.mentions()).collect();
+        // Whoever wrote the article a highlight is from is named under it.
+        let read = match self.content.highlight.as_ref().and_then(|highlight| highlight.source.as_ref()) {
+            Some(Source::Article { author }) => Some(*author),
+            _ => None,
+        };
+        let mut people: Vec<PublicKey> =
+            std::iter::once(self.author).chain(reposter).chain(self.content.mentions()).chain(read).collect();
         for quoted in &self.quoted {
             people.extend(quoted.people());
         }

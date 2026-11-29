@@ -239,6 +239,41 @@ pub struct Content {
     /// video is for (see [`crate::handlers::keys`]): a picture is shown
     /// where it is, and has no use for a key.
     pub first_link: Option<String>,
+    /// The passage it marks in something its author read, if it is a
+    /// highlight (NIP-84): what it says is then what they said of it.
+    pub highlight: Option<Highlight>,
+}
+
+/// How much of the passage a highlight marks is shown: a highlight is a
+/// passage, and a chapter marked whole is cut.
+pub const HIGHLIGHT_MAX_CHARS: usize = 1_000;
+
+/// How much is shown of what a highlight is from, where that is said in
+/// words and not by an address.
+const SOURCE_MAX_CHARS: usize = 60;
+
+/// A passage somebody marked in something they read, and where that is
+/// (NIP-84).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlight {
+    /// The passage, as it was marked, as far as it is shown. Empty where
+    /// what was marked is no text.
+    pub text: String,
+    /// Where it is from, as far as the highlight says, unless that is a
+    /// note: a note is among those it [quotes](Content::quotes), and
+    /// shows as one.
+    pub source: Option<Source>,
+}
+
+/// Where a highlighted passage is from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// A page on the web: its address, and what stands for it.
+    Web { url: String, label: String },
+    /// An article (NIP-23): who wrote it.
+    Article { author: PublicKey },
+    /// Something said in words: a book, a talk.
+    Named(String),
 }
 
 /// The text that stands for a link: its host and path, without the scheme,
@@ -701,6 +736,72 @@ pub fn parse_attached(content: &str, max_chars: usize, attached: &[Attachment]) 
     cut
 }
 
+/// What a highlight (NIP-84) shows: `passage` is what it marks, and
+/// `tags` say the rest. What its author said of the passage (its
+/// `comment`) is read as a note is, cut at `max_chars`; the passage is
+/// kept as it was marked, and not read for anything: it is somebody
+/// else's words.
+///
+/// Where it is from is what is marked `source`, or else the note it
+/// names, the article, or the address, in that order. A note is set
+/// aside as a quoted one is, and shows under it. A page on the web is the
+/// page previewed, and the link that Space opens.
+pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, attached: &[Attachment]) -> Content {
+    let named = |name: &'static str| tags.iter().copied().filter(move |tag| tag.first().is_some_and(|first| first == name));
+    // What a tag says of itself, after what it names: `source`, `mention`.
+    let marked = |tag: &[String], mark: &str| tag.len() > 2 && tag.last().is_some_and(|last| last == mark);
+    let comment = named("comment").find_map(|tag| tag.get(1)).map_or("", String::as_str);
+    let mut content = parse_attached(comment, max_chars, attached);
+
+    let from = tags
+        .iter()
+        .copied()
+        .find(|tag| matches!(tag.first().map(String::as_str), Some("e" | "a" | "r")) && marked(tag, "source"))
+        .or_else(|| named("e").find(|tag| !marked(tag, "mention")))
+        .or_else(|| named("a").next())
+        .or_else(|| named("r").find(|tag| !marked(tag, "mention")));
+    let said = from.and_then(|tag| Some((tag.first()?.as_str(), tag.get(1)?.trim())));
+    let source = match said {
+        Some(("r", said)) => match Url::parse(said).ok().filter(|url| matches!(url.scheme(), "http" | "https")) {
+            Some(url) => {
+                if may_be_page(&url) {
+                    content.preview = Some(url.to_string());
+                }
+                content.first_link = Some(url.to_string());
+                Some(Source::Web { label: link_label(&url), url: url.to_string() })
+            }
+            None if said.is_empty() => None,
+            None => Some(Source::Named(crate::helpers::truncate_chars(said, SOURCE_MAX_CHARS).into_owned())),
+        },
+        Some(("e", said)) => {
+            if let Ok(id) = EventId::from_hex(said) {
+                // Whoever is credited with it wrote it, as far as is said.
+                let author = named("p").find(|tag| !marked(tag, "mention")).and_then(|tag| PublicKey::from_hex(tag.get(1)?).ok());
+                let relay = from.and_then(|tag| RelayUrl::parse(tag.get(2)?).ok());
+                if !content.quotes.iter().any(|known| known.id == id) {
+                    content.quotes.insert(0, quote(id, author, relay));
+                }
+            }
+            None
+        }
+        Some(("a", said)) => {
+            let mut fields = said.split(':');
+            let article = fields.next() == Some("30023");
+            fields
+                .next()
+                .filter(|_| article)
+                .and_then(|author| PublicKey::from_hex(author).ok())
+                .map(|author| Source::Article { author })
+        }
+        _ => None,
+    };
+    let text = crate::helpers::truncate_chars(passage.trim(), HIGHLIGHT_MAX_CHARS).into_owned();
+    if !text.is_empty() || source.is_some() {
+        content.highlight = Some(Highlight { text, source });
+    }
+    content
+}
+
 /// `content`, with at most `max_chars` characters of its text, and
 /// whether there was more.
 fn parse_up_to(content: &str, max_chars: usize, attached: &[Attachment]) -> (Content, bool) {
@@ -763,7 +864,10 @@ impl Content {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attachment, Content, FEED_NOTE_MAX_CHARS, NoteImage, NoteVideo, Quote, Segment, imeta, parse, parse_attached};
+    use super::{
+        Attachment, Content, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, imeta, parse,
+        parse_attached, parse_highlight,
+    };
     use crate::nostr::markdown::{Block, Style};
     use nostr_sdk::prelude::{EventId, Keys, Nip19Event, Nip19Profile, RelayUrl, ToBech32};
 
@@ -1305,5 +1409,108 @@ mod tests {
         assert!(parse_attached(address, 100, &other).videos.is_empty());
         let insecure = [said(&["imeta", "url http://example.com/clip", "m video/mp4"])];
         assert!(parse_attached("http://example.com/clip", 100, &insecure).videos.is_empty());
+    }
+
+    /// The tags `tags`, as an event has them.
+    fn tagged(tags: &[&[&str]]) -> Vec<Vec<String>> {
+        tags.iter().map(|tag| tag.iter().map(|field| (*field).to_string()).collect()).collect()
+    }
+
+    /// What the highlight of `passage` with `tags` shows.
+    fn highlight(passage: &str, tags: &[&[&str]]) -> Content {
+        let tags = tagged(tags);
+        let tags: Vec<&[String]> = tags.iter().map(Vec::as_slice).collect();
+        parse_highlight(passage, &tags, 10_000, &[])
+    }
+
+    #[test]
+    fn a_highlight_is_the_passage_it_marks_and_where_that_is_from() {
+        // Of a page on the web: the passage as it was marked, the page as
+        // where it is from, previewed, and what Space opens.
+        let page = "https://example.com/essays/on-reading";
+        let marked =
+            highlight("  Information *wants* to be free. #not-a-tag\nhttps://example.com/x  ", &[&["r", page, "source"]]);
+        let passage = marked.highlight.as_ref().unwrap();
+        assert_eq!(
+            passage.text, "Information *wants* to be free. #not-a-tag\nhttps://example.com/x",
+            "somebody else's words, as they are"
+        );
+        assert_eq!(
+            passage.source,
+            Some(Source::Web { url: page.to_string(), label: "example.com/essays/on-reading".to_string() })
+        );
+        assert!(marked.segments.is_empty() && marked.images.is_empty(), "nothing in the passage is read as a note's is");
+        assert_eq!((marked.preview.as_deref(), marked.first_link.as_deref()), (Some(page), Some(page)));
+
+        // With what its author said of it, which is read as a note is;
+        // an address the comment names is no source.
+        let friend = Keys::generate().public_key();
+        let said = format!("worth a read, nostr:{} https://other.example.com/", friend.to_bech32().unwrap());
+        let quoting = highlight(
+            "the passage",
+            &[&["r", "https://other.example.com/", "mention"], &["comment", &said], &["r", page, "source"]],
+        );
+        assert_eq!(quoting.mentions().collect::<Vec<_>>(), [friend]);
+        assert_eq!(quoting.preview.as_deref(), Some(page), "the page read, not the one named in passing");
+        assert!(matches!(&quoting.highlight.unwrap().source, Some(Source::Web { url, .. }) if url == page));
+    }
+
+    #[test]
+    fn a_highlight_of_a_note_quotes_it_and_one_of_an_article_names_who_wrote_it() {
+        let (author, id) = (Keys::generate().public_key(), EventId::from_byte_array([4; 32]));
+        // A note: set aside as a quoted one is, with where it may be.
+        let of_note =
+            highlight("said well", &[&["e", &id.to_hex(), "wss://relay.example.com"], &["p", &author.to_hex(), "", "author"]]);
+        assert_eq!(
+            of_note.highlight.as_ref().map(|marked| (marked.text.as_str(), marked.source.clone())),
+            Some(("said well", None))
+        );
+        let quoted = &of_note.quotes[0];
+        assert_eq!((quoted.id, quoted.author), (id, Some(author)));
+        assert_eq!(quoted.relay, RelayUrl::parse("wss://relay.example.com").ok());
+
+        // An article, by its address: who wrote it is who it is from.
+        let address = format!("30023:{}:on-reading", author.to_hex());
+        let of_article = highlight("a line of it", &[&["a", &address]]);
+        assert_eq!(of_article.highlight.unwrap().source, Some(Source::Article { author }));
+        // What is marked as the source is it, whatever else is named.
+        let both = highlight("a line", &[&["e", &id.to_hex()], &["a", &address, "", "source"]]);
+        assert!(both.quotes.is_empty());
+        assert_eq!(both.highlight.unwrap().source, Some(Source::Article { author }));
+        // Something else that is named by address is not known what to call.
+        assert_eq!(highlight("a line", &[&["a", &format!("30311:{}:live", author.to_hex())]]).highlight.unwrap().source, None);
+    }
+
+    #[test]
+    fn a_highlight_says_what_it_can_of_what_it_is_given() {
+        // From something said in words, which is cut if it goes on.
+        let book = highlight("a line", &[&["r", "The Sovereign Individual, p. 12"]]);
+        assert_eq!(book.highlight.unwrap().source, Some(Source::Named("The Sovereign Individual, p. 12".to_string())));
+        let long = "word ".repeat(40);
+        let Some(Source::Named(shown)) = highlight("a line", &[&["r", &long]]).highlight.unwrap().source else {
+            panic!("named in words");
+        };
+        assert!(shown.chars().count() <= 61 && shown.ends_with('\u{2026}'), "{shown}");
+        // From nowhere it says: the passage alone.
+        assert_eq!(highlight("a line", &[]).highlight, Some(Highlight { text: "a line".to_string(), source: None }));
+        // An address that is no page is where it is from, and not opened
+        // to be previewed; what is not one for the web is words.
+        let file = highlight("a line", &[&["r", "https://example.com/paper.pdf"]]);
+        assert_eq!((file.preview.as_deref(), file.first_link.as_deref()), (None, Some("https://example.com/paper.pdf")));
+        assert!(matches!(
+            highlight("a line", &[&["r", "javascript:alert(1)"]]).highlight.unwrap().source,
+            Some(Source::Named(_))
+        ));
+        // A passage that goes on for pages is cut.
+        let chapter = highlight(&"all of it ".repeat(500), &[]).highlight.unwrap().text;
+        assert!(chapter.chars().count() <= super::HIGHLIGHT_MAX_CHARS + 1 && chapter.ends_with('\u{2026}'));
+        // What marks nothing and comes from nowhere is no highlight; what
+        // marks no text, as of a recording, still says where it is from.
+        assert_eq!(highlight("  ", &[]).highlight, None);
+        assert!(highlight("", &[&["r", "https://example.com/talk.mp3"]]).highlight.is_some());
+        // Tags that say nothing break nothing.
+        assert!(
+            highlight("a line", &[&[], &["e"], &["e", "not an id"], &["a", "30023"], &["r"], &["comment"]]).highlight.is_some()
+        );
     }
 }

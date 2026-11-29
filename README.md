@@ -381,6 +381,18 @@ Early. What works today:
   as its author signed it and is the note the repost names, and looked
   for by that name otherwise (where the repost says it is, and where its
   author writes); one that nobody has is left out.
+- **Highlights** — a passage one of the people followed marked in
+  something they read (NIP-84, kind 9802) is listed with their notes, in
+  the feed and on their profile: the passage, slanted behind a bar, as
+  somebody else's words; over it, whatever they said of it, read as a
+  note is; and under it, in small print, where it is from. A page on the
+  web is named by its site and path, which opens it, and is previewed as
+  a linked page is; a note shows under it as a quoted note does; an
+  article is named by who wrote it; a book or a talk by what the
+  highlight calls it. The passage is shown as it was marked: nothing in
+  it is a link, a mention or a mark, and one that goes on for pages is
+  cut. It can be answered (with a comment, NIP-22), reposted, reacted to
+  and zapped as a note can.
 - **Quoted notes** — a note another note names (NIP-18, NIP-21) shows
   under it as a card: who wrote it and when, what it says, its images and
   the preview of its link. A click on the card opens that note's thread.

@@ -36,7 +36,7 @@ use crate::helpers::{compact_count, relative_time, truncate_chars};
 use crate::images::{ImageShape, ImageState, ImageStore};
 use crate::messages::Message;
 use crate::nostr::bookmarks::Bookmarks;
-use crate::nostr::content::{NoteImage, Segment, link_label};
+use crate::nostr::content::{Highlight, NoteImage, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
 use crate::nostr::models::{Note, Profile, Repost, display_name};
@@ -245,6 +245,12 @@ const CODE_BLOCK_RADIUS: f32 = 6.0;
 /// are. The others are as large as the text, and bold as these.
 const HEADING_SCALES: [f32; 3] = [1.5, 1.3, 1.15];
 
+/// The bar a highlighted passage stands behind: how wide it is, how
+/// strong its colour, and how far the passage is from it.
+const HIGHLIGHT_BAR_WIDTH: f32 = 3.0;
+const HIGHLIGHT_BAR_ALPHA: f32 = 0.6;
+const HIGHLIGHT_GAP: f32 = 10.0;
+
 /// A rule between two parts of a note: how thick, and how much of the
 /// text's colour.
 const RULE_HEIGHT: f32 = 1.0;
@@ -391,7 +397,8 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
         })
         .sum();
     let preview = note.content.preview.as_ref().map_or(0.0, |_| spacing + link_preview_height(sizes));
-    text + fold + images + videos + quotes + preview
+    let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
+    text + fold + highlight + images + videos + quotes + preview
 }
 
 /// How tall what stands apart from a note's text will be, near enough:
@@ -697,6 +704,77 @@ fn note_text<'a>(segments: &'a [Segment], context: &RowContext<'a>) -> Element<'
             text => rich(spans(text, context, &faces, false), sizes, Length::Fill),
         });
     }
+    column.into()
+}
+
+/// How tall the passage a highlight marks will be, near enough, with
+/// where it is from under it: its lines wrapped at a typical line length
+/// in the room the bar leaves, and one line of small print.
+fn highlight_height(highlight: &Highlight, sizes: RowSizes, width: f32) -> f32 {
+    let room = (width - HIGHLIGHT_BAR_WIDTH - HIGHLIGHT_GAP).max(1.0);
+    let per_line = ((room / (f32::from(sizes.text()) * CHAR_WIDTH_PER_SIZE)) as usize).max(1);
+    let lines: usize = match highlight.text.is_empty() {
+        true => 0,
+        false => highlight.text.split('\n').map(|line| line.chars().count().div_ceil(per_line).max(1)).sum(),
+    };
+    let passage = lines as f32 * line_height(sizes.text());
+    let source = highlight.source.as_ref().map_or(0.0, |_| line_height(sizes.time()));
+    let between = if lines > 0 && highlight.source.is_some() { f32::from(NOTE_SPACING) } else { 0.0 };
+    passage + between + source
+}
+
+/// The passage a highlight marks (NIP-84): slanted, behind a bar in the
+/// accent colour, as something read and not said; and under it, in small
+/// print, where it is from, which leads there. It is shown as it was
+/// marked: nothing in it is a link, a mention or a mark.
+fn highlighted<'a>(highlight: &'a Highlight, context: &RowContext<'a>) -> Element<'a, Message> {
+    let RowContext { profiles, accent, sizes, .. } = *context;
+    let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let quiet = Color { a: QUIET_TEXT_ALPHA, ..on_background };
+    let mut column = widget::Column::new().spacing(NOTE_SPACING).width(Length::Fill);
+    if !highlight.text.is_empty() {
+        let mut slanted = cosmic::font::default();
+        slanted.style = FontStyle::Italic;
+        // Of a width that is said, not found: a row gives what fills its
+        // height the height of the rest only if it knows how wide it is.
+        let bar = container(widget::Space::new()).width(Length::Fixed(HIGHLIGHT_BAR_WIDTH)).height(Length::Fill).class(
+            cosmic::theme::Container::custom(move |_| container::Style {
+                background: Some(Background::Color(Color { a: HIGHLIGHT_BAR_ALPHA, ..accent })),
+                border: border::rounded(HIGHLIGHT_BAR_WIDTH / 2.0),
+                ..container::Style::default()
+            }),
+        );
+        let passage =
+            text(highlight.text.as_str()).size(sizes.text()).font(slanted).wrapping(Wrapping::WordOrGlyph).width(Length::Fill);
+        // A row takes after its children, and the bar would fill any
+        // height: said after it is pushed, so the row is as tall as the
+        // passage.
+        column = column.push(widget::Row::new().push(bar).push(passage).spacing(HIGHLIGHT_GAP).height(Length::Shrink));
+    }
+    let small = sizes.time();
+    let from = |said: String| -> Element<'a, Message> {
+        text(said).size(small).wrapping(Wrapping::None).class(cosmic::theme::Text::Color(quiet)).into()
+    };
+    // One line, cut where it doesn't fit: a row's height is told before
+    // it is drawn.
+    let one_line = |line: Element<'a, Message>| container(line).width(Length::Fill).height(line_height(small)).clip(true);
+    column = column.push_maybe(highlight.source.as_ref().map(|source| -> Element<'a, Message> {
+        match source {
+            Source::Web { url, label } => {
+                let spans: Vec<Span<'a, String>> = vec![
+                    span(fl!("note-highlight-from")).color(quiet),
+                    span(" "),
+                    span(label.as_str()).color(accent).underline(true).link(url.clone()),
+                ];
+                one_line(rich_text(spans).size(small).wrapping(Wrapping::None).on_link_click(Message::OpenUrl).into()).into()
+            }
+            Source::Article { author } => {
+                let name = display_name(profiles, author);
+                opening_profile(one_line(from(fl!("note-highlight-from-article", name = name.as_ref()))), *author)
+            }
+            Source::Named(what) => one_line(from(fl!("note-highlight-from-named", what = what.as_str()))).into(),
+        }
+    }));
     column.into()
 }
 
@@ -1113,6 +1191,10 @@ pub(super) fn said<'a>(
     if note.content.whole.is_some() && reading != Reading::Quoted {
         column = column.push(fold_button(note.id, in_full, context));
     }
+    // The passage a highlight marks, under what was said of it.
+    if let Some(highlight) = &note.content.highlight {
+        column = column.push(highlighted(highlight, context));
+    }
     for image in &note.content.images {
         column = column.push(note_image(image, context));
     }
@@ -1417,6 +1499,85 @@ mod tests {
         let mut tree = Tree::new(element.as_widget());
         let limits = layout::Limits::new(Size::ZERO, Size::new(width, f32::INFINITY));
         element.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
+    }
+
+    /// A highlight of `passage`, with what `tags` say of it, as a note.
+    fn highlight(passage: &str, tags: &[&[&str]]) -> Note {
+        let tags: Vec<Vec<String>> = tags.iter().map(|tag| tag.iter().map(|field| (*field).to_string()).collect()).collect();
+        let tags: Vec<&[String]> = tags.iter().map(Vec::as_slice).collect();
+        Note { kind: Kind::Highlight, content: content::parse_highlight(passage, &tags, FEED_NOTE_MAX_CHARS, &[]), ..note("") }
+    }
+
+    #[test]
+    fn the_estimate_of_a_highlight_is_close_to_the_measured_row() {
+        let line = "Information does not just want to be free, it longs to be free.";
+        let author = Keys::generate().public_key().to_hex();
+        let article = format!("30023:{author}:on-reading");
+        for marked in [
+            // A line from a page, one from a book, one from an article,
+            // and one from nowhere it says.
+            highlight(line, &[&["r", "https://example.com/essays/a-cypherpunks-manifesto", "source"]]),
+            highlight(line, &[&["r", "A Cypherpunk's Manifesto"]]),
+            highlight(line, &[&["a", &article]]),
+            highlight(line, &[]),
+            // A paragraph, and several; with something said of it.
+            highlight(&format!("{line} ").repeat(8), &[&["r", "https://example.com/essay"]]),
+            highlight(
+                &format!("{line}\n\n").repeat(5),
+                &[&["comment", "this, exactly: read all of it"], &["r", "https://example.com/essay"]],
+            ),
+            // Nothing marked that is text: where it is from, alone.
+            highlight("", &[&["r", "https://example.com/talk.mp3"]]),
+        ] {
+            for (size, width) in [(10, 394.0), (13, 394.0), (24, 394.0), (10, 614.0), (13, 614.0), (18, 614.0), (24, 614.0)] {
+                let estimated = estimated_note_height(&marked, RowSizes::new(size), width, false);
+                let measured = measured_height_with(&marked, &no_images(), size, width);
+                assert!(
+                    (estimated - measured).abs() <= measured * 0.3,
+                    "estimated {estimated}, measured {measured} at size {size}, width {width}, for {:?}",
+                    marked.content.highlight
+                );
+            }
+        }
+        // The passage is as tall as its lines, whatever stands beside it:
+        // the bar fills the height the passage has, and adds none.
+        let short = measured_height(&highlight("one line", &[]));
+        let plain = measured_height(&note("one line"));
+        assert!((short - plain).abs() < 2.0, "{short} marked, {plain} said");
+
+        // And the bar is as tall as the passage: it is there to be seen.
+        let marked = highlight(&"a passage that goes on for some lines ".repeat(12), &[]);
+        let renderer = crate::views::components::testing::renderer();
+        let (profiles, engagement, seen_on) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let (images, previews, videos, expanded) = (no_images(), no_previews(), Videos::default(), Expanded::default());
+        let context = RowContext {
+            profiles: &profiles,
+            images: &images,
+            previews: &previews,
+            videos: &videos,
+            engagement: &engagement,
+            seen_on: &seen_on,
+            now: 0,
+            accent: Color::WHITE,
+            can_publish: true,
+            repost_menu: None,
+            who: None,
+            reacting: Reacting::NONE,
+            expanded: &expanded,
+            marked: None,
+            share_copied: None,
+            picture_copied: None,
+            bookmarking: Bookmarking::Unavailable,
+            menu_open: false,
+            sizes: RowSizes::new(SIZE),
+        };
+        let mut passage = super::highlighted(marked.content.highlight.as_ref().unwrap(), &context);
+        let mut tree = Tree::new(passage.as_widget());
+        let limits = layout::Limits::new(Size::ZERO, Size::new(WIDTH, f32::INFINITY));
+        let laid_out = passage.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let beside: Vec<Size> = laid_out.children()[0].children().iter().map(layout::Node::size).collect();
+        assert!(beside[1].height > 2.0 * super::line_height(SIZE), "several lines: {:?}", beside[1]);
+        assert_eq!((beside[0].width, beside[0].height), (super::HIGHLIGHT_BAR_WIDTH, beside[1].height));
     }
 
     #[test]

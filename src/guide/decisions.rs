@@ -277,6 +277,8 @@
 //! | An invoice | Only shown if it asks for the amount that was chosen | [`crate::nostr::zap`] |
 //! | A link a note gives a label of its own | Shown as the label and, beside it, the site it goes to: a label can say anything | [`crate::nostr::content`] |
 //! | Markdown in a note | Each mark is taken for one only where it could be nothing else, so a note that means none is shown as written. Marks inside marks are followed six deep, and a mark that nothing closes is looked for once | [`crate::nostr::markdown`] |
+//! | A note a repost carries | Taken for the note only if it is signed as its author signed it, and is the note the repost names: what a repost carries is text, and anybody's to write. Otherwise the note is looked for by its name | [`reposted`](crate::nostr::engagement::reposted) |
+//! | A passage a highlight marks | Shown as it was marked: nothing in it is read as a link, a mention, a picture or a mark. Cut where it goes on for pages | [`parse_highlight`](crate::nostr::content::parse_highlight) |
 //! | A name at a domain | Not shown until the domain itself has said it is theirs | [`crate::nostr::nip05`] |
 //!
 //! # The button and the window are two processes

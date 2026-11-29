@@ -374,14 +374,19 @@ pub fn default_store_path() -> PathBuf {
 /// each its own; a long follow list is asked about in filters of this many.
 const AUTHORS_PER_FILTER: usize = 250;
 
-/// The kinds of event a row shows as a note: text notes, and comments
-/// (NIP-22), which are replies to what is not a text note.
-const NOTE_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
+/// The kinds of event a row shows as a note: text notes; comments
+/// (NIP-22), which are replies to what is not a text note; and highlights
+/// (NIP-84), each a passage somebody marked in something they read.
+const NOTE_KINDS: [Kind; 3] = [Kind::TextNote, Kind::Comment, Kind::Highlight];
+
+/// The kinds of event that answer another: what a conversation is made
+/// of, under the note that started it.
+const REPLY_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
 
 /// The kinds of event a list of what people posted is asked for: what a
 /// row shows as a note, and the reposts of such (NIP-18), each of which
 /// lists the note it passes on.
-const LISTED_KINDS: [Kind; 4] = [Kind::TextNote, Kind::Comment, Kind::Repost, Kind::GenericRepost];
+const LISTED_KINDS: [Kind; 5] = [Kind::TextNote, Kind::Comment, Kind::Highlight, Kind::Repost, Kind::GenericRepost];
 
 /// The filters that ask for one page of the notes of `authors`: text notes
 /// and comments, the `limit` newest written at or before `until`. One filter for every
@@ -1581,7 +1586,7 @@ impl NostrService {
         };
         let mut found: HashMap<EventId, Event> = HashMap::from([(focused, note)]);
 
-        let naming = |ids: Vec<EventId>| Filter::new().kinds(NOTE_KINDS).events(ids).limit(THREAD_LIMIT);
+        let naming = |ids: Vec<EventId>| Filter::new().kinds(REPLY_KINDS).events(ids).limit(THREAD_LIMIT);
         // Relays are free to send more than the limit asks for, so it is
         // kept to here: the root, and so many of the rest.
         let keep = |found: &mut HashMap<EventId, Event>, events: Vec<Event>| {
@@ -3038,6 +3043,24 @@ mod tests {
             let cached = service.cached_feed(&authors, 50).await.unwrap();
             assert_eq!(ids(&cached), [carried.id, own.id, named.id]);
             assert_eq!(cached[0].repost.map(|repost| repost.by), Some(other.public_key()));
+
+            // A passage one of them marked in something they read (NIP-84)
+            // is listed as their notes are, with the note it is from.
+            let tags = vec![Tag::event(carried.id), Tag::custom("comment", ["this, exactly"])];
+            let marked = EventBuilder::new(Kind::Highlight, "worth passing")
+                .tags(tags)
+                .custom_created_at(Timestamp::from_secs(500))
+                .finalize(&friend)
+                .unwrap();
+            relays[0].add_event(marked.clone()).await.unwrap();
+            let page = service.fetch_feed(&authors, None, 50).await.unwrap().notes;
+            assert_eq!(page[0].id, marked.id);
+            assert_eq!(page[0].content.highlight.as_ref().map(|passage| passage.text.as_str()), Some("worth passing"));
+            assert_eq!(page[0].quoted(carried.id).map(|quoted| quoted.id), Some(carried.id), "what it is from is under it");
+            assert!(!page[0].is_reply(), "it answers nothing: it is among the notes");
+            // The rest of the list is as it was: the note it is from is
+            // under it, and in its own place as well.
+            assert_eq!(ids(&page), [marked.id, carried.id, own.id, named.id]);
         });
     }
 
@@ -3999,7 +4022,7 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_filter_names_its_authors_its_page_and_only_notes_comments_and_reposts() {
+    fn a_feed_filter_names_its_authors_its_page_and_only_what_a_list_is_made_of() {
         let authors = people(2);
         let filters = feed_filters(&authors, Some(1_000), 50);
         let filter = &filters[0];
@@ -4007,7 +4030,7 @@ mod tests {
         assert_eq!(filter.until, Some(Timestamp::from_secs(1_000)));
         assert_eq!(
             filter.kinds.as_ref().map(|kinds| kinds.iter().copied().collect::<Vec<_>>()),
-            Some(vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost, Kind::Comment])
+            Some(vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost, Kind::Comment, Kind::Highlight])
         );
         let named = filter.authors.as_ref().unwrap();
         assert!(authors.iter().all(|author| named.contains(author)) && named.len() == 2);

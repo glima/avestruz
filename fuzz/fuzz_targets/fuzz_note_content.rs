@@ -13,4 +13,13 @@ fuzz_target!(|data: &str| {
     let tag: Vec<String> = tag.split('\t').map(str::to_string).collect();
     let attached: Vec<_> = content::imeta(&tag).into_iter().collect();
     let _ = content::parse_attached(text, FEED_NOTE_MAX_CHARS, &attached);
+    // And as a highlight (NIP-84), whose text is a passage somebody
+    // marked: the same tag stands for every tag such a note may carry,
+    // named in turn as each of those that are read.
+    for name in ["r", "e", "a", "p", "comment"] {
+        let mut named = tag.clone();
+        named.insert(0, name.to_string());
+        let comment = vec!["comment".to_string(), text.to_string()];
+        let _ = content::parse_highlight(text, &[&named, &comment], FEED_NOTE_MAX_CHARS, &attached);
+    }
 });
