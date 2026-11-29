@@ -13,8 +13,8 @@
 //! 2. [Signing in](#signing-in)
 //! 3. [The feed](#the-feed)
 //! 4. [From the keyboard](#from-the-keyboard)
-//! 5. [A key that opens it](#a-key-that-opens-it)
-//! 6. [Where one was](#where-one-was)
+//! 5. [Global shortcut](#global-shortcut)
+//! 6. [Stable scroll position](#stable-scroll-position)
 //! 7. [Long notes](#long-notes)
 //! 8. [Relays](#relays)
 //! 9. [Threads](#threads)
@@ -22,15 +22,15 @@
 //! 11. [Following](#following)
 //! 12. [Settings](#settings)
 //! 13. [Your relays](#your-relays)
-//! 14. [Its own relay](#its-own-relay)
-//! 15. [Notes kept for a while](#notes-kept-for-a-while)
+//! 14. [Built-in private relay](#built-in-private-relay)
+//! 15. [Local cache](#local-cache)
 //! 16. [Search](#search)
 //! 17. [Writing](#writing)
 //! 18. [Attaching](#attaching)
-//! 19. [Nothing but the picture](#nothing-but-the-picture)
+//! 19. [Metadata stripped](#metadata-stripped)
 //! 20. [Media servers](#media-servers)
 //! 21. [Replies, reposts, reactions and zaps](#replies-reposts-reactions-and-zaps)
-//! 22. [Who they were](#who-they-were)
+//! 22. [Who reacted](#who-reacted)
 //! 23. [Reacting](#reacting)
 //! 24. [Emoji](#emoji)
 //! 25. [Reposting and quoting](#reposting-and-quoting)
@@ -143,7 +143,7 @@
 //!
 //! Where: [`crate::handlers::keys`].
 //!
-//! # A key that opens it
+//! # Global shortcut
 //!
 //! `cosmic-applet-avestruz --toggle` opens the
 //! popup, or closes it, as a press of the panel button does: it says so
@@ -162,7 +162,7 @@
 //!
 //! Where: [`crate::button`], [`crate::app`].
 //!
-//! # Where one was
+//! # Stable scroll position
 //!
 //! what the feed shows, and how far it is scrolled, are
 //! the reader's: closing the popup and opening it again changes neither.
@@ -322,7 +322,7 @@
 //!
 //! Where: [`crate::nostr::relay_lists`], [`crate::nostr::relay_info`], [`crate::handlers::relays`].
 //!
-//! # Its own relay
+//! # Built-in private relay
 //!
 //! Avestruz runs a relay itself, over its event store,
 //! for what is the account's alone. It listens nowhere: on no port, and on
@@ -342,7 +342,7 @@
 //!
 //! Where: [`crate::nostr::private_relay`], [`crate::nostr::kept_drafts`].
 //!
-//! # Notes kept for a while
+//! # Local cache
 //!
 //! what the relays answer with is kept in the
 //! event store, which is why a feed, a thread or a profile shows at once
@@ -432,7 +432,7 @@
 //!
 //! Where: [`crate::handlers::media`], [`crate::nostr::blossom`].
 //!
-//! # Nothing but the picture
+//! # Metadata stripped
 //!
 //! before a JPEG, a PNG or a WebP is sent,
 //! everything in the file that is not the picture is left out: where and
@@ -469,7 +469,7 @@
 //!
 //! Where: [`crate::nostr::engagement`], [`crate::handlers::engagement`].
 //!
-//! # Who they were
+//! # Who reacted
 //!
 //! a click with the right button on a note's reposts,
 //! its reactions or its zaps lists who they were under it: who reposted it,

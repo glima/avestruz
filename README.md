@@ -27,51 +27,51 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 
 ## Features
 
-- **Panel applet** — a button in the panel opens a popup that holds the whole client, as tall as the screen has room; Escape or a click outside closes it, and nothing in it is lost.
-- **Signing in** — with an `nsec`, an `npub` (read-only) or a `bunker://` remote signer (NIP-46); what is secret is kept in the system keyring and nowhere else.
+- **Panel applet** — a button in the panel opens a popup that holds the whole client, as tall as the screen has room; Escape or a click outside closes it, and drafts and your place are kept.
+- **Signing in** — with an `nsec`, an `npub` (read-only) or a `bunker://` remote signer (NIP-46); secrets are stored only in the system keyring.
 - **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes** or with **Replies**; older ones load as you scroll.
 - **From the keyboard** — every list is read and acted on with single keys (`j`/`k`, Enter, `r`, `R`, `z`, `b`, `c`, `s`, `n`…); `?` shows them all.
-- **A key that opens it** — `cosmic-applet-avestruz --toggle`, bound to a desktop shortcut, opens and closes the popup from anywhere.
-- **Where one was** — nothing moves under the reader: new notes wait behind a button, and the popup opens again where it was left.
+- **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a desktop shortcut to open and close the popup from anywhere.
+- **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, and the popup reopens where you left it.
 - **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
 - **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
-- **Threads** — a click on a note opens its conversation, each answer set in under what it answers.
-- **Profiles** — picture, banner, what they say of themselves, website, Lightning address, a checked NIP-05 name, and their notes.
-- **Following** — Follow and Unfollow, on a profile and among the people a search found; a contact list that could not be read is never written over.
+- **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to.
+- **Profiles** — picture, banner, bio, website, Lightning address, a verified NIP-05 name, and their notes.
+- **Following** — Follow and Unfollow, on a profile and among the people a search found; your contact list is never overwritten if it could not be loaded first.
 - **Settings** — the size of notes' text, how long other people's notes are kept, how much is logged, and signing out.
 - **Your relays** — a page for the outbox, inbox, direct-message, search, indexer, trusted and blocked relays (NIP-65, NIP-51), with what each relay says of itself (NIP-11).
-- **Its own relay** — a relay inside the process, which nothing else can connect to, keeps what is the account's alone: drafts, encrypted (NIP-37).
-- **Notes kept for a while** — what the relays send is kept in a local event store, and let go of after a month, or as long as the settings say.
+- **Built-in private relay** — an in-process relay that nothing else can connect to stores your drafts, encrypted (NIP-37).
+- **Local cache** — notes from relays are stored locally and deleted after a month, or after the time you set.
 - **Search** — people and notes, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
 - **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing.
 - **Attaching** — pictures, videos and sounds, from the file chooser or the clipboard, sent to the account's media servers (Blossom).
-- **Nothing but the picture** — where and when a picture was taken, and with what (EXIF, GPS, XMP), is left out before it is sent.
+- **Metadata stripped** — location, date and camera details (EXIF, GPS, XMP) are removed from a picture before it is uploaded.
 - **Media servers** — a page for the account's Blossom server list (BUD-03); none is built in.
 - **Replies, reposts, reactions and zaps** — counted under every note.
-- **Who they were** — a right click on a count lists who reposted, reacted or zapped.
+- **Who reacted** — right-click a count to see who reposted, reacted or zapped.
 - **Reacting** — with a like or any emoji (NIP-25), the ones used most offered first.
 - **Emoji** — drawn in colour.
 - **Reposting and quoting** — from the two arrows under a note (NIP-18).
-- **Reposts in the feed** — what the people followed repost, each note once, where they reposted it, and only if it is the note its author signed.
-- **Highlights** — passages the people followed marked in what they read (NIP-84), with where each is from.
+- **Reposts in the feed** — reposts by people you follow, each note shown once, at the time it was reposted; a repost is only trusted if the original author's signature checks out.
+- **Highlights** — passages highlighted by people you follow (NIP-84), with their source.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
-- **Notifications** — replies, mentions, quotes, reactions, reposts and checked zaps, with how many are new and a dot on the panel button.
-- **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page to read them on.
+- **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button.
+- **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
 - **Copying a picture** — a right click on a picture in a note puts it on the clipboard.
 - **Share links** — a link to a note that anyone can open in a browser.
 - **Seen on** — which relays a note was seen on.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
 - **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture.
 - **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row.
-- **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, each taken for one only where it could be nothing else.
+- **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking and speed.
 - **YouTube videos** — played in the same player, through yt-dlp.
-- **Sound** — a song or a voice note a note links to is played in its row too, by the same bar a video has.
+- **Sound** — audio files linked in a note play in its row, with the same controls as a video.
 - **A picture of the popup** — Ctrl+Shift+S saves one to the pictures folder.
 
-Each of these is told in full, with how far it goes, what is asked of
-which server for it, and where its code is, in the guide's
+Each feature is described in detail, with its limits, which servers it
+contacts and where its code lives, in the guide's
 [features page](https://glima.github.io/avestruz/doc/cosmic_applet_avestruz/guide/features/)
 (`guide::features`).
 
