@@ -606,6 +606,10 @@ impl AppModel {
             // Videos: the one that plays is the model's, and all there is
             // to do is tell it.
             Message::VideoPress(url) => self.handle_video_press(url),
+            Message::SoundPress(url) => {
+                self.videos.press_sound(&url);
+                Task::none()
+            }
             Message::VideoFound(url, result) => {
                 self.handle_video_found(&url, result);
                 Task::none()

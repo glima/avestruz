@@ -783,6 +783,30 @@
 //!
 //! Where: [`crate::video`], [`crate::views::components::video_box`](mod@crate::views::components::video_box).
 //!
+//! # Sound
+//!
+//! a link to sound alone, a song or something said, plays where it is as
+//! a video does, and by the same player. A link is sound if the note says
+//! it is (an `audio/…` media type in its NIP-92 `imeta` tag), or, the note
+//! not calling it a video, if its address ends like a sound file's (`mp3`,
+//! `m4a`, `ogg`, `oga`, `opus`, `wav`, `flac`, `aac`). It has the bar a
+//! video has, and no room over it: play and pause, how far in it is and of
+//! how long, a slider to go elsewhere in it, its sound, how fast it plays,
+//! and the link itself, to open in the browser. Until it is pressed the
+//! bar has the link in short and nothing of it is fetched; that it is on
+//! its way, and why it can't be played if it can't, are said on the bar.
+//! Space plays it from the keyboard, as it does a video. One thing plays
+//! at a time, a video or sound, and sound too plays only while its row is
+//! on screen: scrolled out of view or with the popup closed it is held.
+//! Pressed, it is fetched whole, into a file that is removed when
+//! something else plays; one left behind because the applet was ended
+//! first is removed the next time anything is played. A link that gives
+//! nothing away, and that the note says nothing of, is not asked whether
+//! it is sound: it stays a link.
+//!
+//! Where: [`crate::video`], [`crate::views::components::video_box`](mod@crate::views::components::video_box),
+//! [`crate::nostr::content`].
+//!
 //! # YouTube videos
 //!
 //! a link to a YouTube video (its page, a short, a

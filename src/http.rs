@@ -101,9 +101,20 @@ fn is_html(content_type: &str) -> bool {
     kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
+/// Whether what a server, or a note, calls `content_type` is of the
+/// `family` of types it names before the slash: `video/`, `audio/`.
+fn is_of(content_type: &str, family: &str) -> bool {
+    media_type(content_type).get(..family.len()).is_some_and(|start| start.eq_ignore_ascii_case(family))
+}
+
 /// Whether what a server, or a note, calls `content_type` is a video.
 pub fn is_video(content_type: &str) -> bool {
-    media_type(content_type).get(.."video/".len()).is_some_and(|start| start.eq_ignore_ascii_case("video/"))
+    is_of(content_type, "video/")
+}
+
+/// Whether what a note calls `content_type` is sound alone.
+pub fn is_audio(content_type: &str) -> bool {
+    is_of(content_type, "audio/")
 }
 
 /// Where the head of a page ends in `bytes`, looking from `from` on: at the
@@ -151,7 +162,7 @@ pub async fn get_page_head(http: &reqwest::Client, url: &str, max_bytes: usize) 
 
 #[cfg(test)]
 mod tests {
-    use super::{head_end, is_html, is_video};
+    use super::{head_end, is_audio, is_html, is_video};
 
     #[test]
     fn a_web_page_is_what_the_server_calls_one() {
@@ -160,6 +171,16 @@ mod tests {
         assert!(is_html("application/xhtml+xml"));
         for other in ["application/pdf", "video/mp4", "text/plain", "application/json", ""] {
             assert!(!is_html(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn sound_is_what_the_note_calls_sound() {
+        for sound in ["audio/mpeg", "Audio/Ogg; codecs=opus", " audio/mp4 "] {
+            assert!(is_audio(sound), "{sound}");
+        }
+        for other in ["video/mp4", "application/ogg", "audio", ""] {
+            assert!(!is_audio(other), "{other}");
         }
     }
 

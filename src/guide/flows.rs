@@ -589,6 +589,11 @@
 //! gives nothing away is asked for its preview like any page, and if its
 //! server calls it a video, the card it gets offers to play it.
 //!
+//! Sound alone that a note links to goes the same way, with
+//! `SoundPress` where a video has `VideoPress`, and with one difference in
+//! what is fetched: all of it, into a file, and not as much as is needed
+//! (see [`crate::video`] for why).
+//!
 //! A link to a YouTube video is a video by its address, and the one kind
 //! that can't be played from it: what is there is a page. Pressed, it is
 //! on its way while yt-dlp, a program of its own, is asked for a stream

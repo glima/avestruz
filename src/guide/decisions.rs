@@ -375,9 +375,9 @@
 //! - **A standalone window.** It is a panel applet; a window of its own
 //!   may come.
 //! - **Direct messages, long-form articles, trending and hashtag feeds,
-//!   custom emoji (NIP-30), live streams, podcasts, and playing the
-//!   sound files notes link to.** None is meant to come: a link to any of
-//!   them opens in the browser, or in a client that has them.
+//!   custom emoji (NIP-30), live streams and podcasts.** None is meant to
+//!   come: a link to any of them opens in the browser, or in a client
+//!   that has them.
 //!
 //! Not built yet:
 //!

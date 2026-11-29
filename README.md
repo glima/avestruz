@@ -67,6 +67,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking and speed.
 - **YouTube videos** — played in the same player, through yt-dlp.
+- **Sound** — a song or a voice note a note links to is played in its row too, by the same bar a video has.
 - **A picture of the popup** — Ctrl+Shift+S saves one to the pictures folder.
 
 Each of these is told in full, with how far it goes, what is asked of
@@ -101,6 +102,7 @@ and libav sets (`gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`,
 `gstreamer1.0-libav`, or what your distribution calls them) cover fetching
 over `https` and the formats notes commonly link to. Without them the
 applet runs all the same, and a video says why it can't be played.
+The sound files notes link to are played by the same plugins.
 
 YouTube videos take [yt-dlp](https://github.com/yt-dlp/yt-dlp) at run
 time, on the `PATH` the panel runs with, and yt-dlp these days takes a
@@ -260,7 +262,7 @@ tools/              # Parsing the diagrams in the doc comments (mermaid-check), 
 | [sha2](https://crates.io/crates/sha2), [base64](https://crates.io/crates/base64) | What a file is known by on a media server, and how the authorization to send it is put in a header |
 | [html5gum](https://crates.io/crates/html5gum) | Reading the head of a linked page for its preview |
 | [image](https://crates.io/crates/image) | Decoding pictures |
-| [gstreamer](https://crates.io/crates/gstreamer), gstreamer-app, gstreamer-video | Playing the videos notes link to |
+| [gstreamer](https://crates.io/crates/gstreamer), gstreamer-app, gstreamer-video | Playing the videos and the sound notes link to |
 | [qrcode](https://crates.io/crates/qrcode) | The QR code of an invoice |
 | [emojis](https://crates.io/crates/emojis) | Every emoji there is, by group and by name, to react with |
 | [chrono](https://crates.io/crates/chrono) | The date in the name of a picture of the popup |

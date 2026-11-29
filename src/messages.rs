@@ -441,6 +441,8 @@ pub enum Message {
     // Videos
     /// The video at this address was pressed: play it, or hold it if it plays
     VideoPress(String),
+    /// The sound at this address was pressed: play it, or hold it if it plays
+    SoundPress(String),
     /// What there is to play of the YouTube video at this address was found: the address of a stream, or why not
     VideoFound(String, Result<Stream, FindError>),
     /// Turn the sound of the video that plays off, or back on

@@ -357,6 +357,7 @@ video-open = Open in the browser
 video-loading = Loading…
 video-failed = This video can't be played here. { $error }
 video-offer = Video
+sound-failed = This can't be played here. { $error }
 video-ytdlp-missing = Playing a YouTube video takes yt-dlp, which is not installed.
 video-ytdlp-slow = yt-dlp did not answer in time.
 video-ytdlp-runtime = yt-dlp has no JavaScript runtime to read YouTube with. Its wiki says how to give it one: github.com/yt-dlp/yt-dlp/wiki/EJS

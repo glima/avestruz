@@ -52,6 +52,15 @@
 //! says it has, or those of most videos if it doesn't say. What plays is
 //! fitted inside, so a row is the same height before, while and after.
 //!
+//! Sound alone that a note links to, a song or something said, is played
+//! the same way and by the same [`Playback`], as a video with no pictures:
+//! one thing plays at a time, whichever it is, and sound too plays while
+//! its row is on screen. It has the bar a video has and no room over it
+//! (see [`sound_box`](crate::views::components::sound_box)). Where a video is read
+//! as it comes, sound is fetched whole, into a file GStreamer keeps while
+//! it may be played: a short Ogg file does not play from its start
+//! otherwise.
+//!
 //! A link to YouTube is to a page, and what there is to play of it has to
 //! be found first (see [`crate::youtube`]). Its [`Playback`] is there from
 //! the press, saying it is on its way, and gets its player when the
@@ -206,9 +215,53 @@ fn frame_of(sample: &gst::Sample) -> Option<Frame> {
 
 /// GStreamer, started once. What it said if it could not be: there is no
 /// second try in one run.
+///
+/// Before anything is played, what an earlier run left of sound it had
+/// fetched is cleared away (see [`clear_left_over`]).
 fn ready() -> Result<(), String> {
     static READY: OnceLock<Result<(), String>> = OnceLock::new();
-    READY.get_or_init(|| gst::init().map_err(|e| e.to_string())).clone()
+    READY
+        .get_or_init(|| {
+            gst::init().map_err(|e| e.to_string())?;
+            if let Some(program) = gst::glib::prgname() {
+                clear_left_over(&gst::glib::user_cache_dir(), &program);
+            }
+            Ok(())
+        })
+        .clone()
+}
+
+/// How many characters GStreamer ends the name of a file it fetches into
+/// with, to tell it from any other.
+const FETCHED_SUFFIX_CHARS: usize = 6;
+
+/// Whether `name` is what GStreamer calls a file it fetches into, for a
+/// program called `program`: that, a dash, and six letters and digits.
+fn is_fetched_into(name: &str, program: &str) -> bool {
+    name.strip_prefix(program)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .is_some_and(|suffix| suffix.len() == FETCHED_SUFFIX_CHARS && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+}
+
+/// Remove from `cache` the files GStreamer fetched sound into for
+/// `program` and did not remove: it does when what plays stops, which it
+/// never does if the applet is ended first, and sound that was played
+/// stays ready to play again until something else is.
+///
+/// Only files, and only those named as GStreamer names them (see
+/// [`is_fetched_into`]), in the one folder it puts them in. One that is
+/// still read from, by another window of the applet, goes on being read:
+/// a file that is open outlives its name.
+fn clear_left_over(cache: &std::path::Path, program: &str) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let named = entry.file_name().to_str().is_some_and(|name| is_fetched_into(name, program));
+        if named && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Where a video's pictures go: converted to RGBA with square pixels,
@@ -267,16 +320,37 @@ impl Player {
     /// Start playing the video at `url`, which has to be an `https`
     /// address: nothing else is fetched, and no file of this machine is
     /// played because a note names it.
-    fn open(url: &str) -> Result<Self, String> {
+    ///
+    /// `whole` is for sound alone: see [`Player::made`].
+    fn open(url: &str, whole: bool) -> Result<Self, String> {
         let https = reqwest::Url::parse(url).is_ok_and(|url| url.scheme() == "https");
         if !https {
             return Err("not an https address".to_string());
         }
-        Self::start(url)
+        let player = Self::made(url, whole)?;
+        player.playbin.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
+        Ok(player)
     }
 
     /// Start playing what is at `uri`, whatever it is.
+    #[cfg(test)]
     fn start(uri: &str) -> Result<Self, String> {
+        let player = Self::made(uri, false)?;
+        player.playbin.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
+        Ok(player)
+    }
+
+    /// What plays what is at `uri`, not yet told to.
+    ///
+    /// `whole` has it fetched whole, into a file that is gone when it
+    /// stops (see [`clear_left_over`] for when it doesn't), and played
+    /// from that. It is for sound alone, which is
+    /// small, and it is what plays a short Ogg file from its start: read
+    /// as it comes, one that is all within the last of it that GStreamer
+    /// reads to learn how long it is plays from wherever that was, which
+    /// is most of the way through something said in a few seconds. A
+    /// video is read as it comes: it may be large, or have no end.
+    fn made(uri: &str, whole: bool) -> Result<Self, String> {
         ready()?;
         let playbin = gst::ElementFactory::make("playbin3")
             .build()
@@ -290,8 +364,17 @@ impl Player {
         if let Ok(tempo) = gst::ElementFactory::make("scaletempo").build() {
             playbin.set_property("audio-filter", &tempo);
         }
-        // Its `flags` are left as they come. Asked for pictures and sound
-        // and nothing else, it never gets as far as having either.
+        // Its `flags` are left as they come, but for the one added here.
+        // Asked for pictures and sound and nothing else, it never gets as
+        // far as having either.
+        if whole {
+            let flags = playbin.property_value("flags");
+            let with = gst::glib::FlagsClass::with_type(flags.type_())
+                .and_then(|class| class.builder_with_value(flags)?.set_by_nick("download").build());
+            if let Some(with) = with {
+                playbin.set_property_from_value("flags", &with);
+            }
+        }
         // Whatever fetches it says who is asking as everything else
         // fetched here does.
         playbin.connect("source-setup", false, |values| {
@@ -313,9 +396,7 @@ impl Player {
             }
             None
         });
-        let player = Self { playbin, latest };
-        player.playbin.set_state(gst::State::Playing).map_err(|e| e.to_string())?;
-        Ok(player)
+        Ok(Self { playbin, latest })
     }
 
     fn play(&self) {
@@ -452,10 +533,10 @@ pub struct Playback {
 }
 
 impl Playback {
-    /// Start playing the video at `url`. One that can't be started says
-    /// why, where it would have played.
-    pub fn start(url: &str) -> Self {
-        match Player::open(url) {
+    /// Start playing the video at `url`, or what is `sound` alone. One
+    /// that can't be started says why, where it would have played.
+    pub fn start(url: &str, sound: bool) -> Self {
+        match Player::open(url, sound) {
             Ok(player) => Self::new(url, Some(player), None),
             Err(e) => {
                 tracing::warn!("a video could not be played: {e}");
@@ -499,7 +580,7 @@ impl Playback {
     /// model keeps and a row shows, without GStreamer.
     #[cfg(test)]
     pub(crate) fn held(url: &str) -> Self {
-        Self { url: url.to_string(), error: None, ..Self::start("not an address") }
+        Self { url: url.to_string(), error: None, ..Self::start("not an address", false) }
     }
 
     /// A row shows it, in build `view` of the popup.
@@ -514,9 +595,15 @@ impl Playback {
         when.elapsed() > UNSEEN && views.saturating_sub(view) >= UNSEEN_VIEWS
     }
 
-    /// Whether it is waiting for its first picture.
+    /// Whether there is something of it to show or hear: it has had a
+    /// picture, or, having none to have, is some way in.
+    fn started(&self) -> bool {
+        self.frame.is_some() || self.position > 0.0
+    }
+
+    /// Whether it is on its way: meant to play, with nothing of it yet.
     pub fn loading(&self) -> bool {
-        self.playing && self.frame.is_none() && self.error.is_none()
+        self.playing && !self.started() && self.error.is_none()
     }
 
     /// How often it is to be looked at, while the popup is `open`: often
@@ -546,7 +633,7 @@ impl Playback {
     fn found(&mut self, stream: Result<String, String>, excuse: Option<String>) {
         self.awaited = false;
         self.excuse = excuse;
-        match stream.and_then(|stream| Player::open(&stream)) {
+        match stream.and_then(|stream| Player::open(&stream, false)) {
             Ok(player) => {
                 if !self.playing {
                     player.pause();
@@ -681,13 +768,13 @@ impl Playback {
         if let Some(at) = at {
             self.position = at;
         }
-        // Told how fast to play once it has a picture, which is when it
-        // can be told anything; and where it is, so that it plays on from
+        // Told how fast to play once there is something of it, which is
+        // when it can be told anything; and where it is, so that it plays on from
         // there. One that can't change its speed stays at the one it has.
         // One with no length is live, and is not told: played faster it
         // would run out of what there is of it, and stall there.
         if self.speed != self.speed_told
-            && self.frame.is_some()
+            && self.started()
             && self.duration.is_some()
             && let Some(at) = at
         {
@@ -756,21 +843,42 @@ impl Videos {
     /// for what there is to play of it to be found and told to
     /// [`Videos::found`], and is on its way until then.
     pub fn press(&mut self, url: &str) -> Option<youtube::Video> {
+        if self.held_or_let_go(url) {
+            return None;
+        }
+        self.opened.insert(url.to_string());
+        let page = youtube::video_at(url);
+        self.play(if page.is_some() { Playback::awaiting(url) } else { Playback::start(url, false) });
+        page
+    }
+
+    /// The play button of the sound at `url` was pressed: as
+    /// [`Videos::press`], of what is sound alone. It plays in place of
+    /// whatever did, a video or other sound.
+    pub fn press_sound(&mut self, url: &str) {
+        if !self.held_or_let_go(url) {
+            self.play(Playback::start(url, true));
+        }
+    }
+
+    /// Hold what is at `url` or let it go, if it is what plays, or did
+    /// last, and has not failed; and say whether it was.
+    fn held_or_let_go(&mut self, url: &str) -> bool {
+        let views = self.views.get();
         match &mut self.playing {
             Some(playback) if playback.url == url && playback.error.is_none() => {
-                playback.toggle(self.views.get());
-                None
+                playback.toggle(views);
+                true
             }
-            _ => {
-                self.opened.insert(url.to_string());
-                let page = youtube::video_at(url);
-                let mut playback = if page.is_some() { Playback::awaiting(url) } else { Playback::start(url) };
-                playback.speed = self.speed;
-                playback.seen(self.views.get());
-                self.playing = Some(playback);
-                page
-            }
+            _ => false,
         }
+    }
+
+    /// `playback` is what plays from here on, at the speed chosen.
+    fn play(&mut self, mut playback: Playback) {
+        playback.speed = self.speed;
+        playback.seen(self.views.get());
+        self.playing = Some(playback);
     }
 
     /// What there is to play of the video at `url` was found, or was not,
@@ -900,8 +1008,8 @@ impl Videos {
 #[cfg(test)]
 mod tests {
     use super::{
-        FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, Speed, UNSEEN, UNSEEN_VIEWS, Videos, amplitude, box_size, clock,
-        picture_sink, ready, shown_volume,
+        FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, Speed, UNSEEN, UNSEEN_VIEWS, Videos, amplitude, box_size,
+        clear_left_over, clock, picture_sink, ready, shown_volume,
     };
     use cosmic::iced::Size;
     use gstreamer as gst;
@@ -1086,11 +1194,48 @@ mod tests {
     }
 
     #[test]
+    fn only_what_gstreamer_left_of_fetched_sound_is_cleared_away() {
+        let program = "cosmic-applet-avestruz";
+        let cache = std::env::temp_dir().join(format!("avestruz-test-{}-cache", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        std::fs::create_dir_all(cache.join("cosmic-applet-avestruz-images")).unwrap();
+        let left = ["cosmic-applet-avestruz-LTGCZ3", "cosmic-applet-avestruz-a1B2c3"];
+        let kept = [
+            "cosmic-applet-avestruz",
+            "cosmic-applet-avestruz-gpu",
+            "cosmic-applet-avestruz-LTGCZ3x",
+            "cosmic-applet-avestruz-LTG.Z3",
+            "cosmic-applet-avestruzLTGCZ3",
+            "cosmic-applet-other-LTGCZ3",
+            "other-cosmic-applet-avestruz-LTGCZ3",
+        ];
+        for name in left.iter().chain(&kept) {
+            std::fs::write(cache.join(name), b"fetched").unwrap();
+        }
+
+        clear_left_over(&cache, program);
+        let mut there: Vec<String> =
+            std::fs::read_dir(&cache).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        there.sort();
+        // What is named so but is a folder stays too.
+        let mut expected: Vec<String> = kept.iter().map(|name| (*name).to_string()).collect();
+        expected.push("cosmic-applet-avestruz-images".to_string());
+        expected.sort();
+        assert_eq!(there, expected);
+
+        // A folder that is not there is nothing to clear.
+        std::fs::remove_dir_all(&cache).unwrap();
+        clear_left_over(&cache, program);
+    }
+
+    #[test]
     fn only_an_https_address_is_played() {
         for refused in ["http://example.com/a.mp4", "file:///etc/passwd", "rtsp://example.com/live", "a.mp4", ""] {
-            assert_eq!(Player::open(refused).err().as_deref(), Some("not an https address"), "{refused}");
+            for whole in [false, true] {
+                assert_eq!(Player::open(refused, whole).err().as_deref(), Some("not an https address"), "{refused}");
+            }
         }
-        let refused = Playback::start("file:///etc/passwd");
+        let refused = Playback::start("file:///etc/passwd", false);
         assert!(!refused.playing && refused.error.is_some() && refused.tick_every(true).is_none());
     }
 
@@ -1166,6 +1311,22 @@ mod tests {
 
         // A file is started at once, and nothing more is asked for.
         assert_eq!(videos.press("https://example.com/a.mp4"), None);
+
+        // Sound takes the place of a video as another video does, and a
+        // video the place of sound: one thing plays. Sound was never a
+        // link that turned out to be a video. (Nor can this start.)
+        videos.press_sound("http://example.com/said.mp3");
+        assert!(videos.shown("https://example.com/a.mp4").is_none());
+        assert!(videos.shown("http://example.com/said.mp3").is_some_and(|playback| playback.error.is_some()));
+        assert!(!videos.opened.contains("http://example.com/said.mp3"));
+        // Pressed again while it is the one, it is held and let go, not
+        // started over.
+        videos.playing = Some(Playback::held("https://example.com/said.mp3"));
+        videos.playing.as_mut().unwrap().awaited = true;
+        videos.press_sound("https://example.com/said.mp3");
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.playing && playback.awaited));
+        videos.press("http://example.com/b.mp4");
+        assert!(videos.shown("https://example.com/said.mp3").is_none());
 
         // The popup closing holds the one that plays, and signing out
         // forgets it.
@@ -1282,8 +1443,8 @@ mod tests {
         // Told before it has anything to play, it is told again once it
         // has, and plays on from where it was.
         playback.speed = faster;
-        watch(&mut playback, &|playback| playback.speed_told == faster);
-        assert!(playback.frame.is_some() && playback.error.is_none());
+        watch(&mut playback, &|playback| playback.speed_told == faster && playback.frame.is_some());
+        assert!(playback.error.is_none());
         let fast = pace(&mut playback);
         assert!((1.6..=2.4).contains(&fast), "twice as fast: {fast}");
 
@@ -1299,6 +1460,60 @@ mod tests {
         let slow = pace(&mut playback);
         assert!((0.3..=0.7).contains(&slow), "half as fast: {slow}");
         assert!(playback.position >= before && playback.position < before + 1.5, "from where it was");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// What it takes to make a file of sound and play it.
+    const TO_HEAR: [&str; 6] = ["audiotestsrc", "wavenc", "filesink", "playbin", "wavparse", "fakesink"];
+
+    #[test]
+    fn sound_alone_plays_with_no_picture_at_the_speed_it_is_told_and_to_its_end() {
+        if !gstreamer_has(&TO_HEAR) {
+            return;
+        }
+        // Three seconds of silence, as a file.
+        let path = std::env::temp_dir().join(format!("avestruz-test-{}-sound.wav", std::process::id()));
+        let making = format!(
+            "audiotestsrc wave=silence num-buffers=300 samplesperbuffer=441 ! audio/x-raw,rate=44100,channels=1 ! wavenc ! filesink location={}",
+            path.display()
+        );
+        let made = gst::parse::launch(&making).unwrap();
+        made.set_state(gst::State::Playing).unwrap();
+        let done = made
+            .bus()
+            .unwrap()
+            .timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos, gst::MessageType::Error]);
+        made.set_state(gst::State::Null).unwrap();
+        assert!(matches!(done.unwrap().view(), gst::MessageView::Eos(_)));
+
+        // Played to nowhere, at the pace it would be heard at: a machine
+        // that tests may have nothing to hear it by.
+        let mut playback = Playback::held(&format!("file://{}", path.display()));
+        let player = Player::made(&playback.url, true).unwrap();
+        player.playbin.set_property("audio-sink", gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap());
+        player.play();
+        playback.player = Some(player);
+        playback.playing = true;
+        assert!(playback.loading());
+
+        // Some way in it is no longer on its way, though it never has a
+        // picture; and it is told how fast to play all the same.
+        let [.., faster] = Speed::ALL;
+        playback.speed = faster;
+        watch(&mut playback, &|playback| playback.speed_told == faster);
+        assert!(!playback.loading() && playback.frame.is_none() && playback.error.is_none());
+        let length = playback.duration.unwrap();
+        assert!((2.9..=3.1).contains(&length), "three seconds: {length}");
+
+        let begun = Instant::now();
+        watch(&mut playback, &|playback| playback.ended);
+        assert!(begun.elapsed() < Duration::from_millis(2500), "twice as fast: {:?}", begun.elapsed());
+        assert!(playback.frame.is_none() && !playback.playing && playback.error.is_none());
+
+        // Played again, it starts over.
+        playback.toggle(0);
+        assert!(playback.playing && !playback.ended);
+        watch(&mut playback, &|playback| playback.position > 0.1 && playback.position < 2.0);
         let _ = std::fs::remove_file(&path);
     }
 

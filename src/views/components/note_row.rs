@@ -36,7 +36,7 @@ use crate::helpers::{compact_count, relative_time, truncate_chars};
 use crate::images::{ImageShape, ImageState, ImageStore};
 use crate::messages::Message;
 use crate::nostr::bookmarks::Bookmarks;
-use crate::nostr::content::{Highlight, NoteImage, Segment, Source, link_label};
+use crate::nostr::content::{Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
 use crate::nostr::models::{Note, Profile, Repost, display_name};
@@ -48,7 +48,7 @@ use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADD
 use crate::views::components::{
     MENU_GAP, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon, like_icon,
     link_icon, link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu,
-    relays_icon, reply_icon, repost_icon, shown_size, video_box, video_height, zap_icon,
+    relays_icon, reply_icon, repost_icon, shown_size, sound_box, sound_height, video_box, video_height, zap_icon,
 };
 
 /// The sizes a row is set in, all from one: the size of a note's text,
@@ -389,7 +389,8 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
         .iter()
         .map(|image| spacing + image.size.map_or(NOTE_IMAGE_FALLBACK_HEIGHT, |size| shown_size(size, width).height))
         .sum();
-    let videos: f32 = note.content.videos.iter().map(|video| spacing + video_height(video.size, width)).sum();
+    let played = |video: &NoteVideo| if video.sound { sound_height() } else { video_height(video.size, width) };
+    let videos: f32 = note.content.videos.iter().map(|video| spacing + played(video)).sum();
     let quotes: f32 = note
         .quotes_shown()
         .map(|quote| {
@@ -1199,6 +1200,10 @@ pub(super) fn said<'a>(
         column = column.push(note_image(image, context));
     }
     for video in &note.content.videos {
+        if video.sound {
+            column = column.push(sound_box(&video.url, &video.label, context));
+            continue;
+        }
         // A page that shows a video is called what it calls itself, once
         // it has said; a file by its address.
         let label = match video.page.then(|| context.previews.get(&video.url)) {
@@ -1340,7 +1345,7 @@ mod tests {
     use crate::previews::{LinkPreview, Linked, PreviewStore};
     use crate::state::{EmojiPicker, Expanded, ReactionMenu, RepostMenu, WhoMenu};
     use crate::video::{Playback, Videos};
-    use crate::views::components::{LIST_MAX_WIDTH, link_preview_height, shown_size, video_height};
+    use crate::views::components::{LIST_MAX_WIDTH, link_preview_height, shown_size, sound_height, video_height};
     use cosmic::iced::core::widget::Tree;
     use cosmic::iced::core::{clipboard, layout};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
@@ -1936,6 +1941,51 @@ mod tests {
             failed.error = Some("no decoder for this, and a long account of which one. ".repeat(20));
             assert_eq!(height(&videos_having(Some(failed), &[])), unplayed, "failed");
         }
+    }
+
+    #[test]
+    fn sound_has_a_bar_and_no_more_before_while_and_after_it_plays() {
+        let url = "https://example.com/song.mp3";
+        let plain = measured_height(&note("listen"));
+        let with_sound = note(&format!("listen\n{url}"));
+        assert!(with_sound.content.videos[0].sound);
+        let height = |videos: &Videos| measured_height_playing(&with_sound, &no_images(), &no_previews(), videos, SIZE, WIDTH);
+
+        // The room kept is the room taken, and the room the estimate
+        // counts: far less than a video's.
+        let unplayed = height(&Videos::default());
+        let room = sound_height() + f32::from(NOTE_SPACING);
+        assert!((unplayed - plain - room).abs() < 0.01, "room is kept for sound: {unplayed}");
+        let estimated = |note: &Note| estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
+        assert!((estimated(&with_sound) - estimated(&note("listen")) - room).abs() < 0.01);
+        assert!(room < video_height(None, WIDTH) / 4.0);
+
+        // What it has of it once it was played: how long it is, and no
+        // picture.
+        let played = |playing: bool| {
+            let mut playback = Playback::held(url);
+            playback.position = 12.0;
+            playback.duration = Some(90.0);
+            playback.playing = playing;
+            videos_having(Some(playback), &[])
+        };
+        assert_eq!(height(&played(true)), unplayed, "playing");
+        assert_eq!(height(&played(false)), unplayed, "held");
+        let mut with_slider = played(true);
+        with_slider.sound_over(true);
+        assert_eq!(height(&with_slider), unplayed, "with the slider of its sound showing");
+        // On its way; and failed, with a lot to say about why, which is
+        // said on the bar and has one line there.
+        let mut loading = Playback::held(url);
+        loading.playing = true;
+        assert_eq!(height(&videos_having(Some(loading), &[])), unplayed, "loading");
+        let mut failed = Playback::held(url);
+        failed.error = Some("no decoder for this, and a long account of which one. ".repeat(20));
+        assert_eq!(height(&videos_having(Some(failed), &[])), unplayed, "failed");
+
+        // A click on the bar, where nothing of it is, plays it.
+        let pressed = clicked(&with_sound, &no_previews(), false, false, Point::new(WIDTH / 2.0, unplayed - 60.0));
+        assert!(matches!(&pressed[..], [Message::SoundPress(pressed)] if pressed == url), "{pressed:?}");
     }
 
     /// What comes of clicks down the row of `note`, `x` across, with

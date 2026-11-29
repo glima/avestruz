@@ -15,6 +15,11 @@
 //! opens a menu of speeds. At the end of the bar, either way, the
 //! link it came as opens in the browser.
 //!
+//! Sound alone a note links to has the bar and nothing over it (see
+//! [`sound_box`]): it has no pictures to give room to. Until it is played
+//! the bar has the link it came as; why it can't be played, if it can't,
+//! is said there too.
+//!
 //! The room is the same before, while and after: what the note says the
 //! video's proportions are, or the usual ones, across the whole row (see
 //! [`box_size`]). What plays is fitted inside it, between bars if it is
@@ -62,6 +67,11 @@ const SPEED_MENU_WIDTH: f32 = 112.0;
 
 /// How much of why a video can't be played is said in its place.
 const VIDEO_REASON_MAX_CHARS: usize = 160;
+
+/// How tall sound alone is in a row: its bar, in its frame.
+pub fn sound_height() -> f32 {
+    VIDEO_BAR_HEIGHT + 2.0 * CARD_BORDER
+}
 
 /// How tall a video is in a row `width` wide, bar and all, when its note
 /// says it is `size` pixels, or doesn't say.
@@ -248,6 +258,12 @@ fn screen<'a>(playback: Option<&'a Playback>, posters: &'a [String], context: &R
         .into()
 }
 
+/// What a press of what is at `url` asks of the app: to play it or hold
+/// it, as a video or as sound alone.
+fn pressed(url: &str, sound_alone: bool) -> Message {
+    if sound_alone { Message::SoundPress(url.to_string()) } else { Message::VideoPress(url.to_string()) }
+}
+
 /// A button of the bar: an icon, what it does for whoever points at it,
 /// and what pressing it asks of the app.
 fn bar_button<'a>(name: &'static str, tooltip: String, on_press: Message) -> Element<'a, Message> {
@@ -318,12 +334,22 @@ fn speed<'a>(context: &RowContext<'a>) -> Element<'a, Message> {
 /// known how long it is, its sound, and, with the slider, how fast it
 /// plays: a live one has no length, so neither; of one that
 /// wasn't, the link it came as. At the end, opening that link in the browser.
-fn bar<'a>(url: &'a str, label: Cow<'a, str>, playback: Option<&'a Playback>, context: &RowContext<'a>) -> Element<'a, Message> {
+///
+/// The bar of sound alone (`sound_alone`) is all there is of it: that it is on its
+/// way is said there, where the time will be, and so is why it can't be
+/// played, where the link was.
+fn bar<'a>(
+    url: &'a str,
+    label: Cow<'a, str>,
+    sound_alone: bool,
+    playback: Option<&'a Playback>,
+    context: &RowContext<'a>,
+) -> Element<'a, Message> {
     let playing = playback.is_some_and(|playback| playback.playing);
     let toggle = if playing {
-        bar_button("media-playback-pause-symbolic", fl!("video-pause"), Message::VideoPress(url.to_string()))
+        bar_button("media-playback-pause-symbolic", fl!("video-pause"), pressed(url, sound_alone))
     } else {
-        bar_button("media-playback-start-symbolic", fl!("video-play"), Message::VideoPress(url.to_string()))
+        bar_button("media-playback-start-symbolic", fl!("video-play"), pressed(url, sound_alone))
     };
     let mut bar = widget::Row::new().push(toggle);
 
@@ -332,6 +358,7 @@ fn bar<'a>(url: &'a str, label: Cow<'a, str>, playback: Option<&'a Playback>, co
         Some(playback) => {
             let at = playback.seeking.unwrap_or(playback.position);
             let time = match playback.duration {
+                _ if sound_alone && playback.loading() => fl!("video-loading"),
                 Some(all) => format!("{} / {}", clock(at), clock(all)),
                 None => clock(at),
             };
@@ -351,7 +378,16 @@ fn bar<'a>(url: &'a str, label: Cow<'a, str>, playback: Option<&'a Playback>, co
                 bar = bar.push(speed(context));
             }
         }
-        None => bar = bar.push(container(text(label).size(small).wrapping(Wrapping::None)).width(Length::Fill).clip(true)),
+        None => {
+            let said = match playback.and_then(|playback| playback.error.as_deref()).filter(|_| sound_alone) {
+                Some(why) => {
+                    let why = truncate_chars(why.lines().next().unwrap_or_default(), VIDEO_REASON_MAX_CHARS);
+                    Cow::Owned(fl!("sound-failed", error = why.as_ref()))
+                }
+                None => label,
+            };
+            bar = bar.push(container(text(said).size(small).wrapping(Wrapping::None)).width(Length::Fill).clip(true));
+        }
     }
 
     bar.push(bar_button("window-pop-out-symbolic", fl!("video-open"), Message::OpenUrl(url.to_string())))
@@ -378,16 +414,29 @@ pub fn video_box<'a>(
     // playing.
     let playback = context.videos.shown(url);
     let screen: Element<'a, Message> = Element::new(Screen { size, content: screen(playback, posters, context) });
-    let card = container(widget::Column::new().push(screen).push(bar(url, label.into(), playback, context)))
-        .padding(CARD_BORDER)
-        .width(Length::Fill)
-        .class(card_style());
+    framed(
+        pressed(url, false),
+        widget::Column::new().push(screen).push(bar(url, label.into(), false, playback, context)),
+        context,
+    )
+}
+
+/// The sound at `url`, for under the note that links to it: the bar it
+/// is played by, on which `label` stands for its address, and nothing
+/// else. A click on it that is not on something of the bar plays it, or
+/// holds it.
+pub fn sound_box<'a>(url: &'a str, label: &'a str, context: &RowContext<'a>) -> Element<'a, Message> {
+    // Being built is being on screen, as it is for a video.
+    let playback = context.videos.shown(url);
+    framed(pressed(url, true), bar(url, Cow::Borrowed(label), true, playback, context), context)
+}
+
+/// What there is of something that plays, in the frame of a card, a
+/// press of which asks `on_press` of the app.
+fn framed<'a>(on_press: Message, content: impl Into<Element<'a, Message>>, context: &RowContext<'a>) -> Element<'a, Message> {
+    let card = container(content).padding(CARD_BORDER).width(Length::Fill).class(card_style());
     // Not while a menu is open over the list: a click beside the menu is
     // to put it away, and no more.
     let area = widget::mouse_area(card);
-    if context.under_a_menu() {
-        area.into()
-    } else {
-        area.on_press(Message::VideoPress(url.to_string())).interaction(mouse::Interaction::Pointer).into()
-    }
+    if context.under_a_menu() { area.into() } else { area.on_press(on_press).interaction(mouse::Interaction::Pointer).into() }
 }

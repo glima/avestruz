@@ -64,8 +64,11 @@ const VIDEO_EXTENSIONS: [&str; 7] = ["mp4", "webm", "mov", "mkv", "m4v", "ogv", 
 
 /// The file extensions of what is plainly not a web page: nothing with a
 /// title to preview it by, and not worth asking.
-const FILE_EXTENSIONS: [&str; 16] =
-    ["svg", "avif", "heic", "tiff", "m3u8", "mp3", "m4a", "ogg", "opus", "wav", "flac", "pdf", "zip", "gz", "json", "txt"];
+const FILE_EXTENSIONS: [&str; 10] = ["svg", "avif", "heic", "tiff", "m3u8", "pdf", "zip", "gz", "json", "txt"];
+
+/// The file extensions of sound alone, which is played where it is
+/// linked to, as a video is, in less room: it has nothing to show.
+const AUDIO_EXTENSIONS: [&str; 8] = ["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"];
 
 /// How wide a mention is counted as, when counting what a note shows: about
 /// what a name takes, whoever it turns out to be.
@@ -185,6 +188,9 @@ pub struct NoteVideo {
     /// is called is the page's to say, and what there is to play of it
     /// has to be found.
     pub page: bool,
+    /// It is sound alone: played as a video is, and by the same bar, with
+    /// no room over it for pictures it does not have.
+    pub sound: bool,
 }
 
 /// What a note says of something it links to, in a NIP-92 `imeta` tag:
@@ -325,12 +331,26 @@ fn is_video(url: &Url, said: Option<&Attachment>) -> bool {
     url.scheme() == "https" && (has_extension(url, &VIDEO_EXTENSIONS) || called_one || youtube::video(url).is_some())
 }
 
+/// Whether `url` is sound this client can fetch and play: an `https`
+/// address (nothing else is fetched) that the note calls sound (`said`),
+/// or, the note not calling it a video, whose path ends like a sound
+/// file's. What the note calls it comes first: `.ogg` and `.webm` end
+/// either.
+fn is_audio(url: &Url, said: Option<&Attachment>) -> bool {
+    let kind = said.and_then(|said| said.kind.as_deref());
+    let called_sound = kind.is_some_and(http::is_audio);
+    let called_video = kind.is_some_and(http::is_video);
+    url.scheme() == "https" && (called_sound || (!called_video && has_extension(url, &AUDIO_EXTENSIONS)))
+}
+
 /// Whether `url` may be a web page that can be asked what it says of
 /// itself: an `https` address (nothing else is fetched) whose path doesn't
 /// end like a file's.
 fn may_be_page(url: &Url) -> bool {
     url.scheme() == "https"
-        && ![&IMAGE_EXTENSIONS[..], &VIDEO_EXTENSIONS, &FILE_EXTENSIONS].iter().any(|extensions| has_extension(url, extensions))
+        && ![&IMAGE_EXTENSIONS[..], &VIDEO_EXTENSIONS, &AUDIO_EXTENSIONS, &FILE_EXTENSIONS]
+            .iter()
+            .any(|extensions| has_extension(url, extensions))
 }
 
 /// The first characters of a bech32 address, standing for all of it.
@@ -419,8 +439,9 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Set a video aside, as an image is.
-    fn video(&mut self, url: &Url) {
+    /// Set a video aside, as an image is; or what is `sound` alone, which
+    /// is played as one is.
+    fn video(&mut self, url: &Url, sound: bool) {
         if self.content.videos.len() >= MAX_NOTE_VIDEOS {
             return;
         }
@@ -428,13 +449,16 @@ impl<'a> Builder<'a> {
         let (url, label) = (url.to_string(), link_label(url));
         self.content.videos.push(match hosted {
             // What YouTube shows is YouTube's to describe.
-            Some(hosted) => NoteVideo { url, label, size: hosted.size, posters: hosted.posters(), page: true },
+            Some(hosted) => NoteVideo { url, label, size: hosted.size, posters: hosted.posters(), page: true, sound: false },
+            // Sound has no size, and no picture to stand for it.
+            None if sound => NoteVideo { url, label, size: None, posters: Vec::new(), page: false, sound: true },
             None => NoteVideo {
                 url,
                 label,
                 size: said.and_then(|said| said.size),
                 posters: said.and_then(|said| said.picture.clone()).into_iter().collect(),
                 page: false,
+                sound: false,
             },
         });
     }
@@ -672,12 +696,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A link: to a video or a picture, which is set aside, or to
-    /// anywhere else, which stands in the text as its address made short,
+    /// A link: to a video, to sound or to a picture, which is set aside,
+    /// or to anywhere else, which stands in the text as its address made short,
     /// or as the `label` the note gives it. Where it stands among text in
     /// `style`, an address that is not followed is set so too.
     fn link(&mut self, url: Url, label: Option<&str>, style: Style) {
-        let video = is_video(&url, self.said_of(&url));
+        let sound = is_audio(&url, self.said_of(&url));
+        let video = sound || is_video(&url, self.said_of(&url));
         // The last page linked to is the one previewed, wherever in the
         // note it is.
         if !video && may_be_page(&url) {
@@ -690,7 +715,7 @@ impl<'a> Builder<'a> {
         }
         self.gap = false;
         if video {
-            self.video(&url);
+            self.video(&url, sound);
             self.gap = true;
         } else if is_image(&url) {
             self.image(&url);
@@ -1191,7 +1216,7 @@ mod tests {
         // Not https: never fetched, so it stays a link.
         assert!(matches!(&segments("http://example.com/cat.png")[..], [Segment::Link { .. }]));
         // Not a format that is decoded.
-        for url in ["https://example.com/song.mp3", "https://example.com/drawing.svg", "https://example.com/page"] {
+        for url in ["https://example.com/drawing.svg", "https://example.com/page"] {
             let content = parse(url, 10_000);
             assert!(content.images.is_empty(), "{url}");
             assert!(matches!(&content.segments[..], [Segment::Link { .. }]), "{url}");
@@ -1299,6 +1324,62 @@ mod tests {
     }
 
     #[test]
+    fn sound_is_set_aside_as_a_video_is_and_is_what_the_note_calls_it() {
+        let content = parse("listen\n\nhttps://example.com/song.MP3?download=1\n\nto the end", 10_000);
+        assert_eq!(content.segments, [text("listen\n\nto the end")]);
+        assert_eq!(
+            content.videos,
+            [NoteVideo {
+                url: "https://example.com/song.MP3?download=1".into(),
+                label: "example.com/song.MP3".into(),
+                size: None,
+                posters: Vec::new(),
+                page: false,
+                sound: true,
+            }]
+        );
+        // It is nothing else as well: no picture, and no page to preview.
+        // It is the note's first link, which Space plays.
+        assert!(content.images.is_empty());
+        assert_eq!(
+            (content.preview.as_deref(), content.first_link.as_deref()),
+            (None, Some("https://example.com/song.MP3?download=1"))
+        );
+
+        for played in ["mp3", "m4a", "ogg", "oga", "opus", "wav", "flac", "aac"] {
+            let content = parse(&format!("https://example.com/voice.{played}"), 100);
+            assert_eq!(content.videos.iter().map(|video| video.sound).collect::<Vec<_>>(), [true], "{played}");
+        }
+        // Not https: never fetched, so it stays a link.
+        let insecure = parse("http://example.com/song.mp3", 100);
+        assert!(insecure.videos.is_empty());
+        assert!(matches!(&insecure.segments[..], [Segment::Link { .. }]));
+
+        // What the note calls it comes before what its address ends in:
+        // sound that ends as a video does, a video that ends as sound
+        // does, and sound whose address says nothing.
+        let said = |tag: &[&str]| imeta(&self::tag(tag)).unwrap();
+        let sound = |link: &str, kind: &str| {
+            let said = [said(&[
+                "imeta",
+                &format!("url {link}"),
+                &format!("m {kind}"),
+                "dim 640x480",
+                "image https://example.com/cover.jpg",
+            ])];
+            let content = parse_attached(link, 100, &said);
+            assert_eq!(content.videos.len(), 1, "{link} as {kind}");
+            content.videos[0].clone()
+        };
+        let voice = sound("https://example.com/voice.webm", "audio/webm");
+        // Sound has no size and no picture, whatever the note says.
+        assert_eq!((voice.sound, voice.size, voice.posters.len()), (true, None, 0));
+        assert!(sound("https://example.com/7f3a", "Audio/MPEG").sound);
+        let film = sound("https://example.com/film.ogg", "video/ogg");
+        assert_eq!((film.sound, film.size), (false, Some((640, 480))));
+    }
+
+    #[test]
     fn a_video_is_set_aside_as_a_picture_is() {
         let content = parse("watch this\n\nhttps://example.com/clip.MP4?download=1\n\nand say what you think", 10_000);
         assert_eq!(content.segments, [text("watch this\n\nand say what you think")]);
@@ -1309,7 +1390,8 @@ mod tests {
                 label: "example.com/clip.MP4".into(),
                 size: None,
                 posters: Vec::new(),
-                page: false
+                page: false,
+                sound: false,
             }]
         );
         // It is nothing else as well: no picture, and no page to preview.
@@ -1319,9 +1401,9 @@ mod tests {
         for played in ["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"] {
             assert_eq!(parse(&format!("https://example.com/clip.{played}"), 100).videos.len(), 1, "{played}");
         }
-        // Not https: never fetched, so it stays a link. Sound alone, and a
-        // list of parts, are not played either.
-        for link in ["http://example.com/clip.mp4", "https://example.com/song.mp3", "https://example.com/live.m3u8"] {
+        // Not https: never fetched, so it stays a link. A list of parts
+        // is not played either.
+        for link in ["http://example.com/clip.mp4", "https://example.com/live.m3u8"] {
             let content = parse(link, 100);
             assert!(content.videos.is_empty(), "{link}");
             assert!(matches!(&content.segments[..], [Segment::Link { .. }]), "{link}");
@@ -1352,6 +1434,7 @@ mod tests {
                     "https://i.ytimg.com/vi/aqz-KE-bpKQ/mqdefault.jpg".into()
                 ],
                 page: true,
+                sound: false,
             }]
         );
         assert_eq!(content.preview, None);
@@ -1393,6 +1476,7 @@ mod tests {
                 size: Some((1080, 1920)),
                 posters: vec!["https://blossom.example.com/poster.jpg".into()],
                 page: false,
+                sound: false,
             }]
         );
         assert_eq!(content.segments, [text("look at this "), link("https://example.com/page", "example.com/page")]);

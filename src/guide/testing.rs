@@ -205,10 +205,10 @@
 //!   when it should is the desktop's doing.
 //! - **Anything over the network**: pictures, link previews, NIP-05,
 //!   LNURL. Their parsing is tested; their fetching is not.
-//! - **Videos from the web, and their sound.** The tests play a second of
-//!   a test picture from a file, through the same pipeline, where
-//!   GStreamer and the elements for it are installed, and pass for
-//!   nothing where they are not. Fetching one, the formats notes really
+//! - **Videos and sound from the web, and what is heard.** The tests play
+//!   a second of a test picture, and three of silence, from files,
+//!   through the same pipeline, where GStreamer and the elements for it
+//!   are installed, and pass for nothing where they are not. Fetching one, the formats notes really
 //!   link to, and what is heard are tried by hand.
 //! - **Fonts.** What a font file is told to have of colour glyphs and of
 //!   emoji is tested, on files made for the tests, and so is which fonts

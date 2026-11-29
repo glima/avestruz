@@ -95,7 +95,7 @@ pub use reaction_menu::{emoji_search_id, reaction_menu};
 pub use scroll_position::{PlaceInScroller, Restoring, ScrollPosition, list_scroller};
 pub use status_line::status_line;
 pub use table_grid::TableGrid;
-pub use video_box::{video_box, video_height};
+pub use video_box::{sound_box, sound_height, video_box, video_height};
 pub use virtual_list::{RowHeights, VirtualList};
 
 /// What the tests of the views are run with.

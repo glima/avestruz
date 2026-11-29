@@ -225,19 +225,25 @@ fn stepped_way(ways: &[Passing], at: Option<Passing>, step: Step) -> Option<Pass
 enum Pressed {
     /// Play the video at this address, or hold it if it plays.
     Play(String),
+    /// Play the sound at this address, or hold it if it plays.
+    Hear(String),
     /// Open this address in the browser.
     Open(String),
 }
 
 /// What Space does to `note`. It is for the first thing the note links
 /// to that is not a picture, which is shown where it is and has no use
-/// for a key. A video is played, and so is a page that `is_video` says
-/// turned out to be one; anything else is opened in the browser, as a
+/// for a key. A video is played, and so is sound, and a page that
+/// `is_video` says turned out to be a video; anything else is opened in the browser, as a
 /// click on the link does. Nothing, of a note that links to nothing.
 fn pressed(note: &Note, is_video: impl Fn(&str) -> bool) -> Option<Pressed> {
     let first = note.content.first_link.as_ref()?;
-    let video = note.content.videos.iter().any(|video| video.url == *first) || is_video(first);
-    Some(if video { Pressed::Play(first.clone()) } else { Pressed::Open(first.clone()) })
+    let played = note.content.videos.iter().find(|video| video.url == *first);
+    Some(match played {
+        Some(sound) if sound.sound => Pressed::Hear(first.clone()),
+        None if !is_video(first) => Pressed::Open(first.clone()),
+        _ => Pressed::Play(first.clone()),
+    })
 }
 
 /// The rows of a page whose list is `top` down the page, under something
@@ -514,8 +520,8 @@ impl AppModel {
     }
 
     /// Space was pressed: it is for the first thing the note the keyboard
-    /// is at links to, pictures apart (see [`pressed`]). A video is
-    /// played, or held if it plays, as a press of its play button does;
+    /// is at links to, pictures apart (see [`pressed`]). A video, or
+    /// sound, is played, or held if it plays, as a press of its play button does;
     /// any other link is opened in the browser, as a click on it does.
     pub fn handle_play_marked(&mut self) -> Task<cosmic::Action<Message>> {
         let note = self.row_at_the_keys().and_then(|row| row.note).and_then(|note| self.note_at_hand(note));
@@ -524,6 +530,10 @@ impl AppModel {
         });
         match pressed {
             Some(Pressed::Play(url)) => self.handle_video_press(url),
+            Some(Pressed::Hear(url)) => {
+                self.videos.press_sound(&url);
+                Task::none()
+            }
             Some(Pressed::Open(url)) => {
                 self.handle_open_url(&url);
                 Task::none()
@@ -770,6 +780,12 @@ mod tests {
         // A YouTube link is a video from the start.
         let youtube = "https://youtu.be/aqz-KE-bpKQ";
         assert_eq!(pressed(&note(&format!("{youtube} and {page}")), |_| false), play(youtube));
+
+        // Sound is played as sound, first or not.
+        let sound = "https://cdn.example.com/said.mp3";
+        let hear = Some(Pressed::Hear(sound.to_string()));
+        assert_eq!(pressed(&note(&format!("{picture} then hear {sound} and watch {video}")), |_| false), hear);
+        assert_eq!(pressed(&note(&format!("watch {video} then hear {sound}")), |_| false), play(video));
 
         // Nothing linked to but pictures, or nothing at all: nothing done.
         assert_eq!(pressed(&note(&format!("only words, and {picture}")), |_| true), None);
