@@ -461,7 +461,7 @@ impl AppModel {
     /// long notes show in full, how tall each row measured, and how far
     /// it is scrolled. The list of the page opened last, or else the
     /// feed's.
-    fn rows_on_show(&mut self) -> (&mut Expanded, &RowHeights<EventId>, f32) {
+    pub(crate) fn rows_on_show(&mut self) -> (&mut Expanded, &RowHeights<EventId>, f32) {
         let page = match self.view_state {
             ViewState::Page => self.pages.last_mut(),
             _ => None,

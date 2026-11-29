@@ -108,6 +108,7 @@
 //! | `l` or Enter | Open the marked note: its thread |
 //! | `y` | Copy a share link to the marked note |
 //! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
+//! | → and ← | Show all of the marked note, if it is a long one, and cut it again |
 //! | `h` or Backspace | Back, as the arrow at the top left does: out of a thread, a profile, the settings |
 //! | Backspace | Out of the composer too: at once with nothing written, and with something written only after asking whether to keep it as a draft (Enter), discard it (Backspace again) or go on writing (Escape). In the text it rubs out as it does anywhere, and leaves once there is nothing left to rub out and it has been let go |
 //! | `c` | Write a new note |
@@ -179,6 +180,8 @@
 //! place, and nothing above it moves. **Show less**, under all of it, cuts
 //! it again; if the top of the note was scrolled out of view by then, the
 //! list is scrolled back to it, so that what is left to see is the note.
+//! From the keyboard, the arrow to the right shows the rest of the marked
+//! note and the one to the left cuts it again.
 //! Pictures, videos and quoted notes are under the text either way. Which
 //! notes show in full is each list's own, and kept while the list is. A
 //! note quoted in another stays cut: its own thread has the rest.

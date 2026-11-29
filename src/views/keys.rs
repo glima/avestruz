@@ -97,6 +97,7 @@ impl AppModel {
                 (&["b"], fl!("keys-bookmark")),
                 (&["y"], fl!("keys-share")),
                 (&["Space"], fl!("keys-play")),
+                (&["→", "←"], fl!("keys-fold")),
             ],
         );
         let elsewhere = key_group(

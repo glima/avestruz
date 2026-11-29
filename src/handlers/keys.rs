@@ -11,6 +11,7 @@
 //! | `l`, Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is |
 //! | `y` | Copy a link to the marked note that anyone can open, as the chain link under it does |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
+//! | →, ← | Show all of the marked note, if it is a long one, and cut it again: what the button under its text does |
 //! | `h`, Backspace | Back: what the arrow at the top left of the view does |
 //! | Backspace | Out of the composer too, where `h` is a letter: with something written, it asks first whether to keep it as a draft (see [`crate::handlers::compose`]) |
 //! | `c` | Write a new note, as the pencil above the feed does |
@@ -244,6 +245,14 @@ fn pressed(note: &Note, is_video: impl Fn(&str) -> bool) -> Option<Pressed> {
         None if !is_video(first) => Pressed::Open(first.clone()),
         _ => Pressed::Play(first.clone()),
     })
+}
+
+/// Whether an arrow to the side does anything to `note`, which shows
+/// in full or not (`shown_in_full`), when it asks for it `in_full` or
+/// cut: only to a long note, which has a button for the same, and only
+/// if it does not show so already.
+fn folds(note: &Note, shown_in_full: bool, in_full: bool) -> bool {
+    note.content.whole.is_some() && shown_in_full != in_full
 }
 
 /// The rows of a page whose list is `top` down the page, under something
@@ -552,6 +561,27 @@ impl AppModel {
         self.handle_compose_note()
     }
 
+    /// An arrow to the side was pressed: show all of the long note the
+    /// keyboard is at (the one to the right), or cut it again (the one to
+    /// the left), as the button under its text does, and with what that
+    /// does to where the list is. Nothing, of a note that is not long, or
+    /// that shows so already (see [`folds`]).
+    pub fn handle_fold_marked(&mut self, in_full: bool) -> Task<cosmic::Action<Message>> {
+        let Some(id) = self.row_at_the_keys().and_then(|row| row.note) else {
+            return Task::none();
+        };
+        let shown_in_full = self.rows_on_show().0.has(&id);
+        if !self.note_at_hand(id).is_some_and(|note| folds(&note, shown_in_full, in_full)) {
+            return Task::none();
+        }
+        if in_full {
+            self.handle_expand_note(id);
+            Task::none()
+        } else {
+            self.handle_collapse_note(id)
+        }
+    }
+
     /// `r` was pressed: reply to the note the keyboard is at, as the
     /// arrow under it does. Not by an account that can't publish.
     pub fn handle_reply_marked(&mut self) -> Task<cosmic::Action<Message>> {
@@ -712,7 +742,7 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leads, Pressed, Row, mark_for_view, marked_row, pressed, row_at_top, stepped, stepped_way, under};
+    use super::{Leads, Pressed, Row, folds, mark_for_view, marked_row, pressed, row_at_top, stepped, stepped_way, under};
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
     use crate::nostr::models::Note;
     use crate::state::{Passing, Step};
@@ -790,6 +820,21 @@ mod tests {
         // Nothing linked to but pictures, or nothing at all: nothing done.
         assert_eq!(pressed(&note(&format!("only words, and {picture}")), |_| true), None);
         assert_eq!(pressed(&note("only words"), |_| true), None);
+    }
+
+    #[test]
+    fn an_arrow_to_the_side_shows_all_of_a_long_note_or_cuts_it_and_nothing_else() {
+        let long = note(&"a word and another ".repeat(200));
+        assert!(long.content.whole.is_some());
+        // The one to the right, of a note that shows cut; the one to the
+        // left, of one that shows in full. Not what it shows already.
+        assert!(folds(&long, false, true) && folds(&long, true, false));
+        assert!(!folds(&long, true, true) && !folds(&long, false, false));
+        // A note that is all there has nothing to show or cut.
+        let short = note("only words");
+        for (shown, asked) in [(false, true), (true, false), (true, true), (false, false)] {
+            assert!(!folds(&short, shown, asked));
+        }
     }
 
     fn id(byte: u8) -> EventId {

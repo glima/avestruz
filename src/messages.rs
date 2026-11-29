@@ -110,6 +110,11 @@ pub enum Message {
     ShareMarked,
     /// Space was pressed there: play the video the note the keyboard is at links to first, or hold it; or follow its link, if that is first
     PlayMarked,
+    /// The arrow to the right, or to the left, was pressed there: show all of the long note the keyboard is at, or cut it again
+    FoldMarked {
+        /// All of it (the arrow to the right), or cut (the one to the left).
+        in_full: bool,
+    },
     /// `r` was pressed there: reply to the note the keyboard is at
     ReplyMarked,
     /// `R` was pressed there: offer the ways to pass on the note the keyboard is at
