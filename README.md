@@ -34,7 +34,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **A key that opens it** — `cosmic-applet-avestruz --toggle`, bound to a desktop shortcut, opens and closes the popup from anywhere.
 - **Where one was** — nothing moves under the reader: new notes wait behind a button, and the popup opens again where it was left.
 - **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
-- **Relays** — the account's own relay list is gone by (NIP-65), and other people are read where they write (the outbox model).
+- **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
 - **Threads** — a click on a note opens its conversation, each answer set in under what it answers.
 - **Profiles** — picture, banner, what they say of themselves, website, Lightning address, a checked NIP-05 name, and their notes.
 - **Following** — Follow and Unfollow, on a profile and among the people a search found; a contact list that could not be read is never written over.
