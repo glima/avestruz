@@ -30,8 +30,10 @@ const THREAD_MAX_INDENTS: usize = 3;
 const THREAD_GUIDE_GAP: f32 = 7.0;
 
 /// How strongly the accent colour tints the note the thread was opened
-/// for, and how much room the tint has around the note.
-const FOCUSED_TINT: f32 = 0.12;
+/// for, and how much room the tint has around the note. Faintly: the
+/// note the keyboard is at has a bar of that colour beside it, and that
+/// is this note until a key moves it.
+const FOCUSED_TINT: f32 = 0.06;
 const FOCUSED_PADDING: u16 = 6;
 const FOCUSED_RADIUS: f32 = 6.0;
 
