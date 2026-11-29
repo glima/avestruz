@@ -40,8 +40,8 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Following** — Follow and Unfollow, on a profile and among the people a search found; your contact list is never overwritten if it could not be loaded first.
 - **Settings** — the size of notes' text, how long other people's notes are kept, how much is logged, and signing out.
 - **Your relays** — a page for the outbox, inbox, direct-message, search, indexer, trusted and blocked relays (NIP-65, NIP-51), with what each relay says of itself (NIP-11).
-- **Built-in private relay** — an in-process relay that nothing else can connect to stores your drafts, encrypted (NIP-37).
-- **Local cache** — notes from relays are stored locally and deleted after a month, or after the time you set.
+- **Local store** — every event fetched from relays is kept in one local database, which is what lists are read from first; other people's notes are deleted from it after a month, or after the time you set.
+- **Built-in relay** — a relay inside Avestruz, over that same store, that nothing else can connect to; your drafts are saved through it, encrypted (NIP-37).
 - **Search** — people and notes, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
 - **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing.
 - **Attaching** — pictures, videos and sounds, from the file chooser or the clipboard, sent to the account's media servers (Blossom).

@@ -22,8 +22,8 @@
 //! 11. [Following](#following)
 //! 12. [Settings](#settings)
 //! 13. [Your relays](#your-relays)
-//! 14. [Built-in private relay](#built-in-private-relay)
-//! 15. [Local cache](#local-cache)
+//! 14. [Local store](#local-store)
+//! 15. [Built-in relay](#built-in-relay)
 //! 16. [Search](#search)
 //! 17. [Writing](#writing)
 //! 18. [Attaching](#attaching)
@@ -322,10 +322,34 @@
 //!
 //! Where: [`crate::nostr::relay_lists`], [`crate::nostr::relay_info`], [`crate::handlers::relays`].
 //!
-//! # Built-in private relay
+//! # Local store
 //!
-//! Avestruz runs a relay itself, over its event store,
-//! for what is the account's alone. It listens nowhere: on no port, and on
+//! Avestruz has one event store, a database file on this machine, and
+//! every event it keeps is in it. What the relays answer with is
+//! kept there, and a feed, a thread or a profile is read from it first,
+//! which is why each shows at once the second time. The relay Avestruz
+//! runs itself (see **Built-in relay**, next) is a way into this same
+//! store, not another one. Once a day the store lets go of what is older than the
+//! settings say, a month unless they say otherwise, going by the date
+//! each event was written: other people's notes, comments, highlights,
+//! reposts, reactions and zap receipts, which are asked of the relays
+//! again when they are looked at. What the account wrote stays, and so do the notes
+//! it bookmarked, and everything there is one of for each person, whose
+//! date says nothing of whether it still holds: profiles, follow lists,
+//! relay lists. The first time is when the bookmarks have been read, which
+//! is when the popup first opens; while they can't be read, nothing goes.
+//! The store's file doesn't get smaller for it: the room is used for
+//! what comes next.
+//!
+//! Where: [`crate::nostr::sweep`], [`crate::handlers::store`].
+//!
+//! # Built-in relay
+//!
+//! Avestruz runs a relay itself, over its local store (see **Local
+//! store**, above), for what is the account's alone. The store is where
+//! events are; the relay is one way in and out of it, by the protocol any
+//! relay speaks. Other people's notes do not go through it: they are
+//! saved to the store as they arrive and read from it directly. It listens nowhere: on no port, and on
 //! no socket file. A connection to it is a pipe made inside Avestruz, so
 //! there is nothing for another program to open, and Avestruz is the only
 //! client it has. It takes the events of the account signed in and no
@@ -341,24 +365,6 @@
 //! no), that draft goes to a file instead, as it did before.
 //!
 //! Where: [`crate::nostr::private_relay`], [`crate::nostr::kept_drafts`].
-//!
-//! # Local cache
-//!
-//! what the relays answer with is kept in the
-//! event store, which is why a feed, a thread or a profile shows at once
-//! the second time. Once a day the store lets go of what is older than the
-//! settings say, a month unless they say otherwise, going by the date
-//! each event was written: other people's notes, comments, highlights,
-//! reposts, reactions and zap receipts, which are asked of the relays
-//! again when they are looked at. What the account wrote stays, and so do the notes
-//! it bookmarked, and everything there is one of for each person, whose
-//! date says nothing of whether it still holds: profiles, follow lists,
-//! relay lists. The first time is when the bookmarks have been read, which
-//! is when the popup first opens; while they can't be read, nothing goes.
-//! The store's file doesn't get smaller for it: the room is used for
-//! what comes next.
-//!
-//! Where: [`crate::nostr::sweep`], [`crate::handlers::store`].
 //!
 //! # Search
 //!
