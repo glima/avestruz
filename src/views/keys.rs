@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 //! The view that says what the keys do, on a list and elsewhere (see
-//! [`crate::handlers::keys`]): they are nowhere else to be found out. It
-//! is what `?` opens, and Keyboard in the menu above the feed.
+//! [`crate::handlers::keys`]), and what a right click does: they are
+//! nowhere else to be found out. It is what `?` opens, and Keyboard and
+//! mouse in the menu above the feed.
 
 use cosmic::Element;
 use cosmic::iced::widget::text::Wrapping;

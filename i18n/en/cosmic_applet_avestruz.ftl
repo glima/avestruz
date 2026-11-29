@@ -46,7 +46,7 @@ feed-menu = Bookmarks, relays and settings
 menu-bookmarks = Bookmarks
 menu-relays = Relays
 menu-media = Media servers
-menu-keys = Keyboard (?)
+menu-keys = Keyboard and mouse (?)
 feed-profile = Your profile
 feed-loading = Loading notes…
 feed-loading-older = Loading older notes…
@@ -139,7 +139,7 @@ settings-logging = Logging
 settings-logging-description = How much Avestruz writes to the system journal. Applies immediately.
 
 # What the keys do
-keys-title = Keyboard
+keys-title = Keyboard and mouse
 keys-back = Back (h)
 keys-about = Getting about
 keys-note = The marked note

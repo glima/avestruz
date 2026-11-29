@@ -135,8 +135,9 @@
 //! again puts the mark there. On a
 //! profile, who they are is the first place, above their first note.
 //! The keys are the text's where something is being typed. What the
-//! keys do is listed in a view of its own, which `?` opens, as
-//! **Keyboard** in the menu above the feed does; and said where the
+//! keys do, and what a right click does, is listed in a view of its own,
+//! which `?` opens, as **Keyboard and mouse** in the menu above the feed
+//! does; and said where the
 //! pointer rests on what a key does: the way back, a note's actions,
 //! and the button for new notes.
 //!
