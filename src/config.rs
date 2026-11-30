@@ -102,6 +102,10 @@ pub struct Config {
     /// something else is clicked, until it is told to go (see
     /// [`crate::handlers::navigation`]). Off unless it was turned on.
     pub keep_open: bool,
+    /// Whether the notes, replies and comments published say that this
+    /// client wrote them (see [`crate::nostr::compose::client_tag`]). Off
+    /// unless it was turned on: what one writes with is one's own to tell.
+    pub name_client: bool,
     /// The emoji reacted with, how often and when last: what is offered
     /// first to react with (see [`crate::emoji`]). Kept on this machine
     /// only.
@@ -129,6 +133,7 @@ impl Default for Config {
             feed_mode: FeedMode::default(),
             keep_days: KEEP_DAYS_DEFAULT,
             keep_open: false,
+            name_client: false,
             reaction_emojis: Vec::new(),
             notifications_seen: BTreeMap::new(),
         }

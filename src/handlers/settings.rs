@@ -36,6 +36,17 @@ impl AppModel {
         self.forget_row_heights();
     }
 
+    /// Whether what is published names this client was chosen in the
+    /// settings: keep it. What goes out from now on says so, or doesn't;
+    /// what went out already stays as it was signed.
+    pub fn handle_set_name_client(&mut self, name: bool) {
+        if name == self.config.name_client {
+            return;
+        }
+        self.config.name_client = name;
+        self.save_config("whether what is published names this client");
+    }
+
     /// How long the event store keeps other people's notes was chosen in
     /// the settings: keep it, and have the store let go now of what is
     /// older than that.

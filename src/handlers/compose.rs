@@ -149,6 +149,18 @@ async fn publish(
     Ok(service.note(event).await)
 }
 
+/// The tags a note or a comment goes out with beside those its text and
+/// what it answers ask for: `said`, of the files it links to, and, if the
+/// settings say to name the client (`named`), the tag that does. A draft
+/// kept, and the look at what is being written, have `said` alone: the
+/// client is named in what is published, when it is.
+fn going_out_with(mut said: Vec<Tag>, named: bool) -> Vec<Tag> {
+    if named {
+        said.push(compose::client_tag());
+    }
+    said
+}
+
 /// What is in `composer` as it would go out: the text, without the space
 /// around it, and under the text of a quote the address of the note it
 /// quotes.
@@ -585,7 +597,7 @@ impl AppModel {
         composer.publishing = true;
         composer.error = None;
         let answered = composer.about.as_ref().map(|note| note.author);
-        let (signer, said) = (self.signer.clone(), self.media.said_in(&text));
+        let (signer, said) = (self.signer.clone(), going_out_with(self.media.said_in(&text), self.config.name_client));
         Task::perform(publish(service, signer, author, target, answered, text, said), move |result| {
             cosmic::Action::App(Message::Published { target, result })
         })
@@ -660,12 +672,13 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leaving, RUBBING_OUT, held_from_rubbing_out, is_the_same_with_more, outgoing};
-    use crate::nostr::compose::Target;
+    use super::{Leaving, RUBBING_OUT, going_out_with, held_from_rubbing_out, is_the_same_with_more, outgoing};
+    use crate::config::Config;
+    use crate::nostr::compose::{self, Target};
     use crate::nostr::models::Note;
     use crate::state::Composer;
     use cosmic::widget::text_editor::Content;
-    use nostr_sdk::prelude::{EventId, Keys};
+    use nostr_sdk::prelude::{EventId, Keys, Tag};
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
@@ -681,6 +694,17 @@ mod tests {
             rubbed: None,
             preview: None,
         }
+    }
+
+    #[test]
+    fn the_client_is_named_only_when_the_settings_say_so() {
+        // Off until it is turned on.
+        assert!(!Config::default().name_client);
+        let said = vec![Tag::hashtag("nostr")];
+
+        assert_eq!(going_out_with(said.clone(), false), said);
+        assert_eq!(going_out_with(said.clone(), true), [said[0].clone(), compose::client_tag()]);
+        assert_eq!(going_out_with(Vec::new(), true), [compose::client_tag()]);
     }
 
     #[test]

@@ -270,6 +270,7 @@
 //! the bookmarks, the relays, the media servers, what the keys do, and
 //! the settings: who is signed in, signing out, how large notes are set,
 //! whether the popup stays open when something else is clicked,
+//! whether what is published names the client,
 //! for how long other people's notes are kept on this machine (a week, a
 //! month, three months, a year, or for good), and how much is written to
 //! the journal.
@@ -419,7 +420,11 @@
 //! relay lists say (NIP-65): two for each. Hashtags
 //! and people mentioned are tagged, and a reply names its conversation as
 //! NIP-10 says; an answer to a comment, or to what comments are about, goes
-//! out as a comment (NIP-22). What is written and not published is kept:
+//! out as a comment (NIP-22). With **Say it was written with Avestruz**
+//! turned on in the settings, notes, replies and comments carry a `client`
+//! tag with the client's name (NIP-89), which other clients show as "via
+//! Avestruz"; reposts and reactions never do, and it is off unless turned
+//! on. What is written and not published is kept:
 //! leaving the composer, or the popup, loses nothing, and a draft, of a
 //! new note, a reply or a quote, is still there after a restart: see **Its
 //! own relay**.

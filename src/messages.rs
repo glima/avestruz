@@ -325,6 +325,8 @@ pub enum Message {
     SetKeepDays(u32),
     /// Keep the popup open when something else is clicked, from now on, or close it then as before
     SetKeepOpen(bool),
+    /// Say in what is published from now on that this client wrote it, or leave that out as before
+    SetNameClient(bool),
     /// It is time to see whether the event store is to let go of what is old
     SweepStore,
 

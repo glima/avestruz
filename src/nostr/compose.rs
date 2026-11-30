@@ -148,6 +148,21 @@ fn comment_tags(parent: &Event) -> Vec<Tag> {
     tags
 }
 
+/// What this client is called in the events that name it.
+const CLIENT_NAME: &str = "Avestruz";
+
+/// The tag that says this client wrote an event (NIP-89), which other
+/// clients show as "via Avestruz". It has the name and nothing else:
+/// the address that may follow it is that of a handler event (kind
+/// 31990), and this client has published none.
+///
+/// It is for what [`build`] makes, text notes and comments, and only when
+/// the user asked for it: a repost or a reaction says nothing of what it
+/// was made with.
+pub fn client_tag() -> Tag {
+    Tag::custom("client", [CLIENT_NAME])
+}
+
 /// `text` as an event of `author`'s, yet to be signed: a note; a reply to
 /// `parent`, if that is a text note; or a comment on `parent`, if it is
 /// anything else. A note that quotes another is a note, whatever it quotes.
@@ -168,7 +183,7 @@ pub fn build(text: &str, parent: Option<&Event>, author: PublicKey) -> EventBuil
 
 #[cfg(test)]
 mod tests {
-    use super::{build, quote};
+    use super::{build, client_tag, quote};
     use crate::nostr::content;
     use crate::nostr::models::{Note, ReplyTo, reply_to};
     use nostr_sdk::prelude::{Event, EventBuilder, FinalizeEvent, FromBech32, Keys, Kind, Nip19Event, Tag, ToBech32};
@@ -263,6 +278,24 @@ mod tests {
 
         let people: Vec<Tag> = reply.tags.iter().filter(|tag| tag.kind() == "p").cloned().collect();
         assert_eq!(people, [Tag::public_key(them.public_key())]);
+    }
+
+    #[test]
+    fn the_client_is_named_by_a_tag_with_its_name_alone() {
+        let (me, artist) = (Keys::generate(), Keys::generate());
+        assert_eq!(client_tag().as_slice(), ["client", "Avestruz"]);
+
+        // It goes last on a note and on a comment, after what they said
+        // already, which is as it was.
+        let picture = signed(EventBuilder::new(Kind::Custom(20), "a heron"), &artist);
+        for parent in [None, Some(&picture)] {
+            let plain = signed(build("gm #nostr", parent, me.public_key()), &me);
+            let named = signed(build("gm #nostr", parent, me.public_key()).tag(client_tag()), &me);
+
+            assert_eq!(named.kind, plain.kind);
+            assert_eq!(tags(&named).split_last(), Some((&vec!["client", "Avestruz"], tags(&plain).as_slice())));
+            assert!(tags(&plain).iter().all(|tag| tag[0] != "client"));
+        }
     }
 
     #[test]

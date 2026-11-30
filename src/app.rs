@@ -700,6 +700,10 @@ impl AppModel {
             }
             Message::SetKeepDays(days) => self.handle_set_keep_days(days),
             Message::SetKeepOpen(keep) => self.handle_set_keep_open(keep),
+            Message::SetNameClient(name) => {
+                self.handle_set_name_client(name);
+                Task::none()
+            }
             Message::SweepStore => self.sweep_store(),
 
             // Auth handlers

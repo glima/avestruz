@@ -112,6 +112,16 @@ impl AppModel {
             .into()
     }
 
+    /// Whether what is published says this client wrote it.
+    fn view_settings_name_client(&self) -> Element<'_, Message> {
+        let toggle = widget::Row::new()
+            .push(text(fl!("settings-name-client-description")).size(11).wrapping(Wrapping::WordOrGlyph).width(Length::Fill))
+            .push(widget::toggler(self.config.name_client).on_toggle(Message::SetNameClient))
+            .spacing(8)
+            .align_y(Alignment::Center);
+        widget::Column::new().push(text(fl!("settings-name-client")).size(14)).push(toggle).spacing(8).into()
+    }
+
     /// Whether the popup stays open when something else is clicked.
     fn view_settings_keep_open(&self) -> Element<'_, Message> {
         let toggle = widget::Row::new()
@@ -149,6 +159,7 @@ impl AppModel {
             .push(account)
             .push(self.view_settings_text_size())
             .push(self.view_settings_keep_open())
+            .push(self.view_settings_name_client())
             .push(self.view_settings_keeping())
             .push(self.view_settings_logging())
             .spacing(16);
