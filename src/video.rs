@@ -508,12 +508,20 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        // Stopping may wait on the network to let go: not on the thread
-        // the window is drawn on.
         let playbin = self.playbin.clone();
-        std::thread::spawn(move || {
+        let stop = move || {
             let _ = playbin.set_state(gst::State::Null);
-        });
+        };
+        // Stopping may wait on the network to let go: not on the thread
+        // the window is drawn on. A test stops it where it is: its
+        // process ends when the test does, and GStreamer still at work
+        // on another thread then, loading a plugin as the process's
+        // libraries are being put away, aborts it.
+        if cfg!(test) {
+            stop();
+        } else {
+            std::thread::spawn(stop);
+        }
     }
 }
 
@@ -1460,14 +1468,13 @@ mod tests {
         assert!(videos.shown("https://example.com/b.mp4").is_none());
 
         // Another one takes its place, and has the room of a video from
-        // then on. (This one can't start: there is nothing at it.)
-        videos.press("http://example.com/b.mp4");
+        // then on. It is a file, not a page: nothing more is asked for
+        // before it is started. (This one can't start: there is nothing
+        // at it. One that could would be fetched, which no test does.)
+        assert_eq!(videos.press("http://example.com/b.mp4"), None);
         assert!(videos.shown("https://example.com/a.mp4").is_none());
         assert!(videos.shown("http://example.com/b.mp4").is_some_and(|playback| playback.error.is_some()));
         assert!(videos.opened.contains("http://example.com/b.mp4"));
-
-        // A file is started at once, and nothing more is asked for.
-        assert_eq!(videos.press("https://example.com/a.mp4"), None);
 
         // Sound takes the place of a video as another video does, and a
         // video the place of sound: one thing plays. Sound was never a
