@@ -1060,15 +1060,17 @@ fn seen_on_width(sizes: RowSizes) -> f32 {
 
 /// The share action of `note`: two links of a chain, which copy a link to
 /// the note that anyone can open. Once that is done it is a tick, in
-/// `accent`, until the popup closes or another note's link is copied.
+/// `accent`, until the popup closes or another note's link is copied. A
+/// right click on it opens the link in the browser, and copies nothing.
 fn share_action<'a>(note: &Note, context: &RowContext<'a>, dim: Color) -> Element<'a, Message> {
     let press = Some(Message::CopyShareLink(note.id));
-    if context.share_copied == Some(note.id) {
+    let action = if context.share_copied == Some(note.id) {
         let tick = icon::from_name("object-select-symbolic").handle();
         action_button(tick, 0, context.accent, fl!("note-share-copied"), press, context.sizes)
     } else {
         action_button(link_icon(), 0, dim, fl!("note-share"), press, context.sizes)
-    }
+    };
+    widget::mouse_area(action).on_right_press(Message::OpenShareLink(note.id)).into()
 }
 
 /// The bookmark action of `note`: a ribbon, filled and in `accent` when the
@@ -2364,6 +2366,18 @@ mod tests {
         assert_eq!(pressed.iter().filter(|came| *came == "share").count(), 1, "pressed, and nothing else: {pressed:?}");
         assert!(pressed.iter().all(|came| came != "bookmark"), "{pressed:?}");
         assert_eq!(down(Bookmarking::Unavailable, None, alone), pressed, "read-only accounts share too");
+
+        // A right click on it opens the link, and copies nothing; a left
+        // one copies, and opens nothing.
+        let by = |button| {
+            let mut came = pressed_down(&said, None, button, alone);
+            came.dedup_by(|a, b| format!("{a:?}") == format!("{b:?}"));
+            came
+        };
+        assert!(matches!(&by(mouse::Button::Right)[..], [Message::OpenShareLink(id)] if *id == said.id));
+        let left = by(mouse::Button::Left);
+        assert!(left.iter().any(|came| matches!(came, Message::CopyShareLink(id) if *id == said.id)));
+        assert!(!left.iter().any(|came| matches!(came, Message::OpenShareLink(_))));
 
         // Having copied, it is where it was, and can be pressed again;
         // another note's having been copied changes nothing here.

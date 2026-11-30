@@ -663,6 +663,10 @@ impl AppModel {
             }
 
             Message::CopyShareLink(id) => self.handle_copy_share_link(id),
+            Message::OpenShareLink(id) => {
+                self.handle_open_share_link(id);
+                Task::none()
+            }
 
             Message::OpenNotifications => self.handle_open_notifications(),
             Message::NotificationsLoaded { account, source, older, result } => {

@@ -478,6 +478,8 @@ pub enum Message {
     // Sharing
     /// Copy a link to this note that anyone can open
     CopyShareLink(EventId),
+    /// Open that link in the browser
+    OpenShareLink(EventId),
 
     // Notifications
     /// Show what the account is told of

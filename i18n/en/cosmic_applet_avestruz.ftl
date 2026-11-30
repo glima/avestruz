@@ -170,6 +170,7 @@ keys-escape = Put a menu away, or close Avestruz
 keys-screenshot = Save a picture of Avestruz to your pictures folder
 keys-copy-picture = On a picture: copy it
 keys-who = On a note's count of reposts, of reactions or of zaps: who they were
+keys-open-share = On a note's share link: open it in the browser
 keys-right-click = Right click
 keys-description = The keys work on any list of notes, and are the text's where something is being typed. To open Avestruz with a key from anywhere, bind one to “cosmic-applet-avestruz --toggle” in the desktop's Settings, under Keyboard, Shortcuts, Custom shortcuts.
 picture-copied = Copied

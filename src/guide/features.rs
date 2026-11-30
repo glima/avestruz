@@ -680,7 +680,8 @@
 //! on, leaving out any that only this machine or this network can reach.
 //! The link turns into a tick once it is copied. Nothing is sent anywhere
 //! to make one: the site in it hears of the note when someone opens the
-//! link, and not before. Read-only accounts have it too.
+//! link, and not before. A right click on the chain link opens that link
+//! in the browser, and copies nothing. Read-only accounts have both.
 //!
 //! Where: [`crate::nostr::share`], [`crate::handlers::share`].
 //!

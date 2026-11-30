@@ -112,6 +112,7 @@ impl AppModel {
                 (&["Ctrl+Shift+S"], fl!("keys-screenshot")),
                 (&[right_click.as_str()], fl!("keys-copy-picture")),
                 (&[right_click.as_str()], fl!("keys-who")),
+                (&[right_click.as_str()], fl!("keys-open-share")),
             ],
         );
         let body = widget::Column::new()
