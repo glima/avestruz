@@ -57,6 +57,7 @@ feed-end = That is everything the relays have.
 note-reply = Reply (r)
 note-repost = Repost
 note-reposted-by = { $name } reposted
+note-via = via { $client }
 note-highlight-from = From
 note-highlight-from-article = From an article by { $name }
 note-highlight-from-named = From { $what }

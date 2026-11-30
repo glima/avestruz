@@ -111,6 +111,7 @@ mod tests {
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
+            client: None,
         }
     }
 

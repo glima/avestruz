@@ -56,6 +56,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Reposts in the feed** — reposts by people you follow, each note shown once, at the time it was reposted; a repost is only trusted if the original author's signature checks out.
 - **Highlights** — passages highlighted by people you follow (NIP-84), with their source.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
+- **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …".
 - **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button.
 - **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
 - **Copying a picture** — a right click on a picture in a note puts it on the clipboard.

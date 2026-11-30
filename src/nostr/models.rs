@@ -23,6 +23,30 @@ pub struct ReplyTo {
     pub parent: EventId,
 }
 
+/// The most of a client's name that is shown, in characters: the names
+/// there are run to a dozen or so, and the line they show in has a name
+/// before them and a time after.
+const CLIENT_NAME_MAX_CHARS: usize = 32;
+
+/// What the event with `tags` says it was written with: the name in the
+/// first `client` tag (NIP-89), with nothing made of what may follow it.
+/// The name is whatever whoever signed the event put there, so it is
+/// made fit for one line: without what does not print or turns the
+/// writing around, the space within it single, and cut where it is long.
+/// `None` when there is no such tag or nothing is left of its name.
+pub(crate) fn client_name<'a>(tags: impl IntoIterator<Item = &'a [String]>) -> Option<String> {
+    let name = tags.into_iter().find_map(|tag| match tag {
+        [kind, name, ..] if kind == "client" => Some(name),
+        _ => None,
+    })?;
+    // The marks that set the direction of writing, and those of no width.
+    let unseen = |c: char| matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}');
+    let printed: String = name.chars().filter(|c| !unseen(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let words: Vec<&str> = printed.split_whitespace().collect();
+    let name = words.join(" ");
+    (!name.is_empty()).then(|| truncate_chars(&name, CLIENT_NAME_MAX_CHARS).into_owned())
+}
+
 /// What `event` says it replies to, if to anything that can be named as a
 /// note is: a text note by its `e` tags (NIP-10), a comment by the tags of
 /// the comment it answers and of what the comments are about (NIP-22). An
@@ -106,6 +130,9 @@ pub struct Note {
     /// in a list of what somebody posted, a note they reposted (NIP-18).
     /// `None` where it is listed for itself.
     pub repost: Option<Repost>,
+    /// What it says it was written with, if it says: the name in its
+    /// `client` tag (NIP-89), made fit to show (see [`client_name`]).
+    pub client: Option<String>,
 }
 
 /// A repost: who passed a note on as it is, and when.
@@ -148,6 +175,7 @@ impl Note {
             reply_to: reply_to(event),
             quoted: Vec::new(),
             repost: None,
+            client: client_name(event.tags.iter().map(Tag::as_slice)),
         }
     }
 
@@ -216,6 +244,7 @@ impl Note {
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
+            client: client_name(said.iter().map(Tag::as_slice)),
         }
     }
 
@@ -337,7 +366,10 @@ pub fn display_name<'a>(profiles: &'a HashMap<PublicKey, Profile>, public_key: &
 
 #[cfg(test)]
 mod tests {
-    use super::{ABOUT_MAX_CHARS, Note, Profile, ReplyTo, display_name, note_reply_to, reply_to, short_npub};
+    use super::{
+        ABOUT_MAX_CHARS, CLIENT_NAME_MAX_CHARS, Note, Profile, ReplyTo, client_name, display_name, note_reply_to, reply_to,
+        short_npub,
+    };
     use crate::nostr::content::FEED_NOTE_MAX_CHARS;
     use nostr_sdk::prelude::{EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Tags, ToBech32};
     use std::collections::HashMap;
@@ -361,6 +393,48 @@ mod tests {
                 .collect(),
         );
         note_reply_to(&tags).map(|ReplyTo { root, parent }| (root, parent))
+    }
+
+    #[test]
+    fn what_a_note_was_written_with_is_the_name_in_its_client_tag() {
+        fn named(tags: &[&[&str]]) -> Option<String> {
+            let tags: Vec<Vec<String>> = tags.iter().map(|tag| tag.iter().map(|field| (*field).to_string()).collect()).collect();
+            client_name(tags.iter().map(Vec::as_slice))
+        }
+        assert_eq!(named(&[&["t", "nostr"], &["client", "jumble"]]).as_deref(), Some("jumble"));
+        // With the address of what handles it after the name, or without.
+        assert_eq!(named(&[&["client", "Coracle", "31990:abc:1", "wss://relay.example.com"]]).as_deref(), Some("Coracle"));
+        // The first one, if there are several.
+        assert_eq!(named(&[&["client", "one"], &["client", "two"]]).as_deref(), Some("one"));
+
+        // None, or none with a name.
+        assert_eq!(named(&[&["t", "client"], &["p", "client"]]), None);
+        assert_eq!(named(&[&["client"]]), None);
+        assert_eq!(named(&[&["client", ""]]), None);
+        assert_eq!(named(&[&["client", " \n\t\u{200B}\u{202E} "]]), None);
+
+        // It is a stranger's to write: one line of it, the right way
+        // round, and not at any length.
+        assert_eq!(named(&[&["client", "  my\n\nclient\t app\u{7} "]]).as_deref(), Some("my client app"));
+        assert_eq!(named(&[&["client", "\u{202E}elbmuj\u{202C}"]]).as_deref(), Some("elbmuj"));
+        let long = named(&[&["client", &"x".repeat(500)]]).unwrap();
+        assert_eq!(long.chars().count(), CLIENT_NAME_MAX_CHARS + 1);
+        assert!(long.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn a_note_knows_what_it_was_written_with_however_it_is_put_together() {
+        let keys = Keys::generate();
+        let client = Tag::parse(["client", "Avestruz"]).unwrap();
+        let named = EventBuilder::new(Kind::TextNote, "gm").tags([client.clone()]).finalize(&keys).unwrap();
+        let plain = EventBuilder::new(Kind::TextNote, "gm").finalize(&keys).unwrap();
+
+        assert_eq!(Note::in_full(&named).client.as_deref(), Some("Avestruz"));
+        assert_eq!(Note::from(named).client.as_deref(), Some("Avestruz"));
+        assert_eq!(Note::from(plain).client, None);
+        // And what is being written, which goes out naming it or not.
+        assert_eq!(Note::being_written("gm", &[client], keys.public_key(), 7).client.as_deref(), Some("Avestruz"));
+        assert_eq!(Note::being_written("gm", &[], keys.public_key(), 7).client, None);
     }
 
     #[test]

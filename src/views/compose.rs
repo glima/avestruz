@@ -394,6 +394,7 @@ mod tests {
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
+            client: None,
         };
         let profiles = HashMap::from([(friend, Profile { name: Some("fiatjaf".into()), ..Profile::default() })]);
 

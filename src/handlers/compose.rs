@@ -151,9 +151,10 @@ async fn publish(
 
 /// The tags a note or a comment goes out with beside those its text and
 /// what it answers ask for: `said`, of the files it links to, and, if the
-/// settings say to name the client (`named`), the tag that does. A draft
-/// kept, and the look at what is being written, have `said` alone: the
-/// client is named in what is published, when it is.
+/// settings say to name the client (`named`), the tag that does. The look
+/// at what is being written has them too, and so shows the client named
+/// as the note will; a draft kept has `said` alone: the client is named
+/// in what is published, when it is.
 fn going_out_with(mut said: Vec<Tag>, named: bool) -> Vec<Tag> {
     if named {
         said.push(compose::client_tag());
@@ -281,7 +282,8 @@ impl AppModel {
         };
         let text = outgoing(composer);
         let at_hand: HashMap<EventId, Note> = composer.about.iter().map(|note| (note.id, note.clone())).collect();
-        let note = Note::being_written(&text, &self.media.said_in(&text), author, unix_now()).with_quoted(&at_hand);
+        let said = going_out_with(self.media.said_in(&text), self.config.name_client);
+        let note = Note::being_written(&text, &said, author, unix_now()).with_quoted(&at_hand);
         composer.preview = Some(Preview::of(note.clone()));
 
         let people = self.look_up_people(note.people().collect());

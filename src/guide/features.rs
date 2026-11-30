@@ -424,7 +424,12 @@
 //! turned on in the settings, notes, replies and comments carry a `client`
 //! tag with the client's name (NIP-89), which other clients show as "via
 //! Avestruz"; reposts and reactions never do, and it is off unless turned
-//! on. What is written and not published is kept:
+//! on. A note that carries such a tag, whoever wrote it and with whatever,
+//! shows the name in small print after its author's: "via" and the name,
+//! on one line, cut where the two don't fit, and made fit to show first,
+//! since it is a stranger's to write
+//! ([`client_name`](crate::nostr::models::client_name)). What is written
+//! and not published is kept:
 //! leaving the composer, or the popup, loses nothing, and a draft, of a
 //! new note, a reply or a quote, is still there after a restart: see **Its
 //! own relay**.

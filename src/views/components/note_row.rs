@@ -1306,25 +1306,33 @@ fn reposted_by<'a>(repost: Repost, context: &RowContext<'a>) -> Element<'a, Mess
 }
 
 /// The first line of a row: the picture of who wrote `note`, their name,
-/// and how long ago they wrote it.
+/// what it says it was written with, if it says, and how long ago they
+/// wrote it.
 fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { profiles, images, now, sizes, .. } = *context;
     let name = display_name(profiles, &note.author);
     let picture = profiles.get(&note.author).and_then(|profile| profile.picture.as_deref());
     let author_picture = opening_profile(avatar(images, picture, &note.author, &name, NOTE_AVATAR_SIZE), note.author);
+    // After the name, smaller and quieter than it: the line is no taller
+    // for it, and it is what is cut first when the two don't fit.
+    let via = note.client.as_deref().map(|client| {
+        let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+        text(fl!("note-via", client = client))
+            .size(sizes.time())
+            .wrapping(Wrapping::None)
+            .class(cosmic::theme::Text::Color(Color { a: NOTE_ACTION_DIM, ..on_background }))
+    });
+    let who = widget::Row::new()
+        .push(opening_profile(text(name).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None), note.author))
+        .push_maybe(via)
+        .spacing(NOTE_AVATAR_GAP)
+        .align_y(Alignment::Center);
 
     widget::Row::new()
         .push(author_picture)
         // The name takes the room the time leaves, and is cut rather than
         // wrapped when it doesn't fit.
-        .push(
-            container(opening_profile(
-                text(name).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None),
-                note.author,
-            ))
-            .width(Length::Fill)
-            .clip(true),
-        )
+        .push(container(who).width(Length::Fill).clip(true))
         .push(text(relative_time(now, note.created_at)).size(sizes.time()).wrapping(Wrapping::None))
         .spacing(NOTE_AVATAR_GAP)
         .align_y(Alignment::Center)
@@ -1389,6 +1397,7 @@ mod tests {
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
+            client: None,
         }
     }
 
@@ -1586,6 +1595,29 @@ mod tests {
         let beside: Vec<Size> = laid_out.children()[0].children().iter().map(layout::Node::size).collect();
         assert!(beside[1].height > 2.0 * super::line_height(SIZE), "several lines: {:?}", beside[1]);
         assert_eq!((beside[0].width, beside[0].height), (super::HIGHLIGHT_BAR_WIDTH, beside[1].height));
+    }
+
+    #[test]
+    fn what_a_note_was_written_with_makes_its_row_no_taller() {
+        let plain = note("gm");
+        // A short name, and one too long for the line with the longest
+        // there may be: it is cut, and wraps nowhere.
+        for client in ["jumble", &"W".repeat(33)] {
+            let named = Note { client: Some(client.to_string()), ..plain.clone() };
+            for (size, width) in [(10, WIDTH), (13, WIDTH), (24, WIDTH), (13, 200.0)] {
+                let (with, without) = (
+                    measured_height_with(&named, &no_images(), size, width),
+                    measured_height_with(&plain, &no_images(), size, width),
+                );
+                assert!((with - without).abs() < 0.01, "{with} with {client}, {without} without, at size {size} in {width}");
+                let sizes = RowSizes::new(size);
+                assert!(
+                    (estimated_note_height(&named, sizes, width, false) - estimated_note_height(&plain, sizes, width, false))
+                        .abs()
+                        < 0.01
+                );
+            }
+        }
     }
 
     #[test]

@@ -164,6 +164,7 @@ mod tests {
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
+            client: None,
         };
         let renderer = crate::views::components::testing::renderer();
         let (profiles, images) = (HashMap::new(), ImageStore::new(1_000_000).0);
