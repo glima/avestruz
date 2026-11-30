@@ -1,0 +1,84 @@
+# Advisories that are known and can't be acted on here, for the scanners
+# that read this file (OSV-Scanner, and through it OpenSSF Scorecard).
+#
+# None is a vulnerability reported against Avestruz: each is a notice that a
+# crate is unmaintained, or that part of its API is unsound, in a
+# dependency of a dependency. `cargo audit` lists the same ones as
+# warnings. An entry goes when the dependency that brings the crate in
+# moves off it: `cargo audit` then no longer names it.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "basic-toml is unmaintained. It comes with i18n-embed, at its latest release; nothing to move to yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained. Avestruz does not build it: it is in the lockfile as an optional dependency of serde_with that nothing turns on."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "paste is unmaintained. It comes with libcosmic's dependencies, at libcosmic's latest; it moves when they do."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0206"
+reason = "rustybuzz is unmaintained. It comes with resvg, through libcosmic, at libcosmic's latest; it moves when they do."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+reason = "ttf-parser is unmaintained. It comes with cosmic-text and resvg, through libcosmic, at libcosmic's latest; it moves when they do."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+reason = "zbus_names 4 is unmaintained. It comes with accesskit's AT-SPI crates, through libcosmic, at libcosmic's latest; it moves when they do."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+reason = "zvariant 5 is unmaintained. It comes with accesskit's AT-SPI crates, through libcosmic, at libcosmic's latest; it moves when they do."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+reason = "zvariant_derive 5 is unmaintained. It comes with accesskit's AT-SPI crates, through libcosmic, at libcosmic's latest; it moves when they do."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0253"
+reason = "lru 0.16 is unsound in LruCache::pop. It is the one cryoglyph asks for, through libcosmic's iced, at libcosmic's latest; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0186"
+reason = "memmap2 0.8 is unsound in an offset it does not check. It is the one xkbcommon 0.7 asks for, through libcosmic's iced, at libcosmic's latest; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0574"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0575"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0576"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0577"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0578"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0579"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0580"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0581"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0582"
+reason = "heapless 0.8 is unsound in parts of its API. It is the one faster-hex 0.10 asks for, through nostr 0.45, at nostr's latest 0.45 release; the fix is in a release it does not accept."
