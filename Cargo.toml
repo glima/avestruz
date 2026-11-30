@@ -43,8 +43,9 @@ keyring = { version = "3", features = ["sync-secret-service"] }
 
 # Directory paths
 dirs = "7"
-# The local date and time a picture of the popup is called after.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# The local date and time: what a picture of the popup is called after,
+# and what a log line starts with.
+jiff = "0.2"
 
 # Opening a note's links in the system browser
 open = "5"
@@ -103,7 +104,7 @@ gstreamer-video = "0.25"
 
 # Logging
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "chrono"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 
 [dependencies.i18n-embed]

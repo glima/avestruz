@@ -45,9 +45,9 @@ impl std::fmt::Display for ScreenshotError {
     }
 }
 
-/// What a picture taken at `at` is called.
-fn file_name(at: chrono::DateTime<chrono::Local>) -> String {
-    format!("avestruz-{}.png", at.format("%Y-%m-%d_%H-%M-%S"))
+/// What a picture taken at `at`, by the clock on the wall, is called.
+fn file_name(at: jiff::civil::DateTime) -> String {
+    format!("avestruz-{}.png", at.strftime("%Y-%m-%d_%H-%M-%S"))
 }
 
 /// Where pictures go: the user's pictures folder, or `Pictures` at home
@@ -89,7 +89,7 @@ impl AppModel {
     /// folder. Encoding a PNG as large as the popup takes a moment, which
     /// a thread of its own spends, so that the popup goes on being drawn.
     pub fn handle_screenshot_taken(&mut self, taken: Screenshot) {
-        let name = file_name(chrono::Local::now());
+        let name = file_name(jiff::Zoned::now().datetime());
         let saving = std::thread::Builder::new().name("screenshot".into()).spawn(move || {
             match save_png(&taken, &pictures_folder(), &name) {
                 Ok(path) => {
@@ -112,7 +112,6 @@ impl AppModel {
 #[cfg(test)]
 mod tests {
     use super::{ScreenshotError, file_name, save_png};
-    use chrono::TimeZone;
     use cosmic::iced::Size;
     use cosmic::iced::core::window::Screenshot;
 
@@ -130,7 +129,7 @@ mod tests {
 
     #[test]
     fn a_picture_is_called_after_when_it_was_taken() {
-        let at = chrono::Local.with_ymd_and_hms(2026, 3, 9, 7, 5, 2).unwrap();
+        let at = jiff::civil::date(2026, 3, 9).at(7, 5, 2, 0);
         assert_eq!(file_name(at), "avestruz-2026-03-09_07-05-02.png");
     }
 

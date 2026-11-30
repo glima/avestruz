@@ -6,7 +6,6 @@
 //! feed in a scroller.
 
 use cosmic_applet_avestruz::{app, button, i18n, logging};
-use tracing_subscriber::fmt::time::ChronoLocal;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
@@ -58,7 +57,7 @@ fn main() -> cosmic::iced::Result {
     // To **stderr**: cosmic-panel forwards an applet's stderr to the journal,
     // but not its stdout.
     let (filter, reload) = tracing_subscriber::reload::Layer::new(filter);
-    let console = fmt::layer().with_writer(std::io::stderr).with_timer(ChronoLocal::rfc_3339()).with_filter(filter);
+    let console = fmt::layer().with_writer(std::io::stderr).with_timer(logging::LocalTime).with_filter(filter);
     tracing_subscriber::registry().with(console).init();
 
     // A level chosen in the settings gets the same quiet crates as the one

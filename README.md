@@ -265,7 +265,7 @@ tools/              # Parsing the diagrams in the doc comments (mermaid-check), 
 | [gstreamer](https://crates.io/crates/gstreamer), gstreamer-app, gstreamer-video | Playing the videos and the sound notes link to |
 | [qrcode](https://crates.io/crates/qrcode) | The QR code of an invoice |
 | [emojis](https://crates.io/crates/emojis) | Every emoji there is, by group and by name, to react with |
-| [chrono](https://crates.io/crates/chrono) | The date in the name of a picture of the popup |
+| [jiff](https://crates.io/crates/jiff) | The date in the name of a picture of the popup, and the time on log lines |
 | [keyring](https://crates.io/crates/keyring) | System credential storage |
 
 ## License
