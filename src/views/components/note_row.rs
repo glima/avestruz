@@ -46,8 +46,8 @@ use crate::state::{Expanded, Passing, ReactionMenu, RepostMenu, WHO_SHOWN, WhoMe
 use crate::video::Videos;
 use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADDING_Y, TABLE_LINE, TableGrid, column_widths};
 use crate::views::components::{
-    MENU_GAP, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon, like_icon,
-    link_icon, link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu,
+    MENU_GAP, MENU_WIDTH, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon,
+    like_icon, link_icon, link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu,
     relays_icon, reply_icon, repost_icon, shown_size, sound_box, sound_height, video_box, video_height, zap_icon,
 };
 
@@ -883,6 +883,7 @@ fn repost_menu<'a>(id: EventId, reposted: bool, at: Option<Passing>) -> Element<
             (icon::from_name("edit-symbolic").handle(), fl!("note-quote"), Some(Message::ComposeQuote(id))),
         ],
         at.and_then(|at| offered.iter().position(|way| *way == at)),
+        MENU_WIDTH,
     )
 }
 

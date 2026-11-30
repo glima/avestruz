@@ -22,8 +22,8 @@ use crate::nostr::account::Account;
 use crate::nostr::models::{Note, display_name};
 use crate::state::{AppModel, FeedState};
 use crate::views::components::{
-    MENU_GAP, MENU_WIDTH, VirtualList, avatar, bell_icon, bookmark_icon, count_badge, estimated_note_height, list_scroller,
-    marking, menu, menu_height, note_row, opening_thread, status_line,
+    MENU_GAP, VirtualList, avatar, bell_icon, bookmark_icon, count_badge, estimated_note_height, list_scroller, marking, menu,
+    menu_height, note_row, opening_thread, status_line,
 };
 
 /// How close to its end, in pixels, a list of notes is scrolled before the
@@ -58,7 +58,18 @@ const COG_SIZE: f32 = 32.0;
 /// How many things the menu under the cog offers, and the room above and
 /// below the line the cog is in.
 const COG_MENU_ITEMS: usize = 5;
+
+/// How wide the menu under the cog is: wide enough for the longest of
+/// what it offers to be said in one line.
+const COG_MENU_WIDTH: f32 = 240.0;
 const HEADER_PADDING: f32 = 4.0;
+
+/// What the menu under the cog offers, by name and in its order: the
+/// bookmarks, the relays, the media servers, what the keys do, and the
+/// settings.
+fn cog_menu_names() -> [String; COG_MENU_ITEMS] {
+    [fl!("menu-bookmarks"), fl!("menu-relays"), fl!("menu-media"), fl!("menu-keys"), fl!("feed-settings")]
+}
 
 impl AppModel {
     /// The account's picture, which leads to its profile.
@@ -91,7 +102,7 @@ impl AppModel {
             .tooltip(fl!("feed-menu"))
             .on_press(Message::ToggleMenu);
         // Under the cog, its right edge at the cog's.
-        let under = Point::new(COG_SIZE - MENU_WIDTH, COG_SIZE + MENU_GAP);
+        let under = Point::new(COG_SIZE - COG_MENU_WIDTH, COG_SIZE + MENU_GAP);
         let cog = popover(cog).position(Position::Point(under)).on_close(Message::CloseMenu);
         if !self.menu_open {
             return cog.into();
@@ -100,14 +111,15 @@ impl AppModel {
         let relays = widget::icon::from_name("network-server-symbolic").handle();
         let media = widget::icon::from_name("folder-pictures-symbolic").handle();
         let keys = widget::icon::from_name("input-keyboard-symbolic").handle();
+        let [to_bookmarks, to_relays, to_media, to_keys, to_settings] = cog_menu_names();
         let items: [_; COG_MENU_ITEMS] = [
-            (bookmark_icon(false), fl!("menu-bookmarks"), self.can_publish().then_some(Message::OpenBookmarks)),
-            (relays, fl!("menu-relays"), self.account.is_some().then_some(Message::OpenRelays)),
-            (media, fl!("menu-media"), self.account.is_some().then_some(Message::OpenMedia)),
-            (keys, fl!("menu-keys"), Some(Message::OpenKeys)),
-            (settings, fl!("feed-settings"), Some(Message::OpenSettings)),
+            (bookmark_icon(false), to_bookmarks, self.can_publish().then_some(Message::OpenBookmarks)),
+            (relays, to_relays, self.account.is_some().then_some(Message::OpenRelays)),
+            (media, to_media, self.account.is_some().then_some(Message::OpenMedia)),
+            (keys, to_keys, Some(Message::OpenKeys)),
+            (settings, to_settings, Some(Message::OpenSettings)),
         ];
-        cog.popup(menu(items)).into()
+        cog.popup(menu(items, COG_MENU_WIDTH)).into()
     }
 
     /// The bell above the feed: the way to what the account is told of,
@@ -325,5 +337,24 @@ impl AppModel {
         // enough for all the menu offers.
         let room = HEADER_PADDING + COG_SIZE + MENU_GAP + menu_height(COG_MENU_ITEMS) + HEADER_PADDING;
         widget::Row::new().push(widget::Space::new().height(Length::Fixed(room))).push(feed).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COG_MENU_WIDTH, cog_menu_names};
+    use crate::views::components::menu::testing::label_width;
+    use crate::views::components::menu_label_width;
+
+    #[test]
+    fn everything_the_cog_menu_offers_is_said_in_one_line_within_the_menu() {
+        let room = menu_label_width(COG_MENU_WIDTH);
+        for name in cog_menu_names() {
+            let width = label_width(&name);
+            assert!(width <= room, "\"{name}\" is {width} wide, and the menu has {room} for it");
+        }
+        // Not much wider than it has to be, either.
+        let widest = cog_menu_names().iter().map(|name| label_width(name)).fold(0.0, f32::max);
+        assert!(room - widest < 24.0, "the widest is {widest}, in room for {room}");
     }
 }
