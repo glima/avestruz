@@ -6,15 +6,16 @@
 //! it is on sees that request, a video is large, and it has sound. Then
 //! GStreamer does the work. A `playbin` fetches the address and decodes
 //! what it finds, the sound goes to the system's output, and the pictures
-//! come here, each scaled to what a row can show and converted to RGBA,
-//! through an `appsink`. The app looks for a new one thirty times a second
+//! come here, each scaled to what a row can show and the toolkit draws at
+//! once (see [`FRAME_MAX_PIXELS`]) and converted to RGBA, through an
+//! `appsink`. The app looks for a new one thirty times a second
 //! while a video plays (see [`TICK_PLAYING`]) and shows the latest.
 //!
 //! ```mermaid
 //! flowchart LR
 //!     url["An https address"] --> playbin["playbin: fetches, demuxes, decodes"]
 //!     playbin -->|"sound"| audio["The system's audio output"]
-//!     playbin -->|"pictures"| convert["videoconvert, videoscale: RGBA, no side over the limit"]
+//!     playbin -->|"pictures"| convert["videoconvert, videoscale: RGBA, no larger than is drawn at once"]
 //!     convert --> sink["appsink: keeps the latest frame, drops the rest"]
 //!     sink -->|"taken at each tick"| playback["Playback: the frame as an image, where it is, how long it is"]
 //!     playback --> row["The row's video box"]
@@ -176,6 +177,25 @@ pub enum Loudness {
 /// have. Frames are copied thirty times a second.
 const FRAME_MAX_SIDE: i32 = 960;
 
+/// The most pixels a frame has in all: as many as one of the usual
+/// proportions has at [`FRAME_MAX_SIDE`] wide. A squarer one has fewer
+/// on its longer side for it.
+///
+/// It is what the toolkit draws at once. A picture of under two
+/// mebibytes ([`DRAWN_AT_ONCE_BYTES`]) it puts on screen in the frame it
+/// is first drawn in; a larger one it hands to another thread first, and
+/// draws nothing in its place meanwhile. A video's picture is another
+/// each time it is looked at, so one that large would be replaced before
+/// it was ever ready: the video would flicker between a picture now and
+/// then and the black behind it.
+const FRAME_MAX_PIXELS: u32 = (FRAME_MAX_SIDE * FRAME_MAX_SIDE * USUAL_ASPECT.1 as i32 / USUAL_ASPECT.0 as i32) as u32;
+
+/// How many bytes of RGBA the toolkit takes for too many to draw in the
+/// frame they are first asked for in (`MAX_SYNC_SIZE`, in iced's image
+/// cache): what [`FRAME_MAX_PIXELS`] is held under.
+const DRAWN_AT_ONCE_BYTES: u32 = 2 * 1024 * 1024;
+const _: () = assert!(FRAME_MAX_PIXELS * 4 < DRAWN_AT_ONCE_BYTES);
+
 /// The most bits a second taken of a video that comes in several sizes
 /// to choose from, as the playlist of a live one lists them: about what
 /// one 720 lines tall takes. Its pictures are shown no larger than
@@ -281,18 +301,43 @@ fn clear_left_over(cache: &std::path::Path, program: &str) {
     }
 }
 
+/// How large the frames of a video `width` by `height` are handed over,
+/// its pixels being `pixel` times as wide as they are tall: in its own
+/// proportions, no larger than it is, with neither side over
+/// [`FRAME_MAX_SIDE`] and no more than [`FRAME_MAX_PIXELS`] in all.
+fn frame_size(width: u32, height: u32, pixel: f64) -> (u32, u32) {
+    let (wide, tall) = (f64::from(width.max(1)) * pixel.max(f64::MIN_POSITIVE), f64::from(height.max(1)));
+    let side = f64::from(FRAME_MAX_SIDE);
+    let by = (side / wide).min(side / tall).min((f64::from(FRAME_MAX_PIXELS) / (wide * tall)).sqrt()).min(1.0);
+    // Rounded down, so that the two together are never over.
+    let scaled = |length: f64| ((length * by).floor() as u32).max(1);
+    (scaled(wide), scaled(tall))
+}
+
+/// What the pictures of a video are asked for as: RGBA, with square
+/// pixels, of this `size`; or, until the video has said what size it
+/// is, of any size with neither side over [`FRAME_MAX_SIDE`].
+fn frame_caps(size: Option<(u32, u32)>) -> gst::Caps {
+    let caps =
+        gst_video::VideoCapsBuilder::new().format(gst_video::VideoFormat::Rgba).pixel_aspect_ratio(gst::Fraction::new(1, 1));
+    let side = |length: u32| i32::try_from(length).unwrap_or(FRAME_MAX_SIDE);
+    match size {
+        Some((width, height)) => caps.width(side(width)).height(side(height)).build(),
+        None => caps.width_range(1..=FRAME_MAX_SIDE).height_range(1..=FRAME_MAX_SIDE).build(),
+    }
+}
+
 /// Where a video's pictures go: converted to RGBA with square pixels,
-/// scaled down until neither side is over [`FRAME_MAX_SIDE`], and the
-/// latest kept in `latest` for whoever takes it. A frame nobody took is
-/// dropped for the next: what is shown is what is current.
+/// scaled down to what [`frame_size`] makes of the size they come in,
+/// and the latest kept in `latest` for whoever takes it. A frame nobody
+/// took is dropped for the next: what is shown is what is current.
+///
+/// The size is settled when the video says what size it is, which it
+/// does before its first picture, and again if it changes: how many
+/// pixels there may be in all can't be said beforehand, as how many
+/// there may be on a side can.
 fn picture_sink(latest: Arc<Mutex<Option<Frame>>>) -> Result<gst::Element, String> {
-    let caps = gst_video::VideoCapsBuilder::new()
-        .format(gst_video::VideoFormat::Rgba)
-        .pixel_aspect_ratio(gst::Fraction::new(1, 1))
-        .width_range(1..=FRAME_MAX_SIDE)
-        .height_range(1..=FRAME_MAX_SIDE)
-        .build();
-    let sink = gst_app::AppSink::builder().caps(&caps).max_buffers(1).drop(true).build();
+    let sink = gst_app::AppSink::builder().caps(&frame_caps(None)).max_buffers(1).drop(true).build();
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -308,12 +353,29 @@ fn picture_sink(latest: Arc<Mutex<Option<Frame>>>) -> Result<gst::Element, Strin
     let said = |e: &dyn std::fmt::Display| format!("the video's pictures have nowhere to go: {e}");
     let make = |name: &str| gst::ElementFactory::make(name).build().map_err(|e| said(&e));
     let (convert, scale) = (make("videoconvert")?, make("videoscale")?);
+    // Scaled to the size asked for, to the pixel: a side rounded down is
+    // not to be made up for with a line of black.
+    scale.set_property("add-borders", false);
     let bin = gst::Bin::new();
     let parts = [&convert, &scale, sink.upcast_ref()];
     bin.add_many(parts).map_err(|e| said(&e))?;
     gst::Element::link_many(parts).map_err(|e| said(&e))?;
     let entry = convert.static_pad("sink").ok_or_else(|| said(&"no way in"))?;
     let entry = gst::GhostPad::with_target(&entry).map_err(|e| said(&e))?;
+    // The video says what size it is on its way in: what is asked of the
+    // scaler is settled then, before it is.
+    let asked = sink.clone();
+    let _ = entry.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+        if let Some(gst::PadProbeData::Event(event)) = &info.data
+            && let gst::EventView::Caps(caps) = event.view()
+            && let Ok(video) = gst_video::VideoInfo::from_caps(caps.caps())
+        {
+            let pixel = video.par();
+            let pixel = f64::from(pixel.numer()) / f64::from(pixel.denom().max(1));
+            asked.set_caps(Some(&frame_caps(Some(frame_size(video.width(), video.height(), pixel)))));
+        }
+        gst::PadProbeReturn::Ok
+    });
     bin.add_pad(&entry).map_err(|e| said(&e))?;
     Ok(bin.upcast())
 }
@@ -1123,8 +1185,8 @@ impl Videos {
 #[cfg(test)]
 mod tests {
     use super::{
-        FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, STALLED, Speed, UNSEEN, UNSEEN_VIEWS, Videos, amplitude, box_size,
-        clear_left_over, clock, picture_sink, ready, shown_volume,
+        DRAWN_AT_ONCE_BYTES, FRAME_MAX_PIXELS, FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, STALLED, Speed, UNSEEN,
+        UNSEEN_VIEWS, Videos, amplitude, box_size, clear_left_over, clock, frame_size, picture_sink, ready, shown_volume,
     };
     use cosmic::iced::Size;
     use gstreamer as gst;
@@ -1542,14 +1604,45 @@ mod tests {
             ((1920, 1080), (side, side * 9 / 16)),
             ((1080, 1920), (side * 9 / 16, side)),
             ((1001, 333), (side, 319)),
+            // Squarer than the usual, a side over the limit would be too
+            // many pixels in all: it has as many as the usual has.
+            ((1080, 1080), (720, 720)),
+            ((1078, 1014), (742, 698)),
+            ((1440, 1080), (831, 623)),
         ] {
             let frame = first_frame_of(width, height);
             assert_eq!((frame.width, frame.height), expected, "{width}x{height}");
+            assert_eq!(frame_size(width as u32, height as u32, 1.0), expected, "{width}x{height}");
+            assert!(frame.width * frame.height * 4 < DRAWN_AT_ONCE_BYTES, "{width}x{height} is drawn at once");
             assert_eq!(frame.rgba.len(), (frame.width * frame.height * 4) as usize);
             // The test picture is opaque, and not all one colour.
             assert!(frame.rgba.chunks(4).all(|pixel| pixel[3] == 255));
             assert!(frame.rgba.chunks(4).any(|pixel| pixel[..3] != frame.rgba[..3]));
         }
+    }
+
+    #[test]
+    fn a_frame_is_never_more_than_the_toolkit_draws_at_once() {
+        let side = FRAME_MAX_SIDE as u32;
+        for width in (1..=4000).step_by(37) {
+            for height in (1..=4000).step_by(41) {
+                for pixel in [1.0, 4.0 / 3.0, 0.5] {
+                    let (wide, tall) = frame_size(width, height, pixel);
+                    assert!(wide >= 1 && tall >= 1 && wide <= side && tall <= side, "{width}x{height}: {wide}x{tall}");
+                    assert!(wide * tall <= FRAME_MAX_PIXELS, "{width}x{height}: {wide}x{tall}");
+                    // No larger than it comes, and in its proportions,
+                    // to within the pixel a side is rounded down by.
+                    let shown = f64::from(width) * pixel;
+                    assert!(f64::from(wide) <= shown.max(1.0) && tall <= height.max(1), "{width}x{height}: {wide}x{tall}");
+                    let off = (f64::from(wide) * f64::from(height) - f64::from(tall) * shown).abs();
+                    assert!(off <= shown + f64::from(height), "{width}x{height} at {pixel}: {wide}x{tall}");
+                }
+            }
+        }
+        // Pixels that are not square: as wide as they show.
+        assert_eq!(frame_size(720, 576, 16.0 / 15.0), (768, 576));
+        // Nothing to divide by.
+        assert_eq!(frame_size(0, 0, 0.0), (1, 1));
     }
 
     /// What it takes to make a test video and play it.
