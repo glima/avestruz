@@ -181,12 +181,16 @@
 //!
 //! It takes a nightly toolchain (`rustup toolchain install nightly`) and
 //! `cargo install cargo-fuzz`, and is no part of `just check`: it builds
-//! the whole program a second time, with the sanitizer in it. The targets
+//! the whole program a second time, with the sanitizer in it. On GitHub
+//! it is a workflow of its own (`.github/workflows/fuzz.yml`), which runs
+//! every target for a minute when the code a target reads changes, and
+//! once a week whether it changed or not. The targets
 //! are a crate of their own in `fuzz/`, with its own lock file, which
 //! holds the dependencies to the versions the program is built with.
 //!
 //! What a fuzzer has found so far it keeps in `fuzz/corpus/`, on the
-//! machine it ran on: it starts from nothing on another. Decoding a
+//! machine it ran on: it starts from nothing on another. The workflow
+//! keeps its own from one run to the next. Decoding a
 //! picture is not among the targets: that is the `image` crate's, which
 //! is fuzzed where it is made.
 //!

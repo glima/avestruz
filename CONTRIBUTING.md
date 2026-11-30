@@ -25,7 +25,8 @@ issue first: it is cheaper to agree on the direction before the code.
 New behaviour comes with tests, in the same change: unit tests beside the
 code they test. A fix comes with a test that fails without it. Code that
 reads what a stranger wrote (a note, a page, what a relay says of
-itself) is also given to a fuzz target (`just fuzz`).
+itself) is also given to a fuzz target (`just fuzz`), which GitHub runs
+when that code changes.
 
 The code is formatted by rustfmt as [`rustfmt.toml`](./rustfmt.toml)
 says, and has to pass clippy with warnings as errors and the lints in

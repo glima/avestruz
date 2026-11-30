@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/glima/avestruz/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/glima/avestruz/actions/workflows/ci.yml?query=branch%3Amain)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/glima/avestruz/badge)](https://scorecard.dev/viewer/?uri=github.com/glima/avestruz)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17317/badge)](https://www.bestpractices.dev/projects/17317)
 [![Codecov](https://codecov.io/gh/glima/avestruz/graph/badge.svg)](https://codecov.io/gh/glima/avestruz)
 [![GitHub Release](https://img.shields.io/github/release/glima/avestruz.svg)](https://github.com/glima/avestruz/releases/latest)
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
