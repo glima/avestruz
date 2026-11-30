@@ -141,18 +141,22 @@ fuzz target="" duration="60":
         echo "Error: cargo-fuzz not found. Install with: cargo install cargo-fuzz"
         exit 1
     fi
+    # For this machine, said outright: cargo-fuzz builds for whatever it
+    # was itself built for, and one fetched ready-made is a musl build,
+    # which the sanitizer can't be linked into.
+    host=$(rustc +nightly -vV | sed -n 's/^host: //p')
     if [ -n "{{ target }}" ]; then
         echo "═══ Fuzzing: {{ target }} ═══"
         if [ "{{ duration }}" = "0" ]; then
-            cargo +nightly fuzz run "fuzz_{{ target }}"
+            cargo +nightly fuzz run --target "$host" "fuzz_{{ target }}"
         else
-            cargo +nightly fuzz run "fuzz_{{ target }}" -- -max_total_time="{{ duration }}"
+            cargo +nightly fuzz run --target "$host" "fuzz_{{ target }}" -- -max_total_time="{{ duration }}"
         fi
     else
         for t in $(cargo +nightly fuzz list 2>/dev/null); do
             echo ""
             echo "═══ Fuzzing: ${t} ({{ duration }}s) ═══"
-            cargo +nightly fuzz run "$t" -- -max_total_time="{{ duration }}"
+            cargo +nightly fuzz run --target "$host" "$t" -- -max_total_time="{{ duration }}"
         done
         echo ""
         echo "All fuzz targets passed ✓"

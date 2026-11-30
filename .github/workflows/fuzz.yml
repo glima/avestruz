@@ -21,6 +21,7 @@ on:
       - "src/youtube.rs"
       - "fuzz/**"
       - "Cargo.lock"
+      - "justfile"
       - ".github/workflows/fuzz.yml"
   pull_request:
     branches: ["main"]
@@ -33,6 +34,7 @@ on:
       - "src/youtube.rs"
       - "fuzz/**"
       - "Cargo.lock"
+      - "justfile"
       - ".github/workflows/fuzz.yml"
   schedule:
     - cron: "17 3 * * 1"
