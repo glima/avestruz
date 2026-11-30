@@ -838,10 +838,24 @@ fn parse_up_to(content: &str, max_chars: usize, attached: &[Attachment]) -> (Con
     (builder.finish(), was_cut)
 }
 
+/// How many pixels a side is, as an `imeta` tag's `dim` field gives it:
+/// a whole number, or, as some clients write it, one with a fraction
+/// (`"1078.0"`), which is rounded. Nothing else that a number may be
+/// written as: no sign, no exponent.
+fn parse_side(side: &str) -> Option<u32> {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let (whole, fraction) = side.split_once('.').unwrap_or((side, "0"));
+    if !digits(whole) || !digits(fraction) {
+        return None;
+    }
+    let up = u32::from(fraction.as_bytes().first().is_some_and(|tenths| *tenths >= b'5'));
+    whole.parse::<u32>().ok()?.checked_add(up)
+}
+
 /// What an `imeta` tag's `dim` field says: `"1920x1080"`.
 fn parse_dimensions(dim: &str) -> Option<(u32, u32)> {
     let (width, height) = dim.split_once('x')?;
-    Some((width.parse().ok()?, height.parse().ok()?)).filter(|(width, height)| *width > 0 && *height > 0)
+    Some((parse_side(width)?, parse_side(height)?)).filter(|(width, height)| *width > 0 && *height > 0)
 }
 
 /// What one NIP-92 `imeta` tag says, and of which address. `None` if it is
@@ -1303,6 +1317,31 @@ mod tests {
         assert_eq!(of(&["imeta", "url https://example.com/cat.png"]), Some(bare.clone()), "only what it says");
         assert_eq!(of(&["imeta", "url https://example.com/cat.png", "dim 0x800"]), Some(bare.clone()));
         assert_eq!(of(&["imeta", "url https://example.com/cat.png", "dim wide"]), Some(bare.clone()));
+        // A size with a fraction, as some clients write it, is the
+        // number of pixels nearest to it.
+        let sized =
+            |dim: &str| of(&["imeta", "url https://example.com/cat.png", &format!("dim {dim}")]).and_then(|said| said.size);
+        assert_eq!(sized("1078.0x1014.0"), Some((1078, 1014)));
+        assert_eq!(sized("1078.4x1013.5"), Some((1078, 1014)));
+        assert_eq!(sized("640x359.99"), Some((640, 360)));
+        // Not what is no size written out in digits, or is none at all.
+        for not in [
+            "1e3x1e3",
+            "-640x480",
+            "+640x480",
+            "640.x480",
+            ".5x480",
+            "640x",
+            "640",
+            "640 x 480",
+            "infxNaN",
+            "0.4x480",
+            "640x0.0",
+            "4294967295.5x1",
+            "1.2.3x4",
+        ] {
+            assert_eq!(sized(not), None, "{not}");
+        }
         // The smaller picture stands in where there is no other, and one
         // that would not be fetched is not kept.
         let pictured = |fields: &[&str]| of(fields).unwrap().picture;
