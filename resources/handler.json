@@ -1,0 +1,7 @@
+{
+  "name": "Avestruz",
+  "display_name": "Avestruz",
+  "about": "A Nostr client in the COSMIC panel",
+  "picture": "https://glima.github.io/avestruz/assets/icon.png",
+  "website": "https://glima.github.io/avestruz/"
+}

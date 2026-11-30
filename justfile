@@ -278,6 +278,10 @@ site out=(cargo-target-dir / 'site'): doc
         --target=es2022 --legal-comments=eof --log-level=warning --outfile="{{ out }}/scene/world.js"
     cp -r site/assets/models site/assets/tex site/assets/still.jpg "{{ out }}/assets/"
     cp resources/icon.svg "{{ out }}/assets/"
+    # The icon as a picture any client can show, which is what Avestruz
+    # says of itself has for a picture (see `just handler`). Made from the icon:
+    # rsvg-convert -w 512 -h 512 resources/icon.svg -o site/assets/icon.png
+    cp site/assets/icon.png "{{ out }}/assets/"
     # The documentation, as rustdoc wrote it. It has no page of its own at
     # the top, so doc/ goes to the crate's.
     cp -r "{{ cargo-target-dir / 'doc' }}" "{{ out }}/doc"
@@ -489,3 +493,33 @@ announce-nostr:
     if without:
         sys.exit(f"Not announced on {', '.join(without)}: what nak said above of publishing there is why.")
     print(f"Announced as {announced}, under: {{ nostr-topics }}. Its page: {tags[4][1]}")
+
+# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
+handler *relays:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -z "${NOSTR_SECRET_KEY:-}" ]]; then
+        echo 'Missing signer: set NOSTR_SECRET_KEY to anything nak accepts as --sec.' >&2
+        exit 1
+    fi
+    if ! command -v nak >/dev/null 2>&1; then
+        echo 'Missing nak; install the Nostr CLI before publishing.' >&2
+        exit 1
+    fi
+    # Where the `client` tag of a note points is in the source, and is what
+    # is published here: by the key it names, under the name it names.
+    address="$(grep -oE '31990:[0-9a-f]{64}:[a-z0-9-]+' src/nostr/compose.rs | sort -u)"
+    if [[ "$(wc -l <<<"$address")" != 1 || -z "$address" ]]; then
+        echo 'src/nostr/compose.rs is to name one handler address, 31990:<key>:<name>.' >&2
+        exit 1
+    fi
+    IFS=: read -r _ owner identifier <<<"$address"
+    signer="$(nak key public </dev/null)"
+    if [[ "$signer" != "$owner" ]]; then
+        echo "The signer is $signer, and notes point to what $owner published: sign as that key, or change the address in src/nostr/compose.rs." >&2
+        exit 1
+    fi
+    said="$(python3 -c 'import json; print(json.dumps(json.load(open("resources/handler.json")), separators=(",", ":"), ensure_ascii=False))')"
+    # Publishing it again replaces what is out there: it is kept by its address.
+    nak event --kind 31990 -d "$identifier" --tag k=1 --tag k=1111 --content "$said" --outbox {{ relays }} </dev/null
+    echo "Published as $address"

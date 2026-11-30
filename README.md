@@ -157,6 +157,7 @@ just doc            # build the docs, private items included, diagrams drawn
 just doc-open       # build the docs and open them in the browser
 just mermaid-check  # parse the diagrams in the docs (needs Node.js, see below)
 just site           # assemble the website, with the docs under it (needs npm)
+just handler        # publish what Avestruz says of itself: name, icon, website (NIP-89; needs nak and a signer)
 just mirror-nostr   # push main and the tags to the repository's Nostr mirrors (NIP-34; needs nak and a signer)
 ```
 

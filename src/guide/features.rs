@@ -424,7 +424,12 @@
 //! turned on in the settings, notes, replies and comments carry a `client`
 //! tag with the client's name (NIP-89), which other clients show as "via
 //! Avestruz"; reposts and reactions never do, and it is off unless turned
-//! on. A note that carries such a tag, whoever wrote it and with whatever,
+//! on. After the name the tag has the address of the event in which
+//! Avestruz says what it is, its name, icon and website (kind 31990),
+//! for a client that would show those; `just handler` publishes that
+//! event from `resources/handler.json`
+//! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
+//! carries such a tag, whoever wrote it and with whatever,
 //! shows the name in small print after its author's: "via" and the name,
 //! on one line, cut where the two don't fit, and made fit to show first,
 //! since it is a stranger's to write

@@ -151,16 +151,27 @@ fn comment_tags(parent: &Event) -> Vec<Tag> {
 /// What this client is called in the events that name it.
 const CLIENT_NAME: &str = "Avestruz";
 
+/// Where what this client says of itself is: the address of its handler
+/// event (NIP-89, kind 31990), which has its name, its icon and its
+/// website, and which a client that shows "via Avestruz" may look up to
+/// show them. It is signed by the key the project's repository is
+/// announced with on Nostr (NIP-34), under the same name, and published
+/// from `resources/handler.json` by `just handler`, which reads this
+/// address and signs as nobody else.
+///
+/// No relay is named after it: there is none that is the project's, and
+/// the event is where whoever signed it writes.
+const CLIENT_HANDLER: &str = "31990:c3caba20313ab8a447d9aae50f45ef505a8454c5748f60e0ce013541f80e20f2:avestruz";
+
 /// The tag that says this client wrote an event (NIP-89), which other
-/// clients show as "via Avestruz". It has the name and nothing else:
-/// the address that may follow it is that of a handler event (kind
-/// 31990), and this client has published none.
+/// clients show as "via Avestruz": its name, and where what it says of
+/// itself is ([`CLIENT_HANDLER`]).
 ///
 /// It is for what [`build`] makes, text notes and comments, and only when
 /// the user asked for it: a repost or a reaction says nothing of what it
 /// was made with.
 pub fn client_tag() -> Tag {
-    Tag::custom("client", [CLIENT_NAME])
+    Tag::custom("client", [CLIENT_NAME, CLIENT_HANDLER])
 }
 
 /// `text` as an event of `author`'s, yet to be signed: a note; a reply to
@@ -183,10 +194,10 @@ pub fn build(text: &str, parent: Option<&Event>, author: PublicKey) -> EventBuil
 
 #[cfg(test)]
 mod tests {
-    use super::{build, client_tag, quote};
+    use super::{CLIENT_HANDLER, CLIENT_NAME, build, client_tag, quote};
     use crate::nostr::content;
     use crate::nostr::models::{Note, ReplyTo, reply_to};
-    use nostr_sdk::prelude::{Event, EventBuilder, FinalizeEvent, FromBech32, Keys, Kind, Nip19Event, Tag, ToBech32};
+    use nostr_sdk::prelude::{Coordinate, Event, EventBuilder, FinalizeEvent, FromBech32, Keys, Kind, Nip19Event, Tag, ToBech32};
 
     fn signed(builder: EventBuilder, keys: &Keys) -> Event {
         builder.finalize(keys).unwrap()
@@ -283,7 +294,17 @@ mod tests {
     #[test]
     fn the_client_is_named_by_a_tag_with_its_name_alone() {
         let (me, artist) = (Keys::generate(), Keys::generate());
-        assert_eq!(client_tag().as_slice(), ["client", "Avestruz"]);
+        assert_eq!(client_tag().as_slice(), ["client", "Avestruz", CLIENT_HANDLER]);
+        // What follows the name is the address of a handler event: its
+        // kind, who signed it, and what they called it.
+        let handler = Coordinate::parse(CLIENT_HANDLER).unwrap();
+        assert_eq!((handler.kind, handler.identifier.as_str()), (Kind::Custom(31990), "avestruz"));
+        // And what says so is what `just handler` publishes: a profile, in JSON.
+        let said: serde_json::Value = serde_json::from_str(include_str!("../../resources/handler.json")).unwrap();
+        assert_eq!(said["name"], CLIENT_NAME);
+        for field in ["picture", "website"] {
+            assert!(said[field].as_str().is_some_and(|link| link.starts_with("https://")), "{field}");
+        }
 
         // It goes last on a note and on a comment, after what they said
         // already, which is as it was.
@@ -293,7 +314,7 @@ mod tests {
             let named = signed(build("gm #nostr", parent, me.public_key()).tag(client_tag()), &me);
 
             assert_eq!(named.kind, plain.kind);
-            assert_eq!(tags(&named).split_last(), Some((&vec!["client", "Avestruz"], tags(&plain).as_slice())));
+            assert_eq!(tags(&named).split_last(), Some((&vec!["client", "Avestruz", CLIENT_HANDLER], tags(&plain).as_slice())));
             assert!(tags(&plain).iter().all(|tag| tag[0] != "client"));
         }
     }
