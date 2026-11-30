@@ -98,6 +98,10 @@ pub struct Config {
     /// what was made of them (see [`crate::nostr::sweep`]). `0` keeps them
     /// for good.
     pub keep_days: u32,
+    /// Whether the popup stays where it is, over other windows, when
+    /// something else is clicked, until it is told to go (see
+    /// [`crate::handlers::navigation`]). Off unless it was turned on.
+    pub keep_open: bool,
     /// The emoji reacted with, how often and when last: what is offered
     /// first to react with (see [`crate::emoji`]). Kept on this machine
     /// only.
@@ -124,6 +128,7 @@ impl Default for Config {
             note_text_size: NOTE_TEXT_SIZE_DEFAULT,
             feed_mode: FeedMode::default(),
             keep_days: KEEP_DAYS_DEFAULT,
+            keep_open: false,
             reaction_emojis: Vec::new(),
             notifications_seen: BTreeMap::new(),
         }

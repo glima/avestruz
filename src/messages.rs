@@ -323,6 +323,8 @@ pub enum Message {
     SetNoteTextSize(u16),
     /// Keep other people's notes in the event store for this many days from now on; `0` is for good
     SetKeepDays(u32),
+    /// Keep the popup open when something else is clicked, from now on, or close it then as before
+    SetKeepOpen(bool),
     /// It is time to see whether the event store is to let go of what is old
     SweepStore,
 

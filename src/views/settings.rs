@@ -112,6 +112,16 @@ impl AppModel {
             .into()
     }
 
+    /// Whether the popup stays open when something else is clicked.
+    fn view_settings_keep_open(&self) -> Element<'_, Message> {
+        let toggle = widget::Row::new()
+            .push(text(fl!("settings-keep-open-description")).size(11).wrapping(Wrapping::WordOrGlyph).width(Length::Fill))
+            .push(widget::toggler(self.config.keep_open).on_toggle(Message::SetKeepOpen))
+            .spacing(8)
+            .align_y(Alignment::Center);
+        widget::Column::new().push(text(fl!("settings-keep-open")).size(14)).push(toggle).spacing(8).into()
+    }
+
     /// How much is logged: an applet has no command line to say so on.
     fn view_settings_logging(&self) -> Element<'_, Message> {
         let chosen = LogLevel::ALL.iter().position(|level| *level == self.config.log_level);
@@ -138,6 +148,7 @@ impl AppModel {
         let body = widget::Column::new()
             .push(account)
             .push(self.view_settings_text_size())
+            .push(self.view_settings_keep_open())
             .push(self.view_settings_keeping())
             .push(self.view_settings_logging())
             .spacing(16);

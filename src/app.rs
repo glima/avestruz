@@ -695,6 +695,7 @@ impl AppModel {
                 Task::none()
             }
             Message::SetKeepDays(days) => self.handle_set_keep_days(days),
+            Message::SetKeepOpen(keep) => self.handle_set_keep_open(keep),
             Message::SweepStore => self.sweep_store(),
 
             // Auth handlers

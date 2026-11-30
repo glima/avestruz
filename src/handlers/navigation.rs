@@ -13,6 +13,10 @@
 //! [`crate::screen`]): the popup opens at once with the last answer, and
 //! takes the new one when it comes, if it differs.
 //!
+//! The popup closes when something outside it is clicked, as a popup of
+//! the panel's does; or, if the settings say so, stays open over the
+//! other windows until it is told to go (see [`keyboard_of`]).
+//!
 //! Under everything is the feed. Threads and profiles open over it as
 //! pages, one from another, and stack up; Back closes the last. Each keeps
 //! what it shows and its place, so going back is to where one was. The
@@ -27,7 +31,7 @@ use cosmic::applet::cosmic_panel_config::{CosmicPanelConfig, PanelAnchor};
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::iced::platform_specific::runtime::wayland::layer_surface::{IcedMargin, SctkLayerSurfaceSettings};
 use cosmic::iced::platform_specific::shell::commands::layer_surface::{
-    Anchor, KeyboardInteractivity, Layer, destroy_layer_surface, get_layer_surface,
+    Anchor, KeyboardInteractivity, Layer, destroy_layer_surface, get_layer_surface, set_keyboard_interactivity,
 };
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::window::{self, Id};
@@ -180,6 +184,26 @@ pub(crate) fn scroll_list_within(y: f32) -> Task<cosmic::Action<Message>> {
     cosmic::iced::advanced::widget::operate(Within { y })
 }
 
+/// How the popup asks for the keyboard, kept open or not.
+///
+/// One that closes when something else is clicked asks for it outright,
+/// as a popup of the panel's does: it has it from the moment it opens,
+/// and losing it is what closes it. While a surface asks so, the
+/// compositor gives the keyboard to nothing else: no other window could
+/// be typed in. So one that is kept open asks for it as a window does:
+/// it has it when it opens and when it is clicked, and gives it up to
+/// whatever else is clicked.
+fn keyboard_of(keep_open: bool) -> KeyboardInteractivity {
+    if keep_open { KeyboardInteractivity::OnDemand } else { KeyboardInteractivity::Exclusive }
+}
+
+/// Whether the surface `unfocused`, having lost the keyboard, is to be
+/// closed for it: if it is the `popup` that is open, and the settings do
+/// not say to keep it open (`keep_open`).
+fn closes_unfocused(popup: Option<Id>, unfocused: Id, keep_open: bool) -> bool {
+    popup == Some(unfocused) && !keep_open
+}
+
 impl AppModel {
     /// How tall the popup may be: as tall as its screen has room.
     pub(crate) fn popup_max_height(&self) -> f32 {
@@ -255,7 +279,8 @@ impl AppModel {
     /// places it under the button: it is put against the edge the panel
     /// is on, at the end of it the button is nearer (see [`popup_anchor`]).
     /// It has the keyboard while it is open, as a popup of the panel's
-    /// has.
+    /// has, or until something else is clicked if it is kept open (see
+    /// [`keyboard_of`]).
     pub fn handle_toggle_popup(&mut self) -> Task<cosmic::Action<Message>> {
         if let Some(p) = self.popup.take() {
             return Task::batch([destroy_layer_surface(p), self.popup_left()]);
@@ -274,7 +299,7 @@ impl AppModel {
         let settings = SctkLayerSurfaceSettings {
             id: new_id,
             layer: Layer::Top,
-            keyboard_interactivity: KeyboardInteractivity::Exclusive,
+            keyboard_interactivity: keyboard_of(self.config.keep_open),
             anchor,
             namespace: POPUP_NAMESPACE.into(),
             margin: IcedMargin { top: POPUP_GAP, right: POPUP_GAP, bottom: POPUP_GAP, left: POPUP_GAP },
@@ -308,13 +333,34 @@ impl AppModel {
     /// The popup lost the keyboard, which it has while it is open:
     /// something outside it was clicked. It closes, as a popup of the
     /// panel's does, with everything in it kept as it is.
+    ///
+    /// Not if the settings say it is kept open: then it stays where it
+    /// is, over the other windows, without the keyboard until it is
+    /// clicked again, and goes when it is told to: by Escape, by the
+    /// button in the panel, or by the key that opens it.
     pub fn handle_popup_unfocused(&mut self, id: Id) -> Task<cosmic::Action<Message>> {
-        if self.popup != Some(id) {
+        if !closes_unfocused(self.popup, id, self.config.keep_open) {
             return Task::none();
         }
         self.popup = None;
         self.popup_unfocused_at = Some(Instant::now());
         Task::batch([destroy_layer_surface(id), self.popup_left()])
+    }
+
+    /// Whether the popup is kept open was chosen in the settings: keep
+    /// that, and have the popup, which is open for it to have been
+    /// chosen in, ask for the keyboard as it now should (see
+    /// [`keyboard_of`]).
+    pub fn handle_set_keep_open(&mut self, keep: bool) -> Task<cosmic::Action<Message>> {
+        if keep == self.config.keep_open {
+            return Task::none();
+        }
+        self.config.keep_open = keep;
+        self.save_config("whether the popup is kept open");
+        match self.popup {
+            Some(popup) => set_keyboard_interactivity(popup, keyboard_of(keep)),
+            None => Task::none(),
+        }
     }
 
     /// Escape was pressed: put away what was opened last. A menu open
@@ -537,9 +583,31 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Wing, max_height_on, popup_anchor, wing_of};
+    use super::{Wing, closes_unfocused, keyboard_of, max_height_on, popup_anchor, wing_of};
+    use crate::config::Config;
     use cosmic::applet::cosmic_panel_config::PanelAnchor;
-    use cosmic::iced::platform_specific::shell::commands::layer_surface::Anchor;
+    use cosmic::iced::platform_specific::shell::commands::layer_surface::{Anchor, KeyboardInteractivity};
+    use cosmic::iced::window::Id;
+
+    #[test]
+    fn a_popup_that_is_kept_open_stays_when_something_else_is_clicked() {
+        // Off until it is turned on: the popup closes as a popup does.
+        assert!(!Config::default().keep_open);
+        let (popup, other) = (Id::unique(), Id::unique());
+        assert!(closes_unfocused(Some(popup), popup, false));
+        // Kept open, it stays; and it asks for the keyboard as a window
+        // does, so that what was clicked can have it. Asking for it
+        // outright would keep it from every other window.
+        assert!(!closes_unfocused(Some(popup), popup, true));
+        assert_eq!(keyboard_of(true), KeyboardInteractivity::OnDemand);
+        assert_eq!(keyboard_of(false), KeyboardInteractivity::Exclusive);
+        // Another surface losing the keyboard, or none being open, closes
+        // nothing either way.
+        for keep_open in [false, true] {
+            assert!(!closes_unfocused(Some(popup), other, keep_open));
+            assert!(!closes_unfocused(None, popup, keep_open));
+        }
+    }
 
     #[test]
     fn the_popup_is_put_by_the_panels_edge_at_the_end_the_button_is_in() {

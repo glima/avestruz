@@ -64,6 +64,13 @@
 //! does, and nothing in it is lost for that; with a menu open, it puts the
 //! menu away first.
 //!
+//! **Keep the window open**, in the settings, has the popup stay where it
+//! is when something else is clicked: over the other windows, as before,
+//! and without the keyboard until it is clicked again, so that the keys
+//! go to whatever is being worked in. It then closes only when told to:
+//! by Escape while it has the keyboard, by its button in the panel, or by
+//! the key that opens it. It is off unless turned on.
+//!
 //! Where: [`crate::handlers::navigation`], [`crate::button`], [`crate::screen`].
 //!
 //! # Signing in
@@ -262,6 +269,7 @@
 //! behind the cog above the feed, which opens a menu with
 //! the bookmarks, the relays, the media servers, what the keys do, and
 //! the settings: who is signed in, signing out, how large notes are set,
+//! whether the popup stays open when something else is clicked,
 //! for how long other people's notes are kept on this machine (a week, a
 //! month, three months, a year, or for good), and how much is written to
 //! the journal.

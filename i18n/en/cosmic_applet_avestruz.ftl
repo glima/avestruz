@@ -125,6 +125,8 @@ settings-account = Account
 settings-text-size = Text size
 settings-text-size-description = How large notes are set.
 settings-text-size-sample = Notes are set like this: the quick brown fox jumps over the lazy dog.
+settings-keep-open = Keep the window open
+settings-keep-open-description = Avestruz stays open, over other windows, when you click something else. Escape, its button in the panel or your shortcut closes it.
 settings-keep = Notes kept
 settings-keep-days = { $days ->
         [7] For a week
