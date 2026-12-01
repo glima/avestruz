@@ -25,6 +25,9 @@ updates:
       # The WebSocket crate `nostr-sdk` builds with: ours has to be the same
       # one, and moves when `nostr-sdk` moves it.
       - dependency-name: "tokio-tungstenite"
+      # The date and time crate libcosmic builds with: ours is the same one,
+      # so that there is one copy of it, and moves when libcosmic moves it.
+      - dependency-name: "jiff"
 
   # The cargo-fuzz harness is a *separate* workspace, so its lockfile isn't
   # touched by the main `cargo update` and drifts: stale entries then trip
@@ -39,6 +42,7 @@ updates:
       # At the revision the main crate is at: see above.
       - dependency-name: "libcosmic"
       - dependency-name: "tokio-tungstenite"
+      - dependency-name: "jiff"
 
   # What the website is built with (three.js, esbuild, glTF Transform).
   # Never ships in the applet.
