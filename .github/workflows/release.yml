@@ -56,16 +56,13 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
 
+      # Both built from source, with `--locked` so that each uses the
+      # Cargo.lock it was tried with. Fetching them prebuilt went through
+      # cargo-binstall, whose action downloads its newest release from
+      # GitHub at every run and now and then is refused it: a release was
+      # stopped by that twice. crates.io is asked again when it fails.
       - name: Install packaging tools
-        uses: cargo-bins/cargo-binstall@4b6fa09d0d1ef9740a0c332e31b9ae336f97efa0 # v1.28.0
-
-      # `cargo-deb` ships prebuilt binaries that binstall can fetch.
-      # `cargo-generate-rpm` does not advertise binstall metadata, so binstall
-      # falls back to a bare `cargo install` (no `--locked`) that breaks on
-      # unpinned transitive deps. Install it from source with `--locked` so it
-      # uses the crate's own tested Cargo.lock.
-      - run: cargo binstall --no-confirm cargo-deb
-      - run: cargo install cargo-generate-rpm --locked
+        run: cargo install cargo-deb cargo-generate-rpm --locked
 
       - name: Build release binary
         run: cargo build --release

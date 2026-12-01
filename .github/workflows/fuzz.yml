@@ -76,11 +76,11 @@ jobs:
       - name: Install just
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 
-      - name: Install cargo-binstall
-        uses: cargo-bins/cargo-binstall@4b6fa09d0d1ef9740a0c332e31b9ae336f97efa0 # v1.28.0
-
+      # Built from source: fetched prebuilt it came through cargo-binstall,
+      # whose action downloads its newest release from GitHub at every run
+      # and now and then is refused it.
       - name: Install cargo-fuzz
-        run: cargo binstall --no-confirm cargo-fuzz
+        run: cargo install cargo-fuzz --locked
 
       # The fuzz targets are a crate of their own, with a target directory
       # of its own.
