@@ -86,7 +86,7 @@ use crate::nostr::content::QUOTE_DEPTH;
 use crate::nostr::engagement::{self, Doer, Left, Standing};
 use crate::nostr::feed::{self, FetchedPage};
 use crate::nostr::kept_drafts::{self, DRAFT_KIND};
-use crate::nostr::models::{Note, Profile, Repost, reply_to};
+use crate::nostr::models::{HandlerAddress, Note, Profile, Repost, reply_to};
 use crate::nostr::notifications::{self, NOTIFICATIONS_PAGE, Notification};
 use crate::nostr::outbox::{self, Listed, Whereabouts};
 use crate::nostr::private_relay::PrivateRelay;
@@ -283,6 +283,11 @@ pub enum Source {
 /// for them, so that a note is shown with what it quotes or without, and
 /// not first one way and then the other.
 const QUOTES_WAIT: Duration = Duration::from_secs(4);
+
+/// How long the relays get to send what a client says of itself, all of
+/// them between them: whoever asked is looking at "Looking it up" until
+/// then, and the relays of whoever signed it have to be found first.
+const HANDLER_WAIT: Duration = Duration::from_secs(8);
 
 /// How many notes one filter asks for by id.
 const IDS_PER_FILTER: usize = 100;
@@ -1264,6 +1269,55 @@ impl NostrService {
         let filter = Filter::new().kinds(what.kinds().iter().copied()).event(note).limit(ENGAGEMENT_STORE_LIMIT);
         let events = self.events(Source::Store, vec![filter]).await?;
         Ok(engagement::who_did(events, note, what))
+    }
+
+    /// What the client at `address` says of itself (NIP-89), as far as
+    /// the store has it: the newest it has seen, read as a profile is.
+    pub async fn stored_handler(&self, address: &HandlerAddress) -> Option<Profile> {
+        let stored = self.events(Source::Store, vec![address.filter()]).await.ok()?;
+        newest_handler(stored)
+    }
+
+    /// What the client at `address` says of itself, after asking for it:
+    /// the account's own relays, the relays whoever signed it writes to,
+    /// and the relay the address is said to be on, all at once and with
+    /// [`HANDLER_WAIT`] between them. The newest of what they sent and
+    /// what the store had; `None` if nobody has it.
+    pub async fn fetch_handler(&self, address: &HandlerAddress) -> Option<Profile> {
+        let asking = address.filter();
+        let own = async { self.fetch_within(vec![asking.clone()], QUOTES_WAIT).await.map(Iterator::collect).unwrap_or_default() };
+        let theirs = self.ask_their_relays(std::slice::from_ref(&address.author), Listed::Write, true, |_| vec![asking.clone()]);
+        let said = self.ask_where_named(address.relay.as_ref(), vec![asking.clone()]);
+        let sent: Vec<Event> = match tokio::time::timeout(HANDLER_WAIT, join(own, join(theirs, said))).await {
+            Ok((own, (theirs, said))) => [own, theirs, said].concat(),
+            Err(_) => {
+                tracing::debug!("the relays a client's handler may be on took too long to ask");
+                Vec::new()
+            }
+        };
+        // A relay sends what it is asked for or it doesn't: only what is
+        // at the address counts. The store's too: what was sent is in it.
+        let stored = self.events(Source::Store, vec![asking.clone()]).await.unwrap_or_default();
+        newest_handler(sent.into_iter().chain(stored).filter(|event| address.is_of(event)).collect())
+    }
+
+    /// What `relay`, which something is said to be on, sends for
+    /// `filters`, beside what the account's own relays have. As with
+    /// [`Self::ask_where_said`], it is not asked if it may not be
+    /// connected to, is being left alone, or is one of the account's own,
+    /// which were asked; nothing, and never an error, when it isn't.
+    async fn ask_where_named(&self, relay: Option<&RelayUrl>, filters: Vec<Filter>) -> Vec<Event> {
+        let Some(relay) = relay.filter(|relay| self.reach.cap > 0 && (self.reach.accepts)(relay)) else {
+            return Vec::new();
+        };
+        if self.in_use().contains(relay) || self.left_alone().contains(relay) {
+            return Vec::new();
+        }
+        let asks = self.connected(vec![(relay.clone(), filters)]).await;
+        if asks.is_empty() {
+            return Vec::new();
+        }
+        self.gather(Pool::Others, asks, REACH_TIMEOUT).await.0
     }
 
     /// Listen on the connected relays for the receipts of `note` until one
@@ -2456,6 +2510,13 @@ impl NostrService {
     }
 }
 
+/// What a client says of itself in the newest of `events`, which are its
+/// handler events (NIP-89): read as a profile is, since that is how it is
+/// written. `None` if there are none.
+fn newest_handler(events: Vec<Event>) -> Option<Profile> {
+    events.into_iter().max_by_key(|event| event.created_at).map(|event| Profile::from_content(&event.content))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2471,7 +2532,7 @@ mod tests {
     use crate::nostr::content::FEED_NOTE_MAX_CHARS;
     use crate::nostr::engagement::{self, Engagement, Reaction};
     use crate::nostr::kept_drafts::DRAFT_KIND;
-    use crate::nostr::models::Note;
+    use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Note, Profile};
     use crate::nostr::outbox::Whereabouts;
     use crate::nostr::relay_lists::{Kept, RelayLists, Section};
     use crate::nostr::search::{Found, SearchFor};
@@ -3201,6 +3262,57 @@ mod tests {
             assert_eq!(theirs[0].1.name.as_deref(), Some("Far"));
             // Known by now: nobody is asked about again.
             assert!(service.fetch_profiles_where_written(vec![near.public_key(), far.public_key()]).await.is_empty());
+        });
+    }
+
+    #[test]
+    fn what_a_client_says_of_itself_is_asked_of_where_it_may_be_and_the_newest_counts() {
+        with_relays("handlers", 3, 20, async |service, relays, urls| {
+            let (near, far, hinted, nowhere) = (Keys::generate(), Keys::generate(), Keys::generate(), Keys::generate());
+            let handler = |keys: &Keys, name: &str, at: u64| {
+                EventBuilder::new(HANDLER_KIND, format!(r#"{{"name":"{name}","website":"https://example.com"}}"#))
+                    .tag(Tag::identifier("app"))
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(keys)
+                    .unwrap()
+            };
+            let at = |keys: &Keys, relay: Option<&RelayUrl>| HandlerAddress {
+                author: keys.public_key(),
+                identifier: "app".to_string(),
+                relay: relay.cloned(),
+            };
+            // On the account's own relay; on the relay its signer writes
+            // to; and on one only its address names.
+            relays[0].add_event(handler(&near, "Near", 100)).await.unwrap();
+            relays[0].add_event(relay_list(&far, &[&urls[1]], &[])).await.unwrap();
+            relays[1].add_event(handler(&far, "Far", 100)).await.unwrap();
+            relays[2].add_event(handler(&hinted, "Hinted", 100)).await.unwrap();
+            // Another of the same signer's, under another name, is not it.
+            let other = EventBuilder::new(HANDLER_KIND, r#"{"name":"Other"}"#).tag(Tag::identifier("other"));
+            relays[0].add_event(other.custom_created_at(Timestamp::from_secs(900)).finalize(&near).unwrap()).await.unwrap();
+
+            let name = |said: Option<Profile>| said.and_then(|said| said.name);
+            // The store has none of them until they were asked for.
+            assert_eq!(service.stored_handler(&at(&near, None)).await, None);
+            assert_eq!(name(service.fetch_handler(&at(&near, None)).await).as_deref(), Some("Near"));
+            assert_eq!(name(service.fetch_handler(&at(&far, None)).await).as_deref(), Some("Far"));
+            // Without the relay its address names, nobody has that one;
+            // and nobody has one that was never written.
+            assert_eq!(service.fetch_handler(&at(&hinted, None)).await, None);
+            assert_eq!(name(service.fetch_handler(&at(&hinted, Some(&urls[2]))).await).as_deref(), Some("Hinted"));
+            assert_eq!(service.fetch_handler(&at(&nowhere, Some(&urls[2]))).await, None);
+            // It reads as a profile does, and is the store's from then on.
+            let stored = service.stored_handler(&at(&near, None)).await.unwrap();
+            assert_eq!(
+                (stored.name.as_deref(), stored.website.map(|site| site.url).as_deref()),
+                (Some("Near"), Some("https://example.com/"))
+            );
+
+            // It says something else of itself later: the newest counts.
+            relays[0].add_event(handler(&near, "Nearer", 200)).await.unwrap();
+            assert_eq!(name(service.stored_handler(&at(&near, None)).await).as_deref(), Some("Near"));
+            assert_eq!(name(service.fetch_handler(&at(&near, None)).await).as_deref(), Some("Nearer"));
+            assert_eq!(name(service.stored_handler(&at(&near, None)).await).as_deref(), Some("Nearer"));
         });
     }
 

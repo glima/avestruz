@@ -433,7 +433,15 @@
 //! shows the name in small print after its author's: "via" and the name,
 //! on one line, cut where the two don't fit, and made fit to show first,
 //! since it is a stranger's to write
-//! ([`client_name`](crate::nostr::models::client_name)). What is written
+//! ([`client_of`](crate::nostr::models::client_of)). Where the tag also
+//! has the address of the client's handler event, the name shows in the
+//! accent, as a link does, and a press on it shows what the client says
+//! of itself there in a card under it, over the list: its picture, its
+//! name, its website and the line about it, read as a profile is. The
+//! store is read and the relays are asked at once: the account's own,
+//! those whoever signed the event writes to, and the one the tag names,
+//! if it names one; the newest counts, and what was found is the
+//! store's from then on ([`crate::handlers::via`]). What is written
 //! and not published is kept:
 //! leaving the composer, or the popup, loses nothing, and a draft, of a
 //! new note, a reply or a quote, is still there after a restart: see **Its

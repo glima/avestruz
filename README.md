@@ -56,7 +56,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Reposts in the feed** — reposts by people you follow, each note shown once, at the time it was reposted; a repost is only trusted if the original author's signature checks out.
 - **Highlights** — passages highlighted by people you follow (NIP-84), with their source.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
-- **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …".
+- **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …". Where the client also says where it describes itself, a click on that shows its name, picture, website and what it is.
 - **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button.
 - **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
 - **Copying a picture** — a right click on a picture in a note puts it on the clipboard.
@@ -237,7 +237,7 @@ between runs, and changes at once. `RUST_LOG`, when set, has the say instead
 src/
 ├── nostr/          # Relay client and LMDB event store, the account and its key, feed, thread, contact list, bookmarks, notifications, the account's relay lists and what relays say of themselves, which relays other people are read from (outbox), search, media servers (Blossom), the relay it runs itself, drafts, what the store lets go of, composing, engagement (replies, reposts, reactions, zaps), which relays a note was seen on, share links, zaps, NIP-05 names, note content, Markdown and models
 ├── guide/          # Documentation only: architecture, flows, relays, protocol, decisions, testing
-├── handlers/       # Message handlers: auth, feed, thread, profile, compose, engagement, notifications, bookmarks, relays, media (media servers, attaching), search, zap, keys (the keyboard on a list), images, previews, video, share, screenshot, navigation, settings, store
+├── handlers/       # Message handlers: auth, feed, thread, profile, compose, engagement, notifications, bookmarks, relays, media (media servers, attaching), search, zap, keys (the keyboard on a list), images, previews, video, share, screenshot, navigation, settings, store, via (what a client says of itself)
 ├── views/          # UI views
 │   ├── components/ # Reusable components: VirtualList (what the lists scroll in), the scroller and its place, note row, notification row, quoted note, link preview, video box, picture, table, the reaction menu, menus, the mark of the row the keyboard is at, avatar, badge, card, chip, QR code, media placeholder, status line, icons
 │   └── *.rs        # Popup, login, feed, thread, profile, notifications, bookmarks, search, compose, zap, relays, media servers, settings, what the keys do

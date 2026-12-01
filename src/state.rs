@@ -58,7 +58,7 @@ use crate::nostr::client::{NostrService, RelayUse};
 use crate::nostr::compose::Target;
 use crate::nostr::engagement::{Doer, Engagement, Left, Mark};
 use crate::nostr::feed::{Feed, Pending};
-use crate::nostr::models::{Note, Profile};
+use crate::nostr::models::{HandlerAddress, Note, Profile};
 use crate::nostr::notifications::Notifications;
 use crate::nostr::relay_info::RelayInfo;
 use crate::nostr::relay_lists::{RelayLists, RelaySets, Section};
@@ -794,6 +794,29 @@ pub struct WhoMenu {
     pub people: Option<Vec<Doer>>,
 }
 
+/// What the client a note was written with says of itself, on show under
+/// the "via" of the note's first line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViaMenu {
+    /// The note it is for.
+    pub note: EventId,
+    /// Where the client says what it is.
+    pub address: HandlerAddress,
+    /// What it says there, as far as that is known.
+    pub said: HandlerSaid,
+}
+
+/// What is known of what a client says of itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandlerSaid {
+    /// The relays are being asked, and the store had nothing.
+    Asking,
+    /// This, read as a profile is.
+    Found(Box<Profile>),
+    /// Nothing: nobody asked has it.
+    Nowhere,
+}
+
 /// What to react to a note with, on offer under its like: the emoji used
 /// most, or, once more were asked for, all there are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1010,6 +1033,8 @@ pub struct AppModel {
     pub reaction_menu: Option<ReactionMenu>,
     /// Who left something on a note is on show, for one of its counts.
     pub who_menu: Option<WhoMenu>,
+    /// What the client a note was written with says of itself is on show.
+    pub via_menu: Option<ViaMenu>,
     /// The emoji offered first to react with: the ones used most (see
     /// [`crate::emoji::suggested`]), as the settings have them now.
     pub reaction_suggestions: Vec<String>,

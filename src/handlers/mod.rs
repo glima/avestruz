@@ -64,5 +64,6 @@ pub mod settings;
 pub mod share;
 pub mod store;
 pub mod thread;
+pub mod via;
 pub mod video;
 pub mod zap;

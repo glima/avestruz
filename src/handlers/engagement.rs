@@ -81,6 +81,7 @@ impl AppModel {
         self.repost_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
+        self.via_menu = None;
     }
 
     /// What was made of some notes came from the store or from the relays
@@ -113,6 +114,7 @@ impl AppModel {
     pub fn handle_show_who(&mut self, id: EventId, what: Left) -> Task<cosmic::Action<Message>> {
         self.repost_menu = None;
         self.reaction_menu = None;
+        self.via_menu = None;
         if self.who_menu.take().is_some_and(|menu| menu.note == id && menu.what == what) {
             return Task::none();
         }
@@ -156,6 +158,7 @@ impl AppModel {
     pub fn handle_toggle_repost_menu(&mut self, id: EventId) {
         self.reaction_menu = None;
         self.who_menu = None;
+        self.via_menu = None;
         let showing = self.repost_menu.is_some_and(|menu| menu.note == id);
         self.repost_menu = (!showing).then_some(RepostMenu::of(id));
     }
@@ -175,6 +178,7 @@ impl AppModel {
     pub fn handle_toggle_reaction_menu(&mut self, id: EventId) {
         self.repost_menu = None;
         self.who_menu = None;
+        self.via_menu = None;
         let showing = self.reaction_menu.as_ref().is_some_and(|menu| menu.note == id);
         self.reaction_menu = (!showing).then_some(ReactionMenu { note: id, picker: None });
     }

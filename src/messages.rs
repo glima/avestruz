@@ -48,7 +48,7 @@ use crate::nostr::client::{FetchError, FollowError, ListError, NostrService, Not
 use crate::nostr::compose::Target;
 use crate::nostr::engagement::{Doer, Left, Mark, Reaction, Standing};
 use crate::nostr::feed::{FeedPage, FetchedPage};
-use crate::nostr::models::{Note, Profile};
+use crate::nostr::models::{HandlerAddress, Note, Profile};
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::relay_info::RelayInfo;
 use crate::nostr::relay_lists::{ListedRelays, RelayLists, Section};
@@ -392,6 +392,12 @@ pub enum Message {
     WhoLoaded { note: EventId, what: Left, result: Result<Vec<Doer>, FetchError> },
     /// Put away who left something on a note
     CloseWho,
+    /// Show what the client this note was written with says of itself, at this address, or put that away if it is showing
+    ShowVia(EventId, HandlerAddress),
+    /// What the client at this address says of itself, from the store (`asked` is false) or after asking the relays
+    ViaLoaded { address: HandlerAddress, asked: bool, said: Option<Box<Profile>> },
+    /// Put what a client says of itself away
+    CloseVia,
     /// Ctrl+Shift+S: take a picture of the popup
     TakeScreenshot,
     /// The renderer handed over what it drew of the popup, to be written to a file

@@ -239,6 +239,7 @@ impl cosmic::Application for AppModel {
             repost_menu: None,
             reaction_menu: None,
             who_menu: None,
+            via_menu: None,
             reaction_suggestions,
             share_copied: None,
             picture_copied: None,
@@ -792,6 +793,15 @@ impl AppModel {
             Message::WhoLoaded { note, what, result } => self.handle_who_loaded(note, what, result),
             Message::CloseWho => {
                 self.who_menu = None;
+                Task::none()
+            }
+            Message::ShowVia(note, address) => self.handle_show_via(note, address),
+            Message::ViaLoaded { address, asked, said } => {
+                self.handle_via_loaded(&address, asked, said);
+                Task::none()
+            }
+            Message::CloseVia => {
+                self.via_menu = None;
                 Task::none()
             }
             Message::TakeScreenshot => self.handle_take_screenshot(),

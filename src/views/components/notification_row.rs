@@ -297,6 +297,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,

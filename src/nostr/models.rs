@@ -5,7 +5,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use nostr_sdk::prelude::{CommentTarget, Event, EventId, Kind, Metadata, PublicKey, Tag, Tags, ToBech32, Url, nip22};
+use nostr_sdk::prelude::{
+    CommentTarget, Event, EventId, Filter, Kind, Metadata, PublicKey, RelayUrl, Tag, Tags, ToBech32, Url, nip22,
+};
 
 use crate::helpers::truncate_chars;
 use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, imeta, link_label};
@@ -28,15 +30,72 @@ pub struct ReplyTo {
 /// before them and a time after.
 const CLIENT_NAME_MAX_CHARS: usize = 32;
 
+/// The kind of the event in which a client says what it is (NIP-89).
+pub(crate) const HANDLER_KIND: Kind = Kind::Custom(31990);
+
+/// What a note says it was written with (NIP-89).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Client {
+    /// What it is called, made fit to show (see [`client_of`]).
+    pub name: String,
+    /// Where it says what it is, if the note says where.
+    pub handler: Option<HandlerAddress>,
+}
+
+/// Where a client says what it is: the address of its handler event
+/// (NIP-89, kind 31990), which reads as a profile does, with a name, a
+/// picture, a line about it and a website.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandlerAddress {
+    /// Who signed it: whoever speaks for the client.
+    pub author: PublicKey,
+    /// What they called it.
+    pub identifier: String,
+    /// A relay it is said to be on, if one was named.
+    pub relay: Option<RelayUrl>,
+}
+
+impl HandlerAddress {
+    /// The address in the `address` and `relay` a `client` tag has after
+    /// the name. `None` for what is not the address of a handler event:
+    /// another kind, a key that is none, no name. A relay that is no relay
+    /// is left out.
+    fn parse(address: &str, relay: Option<&str>) -> Option<Self> {
+        let mut parts = address.trim().splitn(3, ':');
+        let (kind, author, identifier) = (parts.next()?, parts.next()?, parts.next()?);
+        if kind != HANDLER_KIND.as_u16().to_string() || identifier.is_empty() || identifier.chars().any(char::is_control) {
+            return None;
+        }
+        let author = PublicKey::from_hex(author).ok()?;
+        let relay = relay.and_then(|relay| RelayUrl::parse(relay.trim()).ok());
+        Some(Self { author, identifier: identifier.to_string(), relay })
+    }
+
+    /// Whether `event` is the one at this address: of that kind, signed
+    /// by that key, and called that.
+    pub fn is_of(&self, event: &Event) -> bool {
+        event.kind == HANDLER_KIND
+            && event.pubkey == self.author
+            && event.tags.identifier().is_some_and(|called| called == self.identifier.as_str())
+    }
+
+    /// What asks a relay, or the store, for the event at this address.
+    pub fn filter(&self) -> Filter {
+        Filter::new().kind(HANDLER_KIND).author(self.author).identifier(&self.identifier)
+    }
+}
+
 /// What the event with `tags` says it was written with: the name in the
-/// first `client` tag (NIP-89), with nothing made of what may follow it.
+/// first `client` tag (NIP-89), and, if the address of a handler event
+/// follows it, that, with the relay named after it.
+///
 /// The name is whatever whoever signed the event put there, so it is
 /// made fit for one line: without what does not print or turns the
 /// writing around, the space within it single, and cut where it is long.
 /// `None` when there is no such tag or nothing is left of its name.
-pub(crate) fn client_name<'a>(tags: impl IntoIterator<Item = &'a [String]>) -> Option<String> {
-    let name = tags.into_iter().find_map(|tag| match tag {
-        [kind, name, ..] if kind == "client" => Some(name),
+pub(crate) fn client_of<'a>(tags: impl IntoIterator<Item = &'a [String]>) -> Option<Client> {
+    let (name, after) = tags.into_iter().find_map(|tag| match tag {
+        [kind, name, after @ ..] if kind == "client" => Some((name, after)),
         _ => None,
     })?;
     // The marks that set the direction of writing, and those of no width.
@@ -44,7 +103,11 @@ pub(crate) fn client_name<'a>(tags: impl IntoIterator<Item = &'a [String]>) -> O
     let printed: String = name.chars().filter(|c| !unseen(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     let words: Vec<&str> = printed.split_whitespace().collect();
     let name = words.join(" ");
-    (!name.is_empty()).then(|| truncate_chars(&name, CLIENT_NAME_MAX_CHARS).into_owned())
+    if name.is_empty() {
+        return None;
+    }
+    let handler = after.first().and_then(|address| HandlerAddress::parse(address, after.get(1).map(String::as_str)));
+    Some(Client { name: truncate_chars(&name, CLIENT_NAME_MAX_CHARS).into_owned(), handler })
 }
 
 /// What `event` says it replies to, if to anything that can be named as a
@@ -130,9 +193,9 @@ pub struct Note {
     /// in a list of what somebody posted, a note they reposted (NIP-18).
     /// `None` where it is listed for itself.
     pub repost: Option<Repost>,
-    /// What it says it was written with, if it says: the name in its
-    /// `client` tag (NIP-89), made fit to show (see [`client_name`]).
-    pub client: Option<String>,
+    /// What it says it was written with, if it says: what its `client`
+    /// tag names (NIP-89, see [`client_of`]).
+    pub client: Option<Client>,
 }
 
 /// A repost: who passed a note on as it is, and when.
@@ -175,7 +238,7 @@ impl Note {
             reply_to: reply_to(event),
             quoted: Vec::new(),
             repost: None,
-            client: client_name(event.tags.iter().map(Tag::as_slice)),
+            client: client_of(event.tags.iter().map(Tag::as_slice)),
         }
     }
 
@@ -244,7 +307,7 @@ impl Note {
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
-            client: client_name(said.iter().map(Tag::as_slice)),
+            client: client_of(said.iter().map(Tag::as_slice)),
         }
     }
 
@@ -367,8 +430,8 @@ pub fn display_name<'a>(profiles: &'a HashMap<PublicKey, Profile>, public_key: &
 #[cfg(test)]
 mod tests {
     use super::{
-        ABOUT_MAX_CHARS, CLIENT_NAME_MAX_CHARS, Note, Profile, ReplyTo, client_name, display_name, note_reply_to, reply_to,
-        short_npub,
+        ABOUT_MAX_CHARS, CLIENT_NAME_MAX_CHARS, Client, HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo, client_of,
+        display_name, note_reply_to, reply_to, short_npub,
     };
     use crate::nostr::content::FEED_NOTE_MAX_CHARS;
     use nostr_sdk::prelude::{EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Tags, ToBech32};
@@ -397,12 +460,13 @@ mod tests {
 
     #[test]
     fn what_a_note_was_written_with_is_the_name_in_its_client_tag() {
-        fn named(tags: &[&[&str]]) -> Option<String> {
+        fn client(tags: &[&[&str]]) -> Option<Client> {
             let tags: Vec<Vec<String>> = tags.iter().map(|tag| tag.iter().map(|field| (*field).to_string()).collect()).collect();
-            client_name(tags.iter().map(Vec::as_slice))
+            client_of(tags.iter().map(Vec::as_slice))
         }
+        let named = |tags: &[&[&str]]| client(tags).map(|client| client.name);
         assert_eq!(named(&[&["t", "nostr"], &["client", "jumble"]]).as_deref(), Some("jumble"));
-        // With the address of what handles it after the name, or without.
+        // With something after the name that is no address, or without.
         assert_eq!(named(&[&["client", "Coracle", "31990:abc:1", "wss://relay.example.com"]]).as_deref(), Some("Coracle"));
         // The first one, if there are several.
         assert_eq!(named(&[&["client", "one"], &["client", "two"]]).as_deref(), Some("one"));
@@ -423,17 +487,54 @@ mod tests {
     }
 
     #[test]
+    fn where_a_client_says_what_it_is_is_the_address_after_its_name() {
+        fn handler(after: &[&str]) -> Option<HandlerAddress> {
+            let tag: Vec<String> = ["client", "Avestruz"].iter().chain(after).map(|field| (*field).to_string()).collect();
+            client_of([tag.as_slice()]).unwrap().handler
+        }
+        let author = Keys::generate().public_key();
+        let address = format!("31990:{}:avestruz", author.to_hex());
+
+        // The address alone, and with the relay it is said to be on.
+        let alone = handler(&[&address]).unwrap();
+        assert_eq!((alone.author, alone.identifier.as_str(), &alone.relay), (author, "avestruz", &None));
+        let hinted = handler(&[&address, " wss://relay.example.com "]).unwrap();
+        assert_eq!(hinted.relay.as_ref().map(ToString::to_string).as_deref(), Some("wss://relay.example.com"));
+        // What it is called may have colons in it.
+        assert_eq!(handler(&[&format!("{address}:2")]).unwrap().identifier, "avestruz:2");
+        // A relay that is none is left out, and the address stands.
+        assert_eq!(handler(&[&address, "https://example.com"]), Some(alone.clone()));
+        assert_eq!(handler(&[&address, ""]), Some(alone.clone()));
+        // It asks for that event of theirs, and no other.
+        let asked = alone.filter();
+        assert_eq!(asked.kinds, Some([HANDLER_KIND].into()));
+        assert_eq!(asked.authors, Some([author].into()));
+
+        // The name stands with no address, or with what is none: another
+        // kind, a key that is none, nothing it is called.
+        assert_eq!(handler(&[]), None);
+        assert_eq!(handler(&[""]), None);
+        assert_eq!(handler(&[&format!("30023:{}:avestruz", author.to_hex())]), None);
+        assert_eq!(handler(&["31990:abc:avestruz"]), None);
+        assert_eq!(handler(&[&format!("31990:{}:", author.to_hex())]), None);
+        assert_eq!(handler(&[&format!("31990:{}", author.to_hex())]), None);
+        assert_eq!(handler(&[&format!("31990:{}:a\nb", author.to_hex())]), None);
+        assert_eq!(handler(&["wss://relay.example.com"]), None);
+    }
+
+    #[test]
     fn a_note_knows_what_it_was_written_with_however_it_is_put_together() {
         let keys = Keys::generate();
         let client = Tag::parse(["client", "Avestruz"]).unwrap();
         let named = EventBuilder::new(Kind::TextNote, "gm").tags([client.clone()]).finalize(&keys).unwrap();
         let plain = EventBuilder::new(Kind::TextNote, "gm").finalize(&keys).unwrap();
 
-        assert_eq!(Note::in_full(&named).client.as_deref(), Some("Avestruz"));
-        assert_eq!(Note::from(named).client.as_deref(), Some("Avestruz"));
+        let avestruz = Some(Client { name: "Avestruz".to_string(), handler: None });
+        assert_eq!(Note::in_full(&named).client, avestruz);
+        assert_eq!(Note::from(named).client, avestruz);
         assert_eq!(Note::from(plain).client, None);
         // And what is being written, which goes out naming it or not.
-        assert_eq!(Note::being_written("gm", &[client], keys.public_key(), 7).client.as_deref(), Some("Avestruz"));
+        assert_eq!(Note::being_written("gm", &[client], keys.public_key(), 7).client, avestruz);
         assert_eq!(Note::being_written("gm", &[], keys.public_key(), 7).client, None);
     }
 

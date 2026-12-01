@@ -39,10 +39,10 @@ use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::content::{Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
-use crate::nostr::models::{Note, Profile, Repost, display_name};
+use crate::nostr::models::{Client, Note, Profile, Repost, display_name};
 use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
-use crate::state::{Expanded, Passing, ReactionMenu, RepostMenu, WHO_SHOWN, WhoMenu};
+use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ViaMenu, WHO_SHOWN, WhoMenu};
 use crate::video::Videos;
 use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADDING_Y, TABLE_LINE, TableGrid, column_widths};
 use crate::views::components::{
@@ -177,6 +177,9 @@ pub struct RowContext<'a> {
     pub repost_menu: Option<RepostMenu>,
     /// Who left something on a note, if that is on show.
     pub who: Option<&'a WhoMenu>,
+    /// What the client a note was written with says of itself, if that
+    /// is on show.
+    pub via: Option<&'a ViaMenu>,
     /// What there is to react with, and whether it is on offer.
     pub reacting: Reacting<'a>,
     /// The long notes whose rows show all they say.
@@ -203,6 +206,7 @@ impl RowContext<'_> {
     pub(super) fn under_a_menu(&self) -> bool {
         self.repost_menu.is_some()
             || self.who.is_some()
+            || self.via.is_some()
             || self.reacting.menu.is_some()
             || self.menu_open
             || self.videos.speed_menu()
@@ -1305,6 +1309,66 @@ fn reposted_by<'a>(repost: Repost, context: &RowContext<'a>) -> Element<'a, Mess
     opening_profile(line, repost.by)
 }
 
+/// How wide what a client says of itself is, under the "via" of a note;
+/// how large its picture is there; and how much of the line about it
+/// shows, in characters: it is a card, and no page.
+const VIA_WIDTH: f32 = 280.0;
+const VIA_PICTURE_SIZE: f32 = 40.0;
+const VIA_ABOUT_MAX_CHARS: usize = 280;
+
+/// What `note` says it was written with, `client`, in small print: "via"
+/// and its name, on one line.
+///
+/// A client that says where it says what it is (see
+/// [`HandlerAddress`](crate::nostr::models::HandlerAddress))
+/// has it in the accent, as a link is, and a press on it shows that under
+/// it, over the list, where it takes no room; one anywhere else puts it
+/// away. One that only gives its name has it quietly, and nothing to
+/// press.
+fn via<'a>(note: &'a Note, client: &'a Client, context: &RowContext<'a>) -> Element<'a, Message> {
+    let said = text(fl!("note-via", client = client.name.as_str())).size(context.sizes.time()).wrapping(Wrapping::None);
+    let Some(address) = &client.handler else {
+        let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+        return said.class(cosmic::theme::Text::Color(Color { a: NOTE_ACTION_DIM, ..on_background })).into();
+    };
+    let pressed = widget::mouse_area(said.class(cosmic::theme::Text::Color(context.accent)))
+        .on_press(Message::ShowVia(note.id, address.clone()))
+        .interaction(mouse::Interaction::Pointer);
+    let under = popover(pressed).position(Position::Bottom).on_close(Message::CloseVia);
+    match context.via.filter(|menu| menu.note == note.id) {
+        Some(menu) => under.popup(via_card(menu, &client.name, context)).into(),
+        None => under.into(),
+    }
+}
+
+/// What a client says of itself, as `menu` has it: its picture, its name
+/// and its website, and under those the line about it. `named` is what
+/// the note called it, which stands in until it is known what it calls
+/// itself, and if it doesn't say. Until the relays have answered it says
+/// that they are being asked, and if none has it, that.
+fn via_card<'a>(menu: &'a ViaMenu, named: &'a str, context: &RowContext<'a>) -> Element<'a, Message> {
+    let note = |said: String| -> Element<'a, Message> { text(said).size(12).wrapping(Wrapping::WordOrGlyph).into() };
+    let body: Element<'a, Message> = match &menu.said {
+        HandlerSaid::Asking => note(fl!("via-asking", client = named)),
+        HandlerSaid::Nowhere => note(fl!("via-nowhere", client = named)),
+        HandlerSaid::Found(said) => {
+            let name = said.name.as_deref().unwrap_or(named);
+            let picture = avatar(context.images, said.picture.as_deref(), &menu.address.author, name, VIA_PICTURE_SIZE);
+            let mut lines = widget::Column::new()
+                .push(container(text(name).size(14).font(cosmic::font::bold()).wrapping(Wrapping::None)).clip(true))
+                .spacing(2)
+                .width(Length::Fill);
+            if let Some(website) = &said.website {
+                lines = lines.push(link_line(&website.url, &website.label, context.accent, 12));
+            }
+            let head = widget::Row::new().push(picture).push(lines).spacing(8).align_y(Alignment::Center);
+            let about = said.about.as_deref().map(|about| note(truncate_chars(about, VIA_ABOUT_MAX_CHARS).into_owned()));
+            widget::Column::new().push(head).push_maybe(about).spacing(8).into()
+        }
+    };
+    container(body).padding(12).width(Length::Fixed(VIA_WIDTH)).class(cosmic::theme::Container::Dropdown).into()
+}
+
 /// The first line of a row: the picture of who wrote `note`, their name,
 /// what it says it was written with, if it says, and how long ago they
 /// wrote it.
@@ -1313,15 +1377,9 @@ fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
     let name = display_name(profiles, &note.author);
     let picture = profiles.get(&note.author).and_then(|profile| profile.picture.as_deref());
     let author_picture = opening_profile(avatar(images, picture, &note.author, &name, NOTE_AVATAR_SIZE), note.author);
-    // After the name, smaller and quieter than it: the line is no taller
-    // for it, and it is what is cut first when the two don't fit.
-    let via = note.client.as_deref().map(|client| {
-        let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
-        text(fl!("note-via", client = client))
-            .size(sizes.time())
-            .wrapping(Wrapping::None)
-            .class(cosmic::theme::Text::Color(Color { a: NOTE_ACTION_DIM, ..on_background }))
-    });
+    // After the name, smaller than it: the line is no taller for it, and
+    // it is what is cut first when the two don't fit.
+    let via = note.client.as_ref().map(|client| via(note, client, context));
     let who = widget::Row::new()
         .push(opening_profile(text(name).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None), note.author))
         .push_maybe(via)
@@ -1351,10 +1409,10 @@ mod tests {
     use crate::nostr::bookmarks::Bookmarks;
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
     use crate::nostr::engagement::{Did, Doer, Engagement, Left, Reaction};
-    use crate::nostr::models::Note;
+    use crate::nostr::models::{Client, HandlerAddress, Note, Profile};
     use crate::nostr::outbox::Whereabouts;
     use crate::previews::{LinkPreview, Linked, PreviewStore};
-    use crate::state::{EmojiPicker, Expanded, ReactionMenu, RepostMenu, WhoMenu};
+    use crate::state::{EmojiPicker, Expanded, HandlerSaid, ReactionMenu, RepostMenu, ViaMenu, WhoMenu};
     use crate::video::{Playback, Videos};
     use crate::views::components::{LIST_MAX_WIDTH, link_preview_height, shown_size, sound_height, video_height};
     use cosmic::iced::core::widget::Tree;
@@ -1503,6 +1561,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded,
             marked: None,
@@ -1579,6 +1638,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -1602,14 +1662,20 @@ mod tests {
         let plain = note("gm");
         // A short name, and one too long for the line with the longest
         // there may be: it is cut, and wraps nowhere.
-        for client in ["jumble", &"W".repeat(33)] {
-            let named = Note { client: Some(client.to_string()), ..plain.clone() };
+        let address = HandlerAddress { author: Keys::generate().public_key(), identifier: "app".to_string(), relay: None };
+        // Named and no more, or with where it says what it is, which makes
+        // the name something to press.
+        let clients = ["jumble".to_string(), "W".repeat(33)]
+            .into_iter()
+            .flat_map(|name| [None, Some(address.clone())].map(|handler| Client { name: name.clone(), handler }));
+        for client in clients {
+            let named = Note { client: Some(client.clone()), ..plain.clone() };
             for (size, width) in [(10, WIDTH), (13, WIDTH), (24, WIDTH), (13, 200.0)] {
                 let (with, without) = (
                     measured_height_with(&named, &no_images(), size, width),
                     measured_height_with(&plain, &no_images(), size, width),
                 );
-                assert!((with - without).abs() < 0.01, "{with} with {client}, {without} without, at size {size} in {width}");
+                assert!((with - without).abs() < 0.01, "{with} with {client:?}, {without} without, at size {size} in {width}");
                 let sizes = RowSizes::new(size);
                 assert!(
                     (estimated_note_height(&named, sizes, width, false) - estimated_note_height(&plain, sizes, width, false))
@@ -1617,6 +1683,44 @@ mod tests {
                         < 0.01
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_press_on_the_via_of_a_note_asks_what_its_client_says_of_itself() {
+        let address = HandlerAddress { author: Keys::generate().public_key(), identifier: "app".to_string(), relay: None };
+        let named = |handler: Option<HandlerAddress>| Note {
+            client: Some(Client { name: "Some client or other".to_string(), handler }),
+            ..note("gm")
+        };
+        // Down the row at each of a few places along its first line, past
+        // the picture and the name: whether that asks for it.
+        let asked = |note: &Note, via: Option<&ViaMenu>| -> Vec<Message> {
+            (120..400)
+                .step_by(20)
+                .flat_map(|x| pressed_down_showing(note, None, via, mouse::Button::Left, x as f32))
+                .filter(|message| matches!(message, Message::ShowVia(..) | Message::CloseVia))
+                .collect()
+        };
+
+        let pointing = named(Some(address.clone()));
+        let came = asked(&pointing, None);
+        assert!(!came.is_empty(), "the via of a client that says where it says what it is can be pressed");
+        for message in came {
+            assert!(matches!(message, Message::ShowVia(id, at) if id == pointing.id && at == address));
+        }
+        // One that only gives its name has nothing to press.
+        assert_eq!(asked(&named(None), None).len(), 0);
+
+        // With it on show, in each of its states, it lays out, and a
+        // press beside it, on the row, puts it away.
+        let told = Profile::from_content(
+            r#"{"name":"Some client","about":"What it is, at some length.","picture":"https://example.com/icon.png","website":"https://example.com"}"#,
+        );
+        for said in [HandlerSaid::Asking, HandlerSaid::Nowhere, HandlerSaid::Found(Box::new(told))] {
+            let menu = ViaMenu { note: pointing.id, address: address.clone(), said };
+            let beside = pressed_down_showing(&pointing, None, Some(&menu), mouse::Button::Left, WIDTH - 4.0);
+            assert!(beside.iter().any(|message| matches!(message, Message::CloseVia)), "{:?}: {beside:?}", menu.said);
         }
     }
 
@@ -1756,6 +1860,7 @@ mod tests {
             can_publish: true,
             repost_menu: menu_open.then_some(RepostMenu::of(note.id)),
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2067,6 +2172,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2207,6 +2313,18 @@ mod tests {
     /// What comes of pressing `button` at each of a column of points `x`
     /// across the row of `note`, top to bottom, with `who` on show.
     fn pressed_down(note: &Note, who: Option<&WhoMenu>, button: mouse::Button, x: f32) -> Vec<Message> {
+        pressed_down_showing(note, who, None, button, x)
+    }
+
+    /// As [`pressed_down`], with what a client says of itself, `via`, on
+    /// show.
+    fn pressed_down_showing(
+        note: &Note,
+        who: Option<&WhoMenu>,
+        via: Option<&ViaMenu>,
+        button: mouse::Button,
+        x: f32,
+    ) -> Vec<Message> {
         let (profiles, images, previews) = (HashMap::new(), no_images(), no_previews());
         let (engagement, seen_on) = (HashMap::new(), HashMap::new());
         let (videos, expanded) = (Videos::default(), Expanded::default());
@@ -2222,6 +2340,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who,
+            via,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2381,6 +2500,7 @@ mod tests {
                 can_publish: true,
                 repost_menu: None,
                 who: None,
+                via: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -2449,6 +2569,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2646,6 +2767,7 @@ mod tests {
                 can_publish: true,
                 repost_menu: None,
                 who: None,
+                via: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -2701,6 +2823,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting { menu, suggested: &suggested },
             expanded: &expanded,
             marked: None,
@@ -2777,6 +2900,7 @@ mod tests {
                 can_publish: true,
                 repost_menu: menu_open.then_some(RepostMenu::of(said.id)),
                 who: None,
+                via: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -2836,6 +2960,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2915,6 +3040,7 @@ mod tests {
                 can_publish: true,
                 repost_menu: None,
                 who: None,
+                via: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -3064,6 +3190,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -3142,6 +3269,7 @@ mod tests {
             can_publish: true,
             repost_menu: None,
             who: None,
+            via: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
