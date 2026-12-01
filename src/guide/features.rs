@@ -284,7 +284,9 @@
 //! whether what is published names the client,
 //! for how long other people's notes are kept on this machine (a week, a
 //! month, three months, a year, or for good), and how much is written to
-//! the journal.
+//! the journal. Over them is the logo, with the version that is running,
+//! which is what a report of something wrong is to say; under them, a
+//! link to where the source is, which opens in the browser.
 //!
 //! Where: [`crate::handlers::settings`], [`crate::config`].
 //!

@@ -39,7 +39,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to.
 - **Profiles** — picture, banner, bio, website, Lightning address, a verified NIP-05 name, and their notes.
 - **Following** — Follow and Unfollow, on a profile and among the people a search found; your contact list is never overwritten if it could not be loaded first.
-- **Settings** — the size of notes' text, whether the popup stays open when you click elsewhere, whether your notes say they were written with Avestruz (a `client` tag, NIP-89; off by default), how long other people's notes are kept, how much is logged, and signing out.
+- **Settings** — the size of notes' text, whether the popup stays open when you click elsewhere, whether your notes say they were written with Avestruz (a `client` tag, NIP-89; off by default), how long other people's notes are kept, how much is logged, and signing out; with the version that is running and a link to the source.
 - **Your relays** — a page for the outbox, inbox, direct-message, search, indexer, trusted and blocked relays (NIP-65, NIP-51), with what each relay says of itself (NIP-11).
 - **Local store** — every event fetched from relays is kept in one local database, which is what lists are read from first; other people's notes are deleted from it after a month, or after the time you set.
 - **Built-in relay** — a relay inside Avestruz, over that same store, that nothing else can connect to; your drafts are saved through it, encrypted (NIP-37).

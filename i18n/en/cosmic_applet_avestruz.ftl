@@ -124,6 +124,7 @@ profile-follow-unreachable = no relay could be reached
 # Settings
 settings-title = Settings
 settings-back = Back (h)
+settings-version = Version { $version }
 settings-account = Account
 settings-text-size = Text size
 settings-text-size-description = How large notes are set.

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 
-//! The settings view for Avestruz: who is signed in, signing out, how large
-//! notes are set, how long they are kept, and how much is logged.
+//! The settings view for Avestruz: under its logo and version, who is
+//! signed in, signing out, how large notes are set, how long they are
+//! kept, and how much is logged; and at the end, where the source is.
 
 use cosmic::Element;
-use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Alignment, Length};
+use cosmic::iced::widget::text::{Span, Wrapping};
+use cosmic::iced::widget::{rich_text, span};
+use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::{self, button, container, text};
 
 use crate::config::{KEEP_DAYS_CHOICES, LogLevel, NOTE_TEXT_SIZE_MAX, NOTE_TEXT_SIZE_MIN};
@@ -14,10 +16,48 @@ use crate::messages::Message;
 use crate::nostr::account::Account;
 use crate::nostr::models::{display_name, short_npub};
 use crate::state::AppModel;
-use crate::views::components::avatar;
+use crate::views::components::{app_icon, avatar};
 
 /// How wide the account's picture is in the settings: as in a note's row.
 const ACCOUNT_AVATAR_SIZE: f32 = 36.0;
+
+/// How large the logo is over the settings: large enough to be looked at,
+/// and no banner.
+const LOGO_SIZE: u16 = 96;
+
+/// Where the source is: the repository `Cargo.toml` names.
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+
+/// The version this was built as: what a report of something wrong is to
+/// say.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How the address of the repository shows: without `https://`, which
+/// tells nobody anything.
+fn repository_label() -> &'static str {
+    REPOSITORY.strip_prefix("https://").unwrap_or(REPOSITORY)
+}
+
+/// Over the settings: the logo, what it is the logo of, and which version
+/// this is.
+fn settings_about<'a>() -> Element<'a, Message> {
+    widget::Column::new()
+        .push(widget::icon::icon(app_icon()).size(LOGO_SIZE))
+        .push(text(fl!("app-name")).size(18).font(cosmic::font::bold()))
+        .push(text(fl!("settings-version", version = VERSION)).size(11))
+        .spacing(4)
+        .align_x(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+}
+
+/// Under the settings: where the source is, which opens in the browser.
+fn settings_source<'a>() -> Element<'a, Message> {
+    let accent: Color = cosmic::theme::active().cosmic().accent_text_color().into();
+    let spans: Vec<Span<'a, String>> = vec![span(repository_label()).color(accent).underline(true).link(REPOSITORY.to_string())];
+    let link = rich_text(spans).size(12).wrapping(Wrapping::WordOrGlyph).on_link_click(Message::OpenUrl);
+    container(link).center_x(Length::Fill).into()
+}
 
 impl AppModel {
     /// The line above the settings: the way back, and what this is.
@@ -156,12 +196,14 @@ impl AppModel {
             account = account.push(self.view_settings_account(signed_in));
         }
         let body = widget::Column::new()
+            .push(settings_about())
             .push(account)
             .push(self.view_settings_text_size())
             .push(self.view_settings_keep_open())
             .push(self.view_settings_name_client())
             .push(self.view_settings_keeping())
             .push(self.view_settings_logging())
+            .push(settings_source())
             .spacing(16);
 
         // In a scroller: on a small screen there is more of it than room.
@@ -170,5 +212,20 @@ impl AppModel {
             .push(widget::divider::horizontal::default())
             .push(widget::scrollable(container(body).padding([8, 12]).width(Length::Fill)))
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REPOSITORY, VERSION, repository_label};
+
+    #[test]
+    fn the_link_under_the_settings_is_to_the_repository() {
+        // What `Cargo.toml` names, which is where the source is, and how
+        // it shows.
+        assert_eq!(REPOSITORY, "https://github.com/glima/avestruz");
+        assert_eq!(repository_label(), "github.com/glima/avestruz");
+        // The version is the crate's: digits and dots.
+        assert!(VERSION.split('.').count() == 3 && VERSION.split('.').all(|part| part.parse::<u32>().is_ok()), "{VERSION}");
     }
 }
