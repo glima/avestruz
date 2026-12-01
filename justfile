@@ -521,5 +521,23 @@ handler *relays:
     fi
     said="$(python3 -c 'import json; print(json.dumps(json.load(open("resources/handler.json")), separators=(",", ":"), ensure_ascii=False))')"
     # Publishing it again replaces what is out there: it is kept by its address.
-    nak event --kind 31990 -d "$identifier" --tag k=1 --tag k=1111 --content "$said" --outbox {{ relays }} </dev/null
-    echo "Published as $address"
+    # What nak says of each relay, as it goes, is on the terminal; the event is kept.
+    event="$(nak event --kind 31990 -d "$identifier" --tag k=1 --tag k=1111 --content "$said" --outbox {{ relays }} </dev/null | grep '^{' | tail -n 1)"
+    id="$(printf '%s' "$event" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')"
+    # A relay that was sent it need not have kept it, and one that was not
+    # reached was sent nothing: each relay asked for by name is asked for
+    # it back, and it is not said to be published where it is not.
+    without=()
+    for relay in {{ relays }}; do
+        if timeout 30 nak req -i "$id" "$relay" 2>/dev/null </dev/null | grep -q "\"id\":\"$id\""; then
+            echo "$relay: has it"
+        else
+            echo "$relay: does NOT have it"
+            without+=("$relay")
+        fi
+    done
+    if (( ${#without[@]} )); then
+        echo "Signed as $address ($id), and not on: ${without[*]}. What nak said above of each is why." >&2
+        exit 1
+    fi
+    echo "Published as $address ($id): where nak said so above."
