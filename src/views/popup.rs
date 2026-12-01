@@ -6,17 +6,95 @@
 //! an error banner when something went wrong.
 
 use cosmic::Element;
+use cosmic::iced::core::Renderer as _;
+use cosmic::iced::core::renderer::{self, Quad};
+use cosmic::iced::core::widget::tree::Tree;
+use cosmic::iced::core::{Layout, Rectangle, Size, Widget, layout, mouse};
+use cosmic::iced::widget::Stack;
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::window::Id;
-use cosmic::iced::{Alignment, Length, Limits};
+use cosmic::iced::{Alignment, Border, Color, Length, Limits};
 use cosmic::widget::{self, button, container, text};
 use nostr_sdk::prelude::EventId;
 
 use crate::fl;
 use crate::helpers::{truncate_chars, unix_now};
 use crate::messages::Message;
-use crate::state::{AppModel, BookmarkState, Expanded, Page, ViewState};
+use crate::state::{AppModel, BookmarkState, Expanded, Page, PopupKeyboard, ViewState};
 use crate::views::components::{Bookmarking, POPUP_MAX_WIDTH, POPUP_MIN_WIDTH, Reacting, RowContext, RowSizes};
+
+/// How thick the outline is that says the popup has the keyboard: as
+/// thick as the popup's own, which it is drawn over.
+const KEYBOARD_HINT_WIDTH: f32 = 1.0;
+
+/// The outline round the popup that says it has the keyboard, in the
+/// colour of the one the desktop draws round the window that has it (see
+/// [`hint_color`]). The popup is no window, and gets none from the
+/// desktop.
+///
+/// It follows the popup's own outline, corners and all. It is laid over
+/// what the popup shows (see [`under_keyboard_hint`]), and without the
+/// keyboard it is there all the same, drawing nothing: nothing in the
+/// popup is laid out again when the keyboard comes and goes.
+struct KeyboardHint {
+    /// Whether the popup has the keyboard.
+    has: bool,
+    /// How round the popup's corners are.
+    radius: [f32; 4],
+}
+
+impl KeyboardHint {
+    fn new(has: bool) -> Self {
+        Self { has, radius: cosmic::theme::active().cosmic().corner_radii.radius_m }
+    }
+}
+
+impl Widget<Message, cosmic::Theme, cosmic::Renderer> for KeyboardHint {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    /// As large as what it is laid over: that is all the room it is given.
+    fn layout(&mut self, _tree: &mut Tree, _renderer: &cosmic::Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fill)
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut cosmic::Renderer,
+        theme: &cosmic::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        if !self.has {
+            return;
+        }
+        let cosmic = theme.cosmic();
+        let color = hint_color(cosmic.window_hint.map(Color::from), cosmic.accent_color().into());
+        let border = Border { color, width: KEYBOARD_HINT_WIDTH, radius: self.radius.into() };
+        renderer.fill_quad(Quad { bounds: layout.bounds(), border, ..Quad::default() }, Color::TRANSPARENT);
+    }
+}
+
+/// The colour of the outline that says the popup has the keyboard: the
+/// one the desktop draws its own in, round the window that has it. That
+/// is the colour chosen for the window hint (`chosen`), if one was, and
+/// the theme's `accent` otherwise.
+fn hint_color(chosen: Option<Color>, accent: Color) -> Color {
+    chosen.unwrap_or(accent)
+}
+
+/// `content`, which is what the popup shows, with the outline that says
+/// whether the popup has the keyboard over its edges (see
+/// [`KeyboardHint`]). As large as `content` is and asking for room as it
+/// does: the outline is over it, and nothing is where it was not.
+fn under_keyboard_hint<'a>(content: Element<'a, Message>, has: bool) -> Element<'a, Message> {
+    let size = content.as_widget().size();
+    Stack::new().width(size.width).height(size.height).push(content).push(Element::new(KeyboardHint::new(has))).into()
+}
 
 /// How much of an error the banner shows. Errors from the network can run
 /// long; the whole of it is in the log.
@@ -130,9 +208,12 @@ impl AppModel {
     pub fn view_popup(&self, _id: Id) -> Element<'_, Message> {
         // A video plays while the rows built for this show it.
         self.videos.viewing();
+        // Only a popup that is kept open is ever open without the
+        // keyboard: only there is there something to say.
+        let has_keyboard = self.config.keep_open && self.popup_keyboard == PopupKeyboard::Has;
         self.core
             .applet
-            .popup_container(self.view_content())
+            .popup_container(under_keyboard_hint(self.view_content(), has_keyboard))
             .limits(
                 Limits::NONE
                     .min_width(POPUP_MIN_WIDTH)
@@ -141,5 +222,49 @@ impl AppModel {
                     .max_height(self.popup_max_height()),
             )
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hint_color, under_keyboard_hint};
+    use crate::messages::Message;
+    use cosmic::Element;
+    use cosmic::iced::advanced::layout;
+    use cosmic::iced::advanced::widget::Tree;
+    use cosmic::iced::{Color, Length, Size};
+    use cosmic::widget::{self, container, text};
+
+    /// How large `element` lays out in a popup's room.
+    fn laid_out(mut element: Element<'_, Message>) -> Size {
+        let renderer = crate::views::components::testing::renderer();
+        let mut tree = Tree::new(element.as_widget());
+        let limits = layout::Limits::new(Size::ZERO, Size::new(614.0, 900.0));
+        element.as_widget_mut().layout(&mut tree, &renderer, &limits).size()
+    }
+
+    #[test]
+    fn the_outline_is_in_the_colour_chosen_for_the_window_hint_or_the_accent() {
+        let (accent, chosen) = (Color::from_rgb(0.2, 0.8, 0.4), Color::from_rgb(0.9, 0.1, 0.5));
+        assert_eq!(hint_color(None, accent), accent);
+        assert_eq!(hint_color(Some(chosen), accent), chosen);
+    }
+
+    #[test]
+    fn the_outline_that_says_the_popup_has_the_keyboard_takes_no_room() {
+        // A view as tall as what it shows, and one that takes the room
+        // there is: a list.
+        let short = || -> Element<'_, Message> { widget::Column::new().push(text("a view with little in it")).into() };
+        let tall = || -> Element<'_, Message> { container(text("a list")).width(Length::Fill).height(Length::Fill).into() };
+        for view in [short as fn() -> Element<'static, Message>, tall] {
+            let alone = laid_out(view());
+            assert_eq!(view().as_widget().size(), under_keyboard_hint(view(), true).as_widget().size());
+            // With the keyboard and without, it is where it was.
+            for has in [false, true] {
+                assert_eq!(laid_out(under_keyboard_hint(view(), has)), alone, "with the keyboard: {has}");
+            }
+        }
+        assert_eq!(laid_out(tall()), Size::new(614.0, 900.0));
+        assert!(laid_out(short()).height < 40.0);
     }
 }

@@ -73,6 +73,11 @@
 //! without the keyboard, gives it the keyboard back and leaves it open;
 //! pressed again, it closes it
 //! ([`handle_shortcut_pressed`](crate::state::AppModel::handle_shortcut_pressed)).
+//! While it has the keyboard, a popup that is kept open has an outline,
+//! as the window that has the keyboard has: it is no window, and the
+//! desktop draws it none. It is in the colour of the desktop's own: the
+//! one chosen for the window hint, or the accent if none was. The outline
+//! is over what the popup shows and takes no room.
 //! It is off unless turned on.
 //!
 //! Where: [`crate::handlers::navigation`], [`crate::button`], [`crate::screen`].
