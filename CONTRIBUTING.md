@@ -20,6 +20,10 @@ Changes come as pull requests against `main`, one concern each. The
 maintainer reviews them, and CI has to pass. For anything large, open an
 issue first: it is cheaper to agree on the direction before the code.
 
+A pull request lands by being rebased onto `main`: its commits go in as
+they are, in a straight line. Squashing and merge commits are turned off,
+since the release notes are written from each commit's own message.
+
 ## Tests
 
 New behaviour comes with tests, in the same change: unit tests beside the
