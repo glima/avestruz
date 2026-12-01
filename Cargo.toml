@@ -45,7 +45,7 @@ keyring = { version = "3", features = ["sync-secret-service"] }
 dirs = "7"
 # The local date and time: what a picture of the popup is called after,
 # and what a log line starts with.
-jiff = "0.2"
+jiff = "1.0"
 
 # Opening a note's links in the system browser
 open = "5"
