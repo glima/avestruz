@@ -45,7 +45,7 @@ use crate::images::SCALE_UNKNOWN;
 use crate::links::{self, OpenError};
 use crate::messages::Message;
 use crate::screen::{self, Screen};
-use crate::state::{AppModel, BookmarksPage, Expanded, Page, ProfileState, SearchPage, ThreadState, ViewState};
+use crate::state::{AppModel, BookmarksPage, Expanded, Page, PopupKeyboard, ProfileState, SearchPage, ThreadState, ViewState};
 use crate::views::components::{
     LIST_SCROLL_ID, POPUP_MAX_HEIGHT_UNMEASURED, POPUP_MAX_WIDTH, POPUP_MIN_HEIGHT, POPUP_MIN_WIDTH, RowHeights,
 };
@@ -197,6 +197,40 @@ fn keyboard_of(keep_open: bool) -> KeyboardInteractivity {
     if keep_open { KeyboardInteractivity::OnDemand } else { KeyboardInteractivity::Exclusive }
 }
 
+/// How long the popup asks for the keyboard as a popup of the panel's
+/// does, to be given it back (see [`AppModel::handle_shortcut_pressed`]):
+/// while it asks so no other window can be typed in, so it stops asking
+/// whether it was given it or not. The compositor answers within a frame
+/// or two when it answers.
+const REFOCUS_WITHIN: Duration = Duration::from_millis(500);
+
+/// What a press of the key that opens the popup does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortcut {
+    /// What the button in the panel does: open the popup, or close it.
+    Toggle,
+    /// Give the popup, which is open, the keyboard back.
+    Refocus,
+    /// Nothing: the popup is asking for the keyboard already.
+    Nothing,
+}
+
+/// What a press of the key that opens the popup does, with the popup
+/// `open` or not, kept open by the settings or not (`keep_open`), and the
+/// keyboard where `keyboard` says.
+///
+/// A popup that is kept open may be open without the keyboard, behind
+/// what is being typed in: the key then brings the keyboard back to it,
+/// and only closes it when it has it. One that is not kept open has the
+/// keyboard for as long as it is open, and the key closes it.
+fn shortcut_does(open: bool, keep_open: bool, keyboard: PopupKeyboard) -> Shortcut {
+    match (open && keep_open, keyboard) {
+        (true, PopupKeyboard::Without) => Shortcut::Refocus,
+        (true, PopupKeyboard::Reclaiming(_)) => Shortcut::Nothing,
+        (true, PopupKeyboard::Has) | (false, _) => Shortcut::Toggle,
+    }
+}
+
 /// Whether the surface `unfocused`, having lost the keyboard, is to be
 /// closed for it: if it is the `popup` that is open, and the settings do
 /// not say to keep it open (`keep_open`).
@@ -293,6 +327,8 @@ impl AppModel {
         }
         let new_id = Id::unique();
         self.popup.replace(new_id);
+        // Until the compositor says it has it.
+        self.popup_keyboard = PopupKeyboard::Without;
         // Where the keyboard is shows from the first, where the list is.
         self.mark_where_the_view_is(true);
         let anchor = popup_anchor(self.core.applet.anchor, panel_wing());
@@ -339,12 +375,75 @@ impl AppModel {
     /// clicked again, and goes when it is told to: by Escape, by the
     /// button in the panel, or by the key that opens it.
     pub fn handle_popup_unfocused(&mut self, id: Id) -> Task<cosmic::Action<Message>> {
+        // Asking for it back is not undone by being told it is gone.
+        if self.popup == Some(id) && self.popup_keyboard == PopupKeyboard::Has {
+            self.popup_keyboard = PopupKeyboard::Without;
+        }
         if !closes_unfocused(self.popup, id, self.config.keep_open) {
             return Task::none();
         }
         self.popup = None;
         self.popup_unfocused_at = Some(Instant::now());
         Task::batch([destroy_layer_surface(id), self.popup_left()])
+    }
+
+    /// The popup has the keyboard: it opened, it was clicked, or it asked
+    /// for it back. If it asked, it stops asking as a popup of the
+    /// panel's does, and asks again as the settings say (see
+    /// [`keyboard_of`]): it keeps the keyboard it has, and gives it up to
+    /// whatever is clicked next.
+    pub fn handle_popup_focused(&mut self, id: Id) -> Task<cosmic::Action<Message>> {
+        if self.popup != Some(id) {
+            return Task::none();
+        }
+        let asked = matches!(self.popup_keyboard, PopupKeyboard::Reclaiming(_));
+        self.popup_keyboard = PopupKeyboard::Has;
+        if asked {
+            tracing::debug!("the popup was given the keyboard back");
+            set_keyboard_interactivity(id, keyboard_of(self.config.keep_open))
+        } else {
+            Task::none()
+        }
+    }
+
+    /// The popup `id`, which asked for the keyboard back at `since`, has
+    /// had [`REFOCUS_WITHIN`] to be given it. If it was not, it stops
+    /// asking all the same: other windows are typed in again, and the
+    /// popup is where it was, open and without the keyboard.
+    pub fn handle_popup_refocus_over(&mut self, id: Id, since: Instant) -> Task<cosmic::Action<Message>> {
+        if self.popup != Some(id) || self.popup_keyboard != PopupKeyboard::Reclaiming(since) {
+            return Task::none();
+        }
+        tracing::warn!("the popup asked for the keyboard back and was not given it within {REFOCUS_WITHIN:?}");
+        self.popup_keyboard = PopupKeyboard::Without;
+        set_keyboard_interactivity(id, keyboard_of(self.config.keep_open))
+    }
+
+    /// The key of the desktop's that opens the popup was pressed (see
+    /// [`shortcut_does`]): it opens the popup, closes it, or, if the
+    /// popup is kept open and is open without the keyboard, gives it the
+    /// keyboard back.
+    ///
+    /// A surface of the panel's layer cannot ask to be given the keyboard.
+    /// What it can do is ask for the keyboard as a popup of the panel's
+    /// does, which no other window can take from it, and which the
+    /// compositor answers by giving it the keyboard. So the popup asks
+    /// that, and asks as before the moment it has the keyboard
+    /// ([`Self::handle_popup_focused`]), or after [`REFOCUS_WITHIN`] if it
+    /// was not given it ([`Self::handle_popup_refocus_over`]).
+    pub fn handle_shortcut_pressed(&mut self) -> Task<cosmic::Action<Message>> {
+        match (shortcut_does(self.popup.is_some(), self.config.keep_open, self.popup_keyboard), self.popup) {
+            (Shortcut::Refocus, Some(popup)) => {
+                let since = Instant::now();
+                self.popup_keyboard = PopupKeyboard::Reclaiming(since);
+                let over = Task::perform(tokio::time::sleep(REFOCUS_WITHIN), move |()| {
+                    cosmic::Action::App(Message::PopupRefocusOver(popup, since))
+                });
+                Task::batch([set_keyboard_interactivity(popup, KeyboardInteractivity::Exclusive), over])
+            }
+            (Shortcut::Nothing, _) => Task::none(),
+            (Shortcut::Toggle | Shortcut::Refocus, _) => self.handle_toggle_popup(),
+        }
     }
 
     /// Whether the popup is kept open was chosen in the settings: keep
@@ -357,6 +456,11 @@ impl AppModel {
         }
         self.config.keep_open = keep;
         self.save_config("whether the popup is kept open");
+        // Chosen in the popup, which has the keyboard for that; and if it
+        // was asking for it back, this is what it asks from now on.
+        if self.popup.is_some() {
+            self.popup_keyboard = PopupKeyboard::Has;
+        }
         match self.popup {
             Some(popup) => set_keyboard_interactivity(popup, keyboard_of(keep)),
             None => Task::none(),
@@ -399,6 +503,9 @@ impl AppModel {
     /// menu left open is not there to be found when the popup opens again;
     /// and a video that played is held where it was.
     fn popup_left(&mut self) -> Task<cosmic::Action<Message>> {
+        if self.popup.is_none() {
+            self.popup_keyboard = PopupKeyboard::Without;
+        }
         self.repost_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
@@ -585,11 +692,34 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Wing, closes_unfocused, keyboard_of, max_height_on, popup_anchor, wing_of};
+    use super::{Shortcut, Wing, closes_unfocused, keyboard_of, max_height_on, popup_anchor, shortcut_does, wing_of};
     use crate::config::Config;
+    use crate::state::PopupKeyboard;
     use cosmic::applet::cosmic_panel_config::PanelAnchor;
     use cosmic::iced::platform_specific::shell::commands::layer_surface::{Anchor, KeyboardInteractivity};
     use cosmic::iced::window::Id;
+
+    #[test]
+    fn the_key_gives_a_popup_that_is_kept_open_the_keyboard_back_before_it_closes_it() {
+        let asking = PopupKeyboard::Reclaiming(std::time::Instant::now());
+        // Kept open, and open behind what is being typed in: the key
+        // brings the keyboard back, and closes it only once it has it.
+        assert_eq!(shortcut_does(true, true, PopupKeyboard::Without), Shortcut::Refocus);
+        assert_eq!(shortcut_does(true, true, PopupKeyboard::Has), Shortcut::Toggle);
+        // Asked already: a second press before the answer asks nothing more.
+        assert_eq!(shortcut_does(true, true, asking), Shortcut::Nothing);
+        // Not kept open, it has the keyboard for as long as it is open,
+        // whatever was heard of that: the key closes it, as it did.
+        for keyboard in [PopupKeyboard::Without, PopupKeyboard::Has, asking] {
+            assert_eq!(shortcut_does(true, false, keyboard), Shortcut::Toggle);
+            // And closed, the key opens it, either way.
+            for keep_open in [false, true] {
+                assert_eq!(shortcut_does(false, keep_open, keyboard), Shortcut::Toggle);
+            }
+        }
+        // A popup that has just opened is without it until told otherwise.
+        assert_eq!(PopupKeyboard::default(), PopupKeyboard::Without);
+    }
 
     #[test]
     fn a_popup_that_is_kept_open_stays_when_something_else_is_clicked() {

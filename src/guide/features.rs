@@ -69,7 +69,11 @@
 //! and without the keyboard until it is clicked again, so that the keys
 //! go to whatever is being worked in. It then closes only when told to:
 //! by Escape while it has the keyboard, by its button in the panel, or by
-//! the key that opens it. It is off unless turned on.
+//! the key that opens it. That key, pressed while the popup is open
+//! without the keyboard, gives it the keyboard back and leaves it open;
+//! pressed again, it closes it
+//! ([`handle_shortcut_pressed`](crate::state::AppModel::handle_shortcut_pressed)).
+//! It is off unless turned on.
 //!
 //! Where: [`crate::handlers::navigation`], [`crate::button`], [`crate::screen`].
 //!
@@ -153,7 +157,9 @@
 //! # Global shortcut
 //!
 //! `cosmic-applet-avestruz --toggle` opens the
-//! popup, or closes it, as a press of the panel button does: it says so
+//! popup, or closes it, as a press of the panel button does, but for a
+//! popup that is kept open and is behind what is being typed in, which it
+//! brings the keyboard back to: it says so
 //! to the client that is running, at a socket in the session's runtime
 //! directory, and leaves. Bound to a key in COSMIC's Settings, under
 //! Keyboard, Shortcuts, Custom shortcuts, that key opens Avestruz from

@@ -63,7 +63,7 @@ use crate::video::Videos;
 pub use crate::messages::Message;
 use crate::nostr::notifications::Tab;
 pub use crate::state::{AppModel, BookmarkState, FeedState, LoginProgress, MediaState, RelaysState, ViewState};
-use crate::state::{NotificationsState, REACTIONS_OFFERED, Step};
+use crate::state::{NotificationsState, PopupKeyboard, REACTIONS_OFFERED, Step};
 
 /// The name the panel, the settings and the keyring know Avestruz by.
 pub const APP_ID: &str = "io.github.cosmic-applet-avestruz";
@@ -206,6 +206,7 @@ impl cosmic::Application for AppModel {
             popup: None,
             keeper: Id::unique(),
             popup_unfocused_at: None,
+            popup_keyboard: PopupKeyboard::default(),
             unread_told: false,
             view_state,
             screen: None,
@@ -402,6 +403,11 @@ impl cosmic::Application for AppModel {
                     _,
                     id,
                 ))) => Some(Message::PopupUnfocused(id)),
+                cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Layer(
+                    LayerEvent::Focused,
+                    _,
+                    id,
+                ))) => Some(Message::PopupFocused(id)),
                 _ => None,
             }),
         ])
@@ -482,6 +488,9 @@ impl AppModel {
             Message::Backspace { held } => self.handle_backspace(held),
             Message::PopupClosed(id) => self.handle_popup_closed(id),
             Message::PopupUnfocused(id) => self.handle_popup_unfocused(id),
+            Message::PopupFocused(id) => self.handle_popup_focused(id),
+            Message::PopupRefocusOver(id, since) => self.handle_popup_refocus_over(id, since),
+            Message::ShortcutPressed => self.handle_shortcut_pressed(),
             Message::ButtonGone => cosmic::iced::exit(),
             Message::ScreenMeasured(screen) => {
                 self.handle_screen_measured(screen);
@@ -874,9 +883,12 @@ impl AppModel {
 }
 
 /// What is said to the window from outside, as messages: a keyboard
-/// shortcut of the desktop's toggles the popup as the button does.
+/// shortcut of the desktop's was pressed. Its own message, and not the
+/// button's: a popup that is kept open is given the keyboard back by the
+/// key, and closed by the button (see
+/// [`AppModel::handle_shortcut_pressed`]).
 fn from_outside() -> impl cosmic::iced::futures::Stream<Item = Message> {
-    button::from_outside(button::socket_path(), Message::TogglePopup)
+    button::from_outside(button::socket_path(), Message::ShortcutPressed)
 }
 
 /// What the button in the panel says, as messages.

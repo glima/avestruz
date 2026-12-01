@@ -30,6 +30,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use cosmic::iced::core::window::Screenshot;
 use cosmic::iced::window::Id;
@@ -102,6 +103,8 @@ pub enum Message {
     // Popup management
     /// Toggle the popup window visibility
     TogglePopup,
+    /// The key of the desktop's that opens the popup was pressed: open it, close it, or give it the keyboard back
+    ShortcutPressed,
     /// `j`, `k` or Home was pressed where no text is being typed: on to the next note of the feed, back to the one before, or to its very top
     StepNote(Step),
     /// `l` or Enter was pressed where no widget had a use for it: open the row the keyboard is at
@@ -145,6 +148,10 @@ pub enum Message {
     PopupClosed(Id),
     /// The popup lost the keyboard: something outside it was clicked
     PopupUnfocused(Id),
+    /// The popup has the keyboard: it opened, was clicked, or asked for it back
+    PopupFocused(Id),
+    /// The popup, which asked for the keyboard back at this moment, has had long enough to be given it
+    PopupRefocusOver(Id, Instant),
     /// The button in the panel is gone: there is nothing left to open the popup with
     ButtonGone,
     /// The screen the popup opens on: how tall it is, and how many of its pixels a point is, if that could be found out

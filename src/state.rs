@@ -794,6 +794,20 @@ pub struct WhoMenu {
     pub people: Option<Vec<Doer>>,
 }
 
+/// Whether the popup has the keyboard, as far as the compositor has said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PopupKeyboard {
+    /// It doesn't: another window has it, or it has just opened and was
+    /// not given it yet.
+    #[default]
+    Without,
+    /// It does.
+    Has,
+    /// It doesn't, and is asking for it back, since then: the key that
+    /// opens the popup was pressed while it was open without it.
+    Reclaiming(Instant),
+}
+
 /// What the client a note was written with says of itself, on show under
 /// the "via" of the note's first line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -942,6 +956,10 @@ pub struct AppModel {
     /// clicked: a press of the panel button is such a click, and is heard
     /// of a moment later.
     pub popup_unfocused_at: Option<Instant>,
+    /// Whether the popup that is open has the keyboard. It always does
+    /// unless the settings keep it open, when it gives the keyboard up to
+    /// whatever else is clicked (see [`crate::handlers::navigation`]).
+    pub popup_keyboard: PopupKeyboard,
     /// What the button in the panel was last told: whether there is
     /// something the account has not looked at.
     pub unread_told: bool,
