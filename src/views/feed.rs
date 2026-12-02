@@ -27,9 +27,10 @@ use crate::views::components::{
 };
 
 /// How close to its end, in pixels, a list of notes is scrolled before the
-/// next older page is fetched: about two popups' worth, so the page is
-/// usually there before the end is.
-pub(crate) const LOAD_OLDER_WITHIN: f32 = 1_000.0;
+/// next older page is fetched: about half a page of notes, so that the
+/// relays, which take a few seconds, have usually answered before the end
+/// is there. A list shorter than this asks for its next page at once.
+pub(crate) const LOAD_OLDER_WITHIN: f32 = 5_000.0;
 
 /// How wide each choice of which notes to show is, at the least: the two
 /// are as wide as each other, whatever their words.
