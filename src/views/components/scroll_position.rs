@@ -49,7 +49,6 @@ use cosmic::iced::core::widget::operation::scrollable::{AbsoluteOffset, scroll_t
 use cosmic::iced::core::widget::tree::{self, Tree};
 use cosmic::iced::core::widget::{Id, Operation};
 use cosmic::iced::core::{Clipboard, Element, Event, Layout, Length, Rectangle, Shell, Size, Vector, Widget};
-use cosmic::iced::widget::scrollable;
 use cosmic::widget::{self, container};
 
 use crate::messages::Message;
@@ -70,9 +69,14 @@ pub fn list_scroller<'a>(
     // Room on the right for the scrollbar, which is drawn over the content.
     // No `on_scroll`: a list itself says when its end is near, and why the
     // scrollable isn't asked is in the list's module docs.
-    let scroller = scrollable(container(content).width(Length::Fill).padding([0, LIST_PADDING_RIGHT, 0, LIST_PADDING_LEFT]))
-        .id(LIST_SCROLL_ID.clone())
-        .height(Length::Shrink);
+    //
+    // The toolkit's scroller, and not the bare one: its scrollbar stops
+    // short of both ends, which at the bottom of the popup is short of
+    // the round corner the bare one ran out over.
+    let scroller =
+        widget::scrollable(container(content).width(Length::Fill).padding([0, LIST_PADDING_RIGHT, 0, LIST_PADDING_LEFT]))
+            .id(LIST_SCROLL_ID.clone())
+            .height(Length::Shrink);
 
     Restoring::new(position, LIST_SCROLL_ID.clone(), scroller).into()
 }
@@ -331,6 +335,42 @@ mod tests {
     use cosmic::iced::core::widget::Tree;
     use cosmic::iced::core::{Element, Event, Layout, Point, Rectangle, Shell, Size, clipboard, layout, mouse, window};
     use std::cell::Cell;
+
+    #[test]
+    fn the_scrollbar_of_a_list_stops_short_of_its_ends() {
+        use cosmic::iced::Color;
+        use cosmic::iced::core::renderer::{Headless, Style};
+        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+
+        // A list longer than its room, at its top: drawn, and looked at
+        // down the middle of its scrollbar.
+        const SIDE: u32 = 200;
+        let mut renderer = crate::views::components::testing::renderer();
+        let position = Cell::new(0.0);
+        let rows = (0..60).map(|row| cosmic::widget::text(format!("row {row}")).into());
+        let list = super::list_scroller(&position, cosmic::widget::Column::with_children(rows));
+        let room: cosmic::Element<'_, crate::messages::Message> =
+            cosmic::widget::container(list).height(cosmic::iced::Length::Fixed(SIDE as f32)).into();
+        let mut interface = UserInterface::build(room, Size::new(SIDE as f32, SIDE as f32), Cache::default(), &mut renderer);
+        let theme = cosmic::Theme::dark();
+        let (on_background, background): (Color, Color) = (theme.cosmic().on_bg_color().into(), theme.cosmic().bg_color().into());
+        let style = Style { icon_color: on_background, text_color: on_background, scale_factor: 1.0 };
+        interface.draw(&mut renderer, &theme, &style, mouse::Cursor::Unavailable);
+        let drawn = renderer.screenshot(Size::new(SIDE, SIDE), 1.0, background);
+        let down_the_bar: Vec<&[u8]> = drawn.chunks_exact(4).skip(SIDE as usize - 4).step_by(SIDE as usize).collect();
+        // What is drawn where nothing is: beside the bar, in the room the
+        // list leaves it.
+        let nothing = drawn.chunks_exact(4).nth(SIDE as usize - 12).unwrap();
+
+        // Nothing of it for as far from either end as a round corner of
+        // the popup's reaches in from the side where the bar is; then the
+        // bar, with what is scrolled by at its top.
+        assert!(down_the_bar[..8].iter().all(|point| *point == nothing), "it starts at the very top");
+        assert!(down_the_bar[SIDE as usize - 8..].iter().all(|point| *point == nothing), "it runs to the very bottom");
+        assert_ne!(down_the_bar[12], nothing, "what is scrolled by");
+        assert_ne!(down_the_bar[SIDE as usize - 12], nothing, "the bar's own length");
+        assert_ne!(down_the_bar[12], down_the_bar[SIDE as usize - 12]);
+    }
 
     #[test]
     fn it_takes_no_room_and_keeps_how_far_the_scroller_is_scrolled() {
