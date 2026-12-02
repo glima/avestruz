@@ -41,6 +41,21 @@ fn bar(row: Rectangle) -> Rectangle {
     }
 }
 
+/// How far short of the bottom of what is in view the bar stops, when
+/// its row goes on past it: as far as the scrollbar does, on the other
+/// side. The bottom of a list is the bottom of the popup, whose corners
+/// are round, and a bar that ran to the very edge showed outside the
+/// corner beside it.
+const MARK_CLEAR_OF_END: f32 = 8.0;
+
+/// As much of `bar` as is drawn, with `view` what is in view of the list
+/// it is in: all of it that is not within [`MARK_CLEAR_OF_END`] of the
+/// bottom of `view`, or under it. `None` if that is none of it.
+fn drawn(bar: Rectangle, view: &Rectangle) -> Option<Rectangle> {
+    let end = (bar.y + bar.height).min(view.y + view.height - MARK_CLEAR_OF_END);
+    (end > bar.y).then_some(Rectangle { height: end - bar.y, ..bar })
+}
+
 /// `content`, a row of a list, with the bar beside it in `color` if it is
 /// the row the keyboard is at.
 pub struct Marked<'a, Message, Theme, Renderer> {
@@ -101,9 +116,9 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        if let Some(color) = self.color {
+        if let Some((color, bounds)) = self.color.zip(drawn(bar(layout.bounds()), viewport)) {
             let rounded = Border { radius: (MARK_WIDTH / 2.0).into(), ..Border::default() };
-            renderer.fill_quad(Quad { bounds: bar(layout.bounds()), border: rounded, ..Quad::default() }, color);
+            renderer.fill_quad(Quad { bounds, border: rounded, ..Quad::default() }, color);
         }
         if let Some(child) = tree.children.first() {
             self.content.as_widget().draw(child, renderer, theme, style, layout, cursor, viewport);
@@ -153,7 +168,7 @@ impl<'a, Message: 'a, Theme: 'a, Renderer: renderer::Renderer + 'a> From<Marked<
 
 #[cfg(test)]
 mod tests {
-    use super::{MARK_GAP, MARK_WIDTH, Marked, bar};
+    use super::{MARK_CLEAR_OF_END, MARK_GAP, MARK_WIDTH, Marked, bar, drawn};
     use crate::messages::Message;
     use crate::views::components::LIST_PADDING_LEFT;
     use cosmic::iced::core::widget::Tree;
@@ -175,6 +190,40 @@ mod tests {
         assert!(MARK_GAP + MARK_WIDTH <= 7.0);
         // A row too short for one has a bar of no height, not one upside down.
         assert!(super::bar(Rectangle { height: 4.0, ..row }).height.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_bar_of_a_row_that_goes_on_past_what_is_in_view_stops_short_of_the_bottom() {
+        // What is in view of a list: 500 points of it, from 1000 down.
+        let view = Rectangle { x: 0.0, y: 1000.0, width: 640.0, height: 500.0 };
+        let bottom = view.y + view.height;
+        let row = |y: f32, height: f32| bar(Rectangle { x: f32::from(LIST_PADDING_LEFT), y, width: 600.0, height });
+
+        // A row that is all in view has all of its bar.
+        let whole = row(1100.0, 200.0);
+        assert_eq!(drawn(whole, &view), Some(whole));
+        // One that goes on under the bottom has it down to short of the
+        // bottom, where the popup's corner is: and so has one that is
+        // taller than all that is in view, as a video's is.
+        for long in [row(1300.0, 400.0), row(900.0, 900.0)] {
+            let shown = drawn(long, &view).unwrap();
+            assert_eq!((shown.x, shown.y, shown.width), (long.x, long.y, long.width));
+            assert!((shown.y + shown.height - (bottom - MARK_CLEAR_OF_END)).abs() < f32::EPSILON);
+        }
+        // One that ends just short of the bottom has no more of it cut
+        // than is in the way.
+        let near = drawn(row(1300.0, 199.0), &view).unwrap();
+        assert!((near.y + near.height - (bottom - MARK_CLEAR_OF_END)).abs() < f32::EPSILON);
+        // And one that only starts at the very bottom, or under it, has none.
+        assert_eq!(drawn(row(bottom - 10.0, 300.0), &view), None);
+        assert_eq!(drawn(row(bottom + 50.0, 300.0), &view), None);
+
+        // The bar stands far enough in from the side to be clear of a
+        // corner of 16 points by then: where the corner's arc is, that
+        // far up from the bottom.
+        let (radius, up) = (16.0_f32, MARK_CLEAR_OF_END);
+        let arc = radius - (radius * radius - (radius - up) * (radius - up)).sqrt();
+        assert!(whole.x > arc + 1.0, "the bar is at {}, the corner's arc at {arc}", whole.x);
     }
 
     #[test]
