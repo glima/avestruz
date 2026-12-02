@@ -225,6 +225,8 @@ between runs, and changes at once. `RUST_LOG`, when set, has the say instead
 | An account's secret key, or the way to its remote signer | The system keyring, service `cosmic-applet-avestruz`, under the account's `npub` |
 | The key a remote signer knows Avestruz by | The same, under `bunker-client:` and the signer's public key |
 | Events received from relays | `~/.local/share/cosmic-applet-avestruz/events` (LMDB) |
+| Which stretches of a list of notes the event store holds in full, so they are not fetched again | `covered.json`, inside the event store's directory |
+| Who your trust provider had no card for when it was last asked (kept 30 days) | `unranked.json`, inside the event store's directory |
 | Drafts | The event store, encrypted, as that relay took them |
 | The draft of a new note, when that relay could not be given it | `~/.local/share/cosmic-applet-avestruz/draft.txt` |
 | Fonts of the applet's own, if any were put there | `~/.local/share/cosmic-applet-avestruz/fonts/` |

@@ -31,7 +31,8 @@
 //! for again in a stretch that is kept.
 //!
 //! It is kept in a file of its own inside the store's directory, so that
-//! whatever does away with the store does away with what is said of it.
+//! whatever does away with the store does away with what is said of it
+//! (see [`crate::nostr::beside_store`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,8 @@ use std::path::{Path, PathBuf};
 use nostr_sdk::prelude::PublicKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::nostr::beside_store;
 
 /// How many lists stretches are kept for. Past that the one looked at
 /// longest ago is let go of: every profile opened is a list.
@@ -147,25 +150,12 @@ impl Coverage {
     /// What `path` says, or nothing if it says nothing that can be read:
     /// the relays are then asked, as they would be without it.
     pub async fn load(path: &Path) -> Self {
-        match tokio::fs::read(path).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!("{} could not be read, and is started over: {e}", path.display());
-                Self::default()
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(e) => {
-                tracing::warn!("{} could not be read: {e}", path.display());
-                Self::default()
-            }
-        }
+        beside_store::load(path).await
     }
 
     /// Write this to `path`, whole or not at all.
     pub async fn save(&self, path: &Path) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
-        let partial = path.with_extension("json.partial");
-        tokio::fs::write(&partial, bytes).await?;
-        tokio::fs::rename(&partial, path).await
+        beside_store::save(self, path).await
     }
 }
 

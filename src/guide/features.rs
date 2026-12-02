@@ -267,6 +267,12 @@
 //! answered. Without such a provider nothing is folded. The settings say
 //! which provider there is.
 //!
+//! An answer by somebody the provider was never asked about shows when
+//! it has answered, folded or in full: not before, to be folded a
+//! moment later. Whoever it had no card for is remembered from one run
+//! to the next, for a month, and their answers are folded from the
+//! start.
+//!
 //! Where: [`crate::nostr::thread`], [`crate::nostr::trust`],
 //! [`crate::handlers::thread`],
 //! [`folded_reply`](mod@crate::views::components::folded_reply).

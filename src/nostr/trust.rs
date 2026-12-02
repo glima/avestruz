@@ -21,12 +21,22 @@
 //! everything else the relays sent. A person asked about once is not
 //! asked about again while Avestruz runs.
 //!
+//! That the provider had *no* card for somebody is no event, and the
+//! store can't keep it: it is kept beside it ([`Unranked`]), so that
+//! whoever was outside the network the last time is outside it at once
+//! the next time Avestruz runs, and not only when the provider's relay
+//! has answered again. It is asked again all the same, once each run,
+//! the first time they turn up: a provider may come to rank somebody.
+//! What was not asked about for [`UNRANKED_KEPT_DAYS`] days is let go of.
+//!
 //! ```mermaid
 //! flowchart TD
 //!     person["Somebody who wrote in a conversation"] --> own{"The account itself, or somebody it follows?"}
 //!     own -->|"yes"| inside["In the network"]
 //!     own -->|"no"| asked{"Did the provider's relay answer about them?"}
-//!     asked -->|"no: it was not asked yet, or did not answer"| unknown["Not known: nothing is made of it"]
+//!     asked -->|"not yet, or it did not answer"| before{"Did it have no card for them, the last time it was asked?"}
+//!     before -->|"yes"| outside
+//!     before -->|"no"| unknown["Not known: nothing is made of it"]
 //!     asked -->|"yes"| card{"Is there a card, with a rank of 5 or more?"}
 //!     card -->|"yes"| inside
 //!     card -->|"no"| outside["Outside the network"]
@@ -40,8 +50,12 @@
 //! the signer, which may be remote, every time Avestruz starts.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use nostr_sdk::prelude::{Event, Filter, Kind, PublicKey, RelayUrl};
+use serde::{Deserialize, Serialize};
+
+use crate::nostr::beside_store;
 
 /// The kind of the list an account names its providers in.
 pub const PROVIDERS_KIND: Kind = Kind::Custom(10040);
@@ -121,6 +135,12 @@ impl Ranks {
         self.0.contains_key(person)
     }
 
+    /// Whether the provider was asked about `person` and gave them no
+    /// rank: it has no card for them, or one that says nothing of it.
+    pub fn unranked(&self, person: &PublicKey) -> bool {
+        self.0.get(person).is_some_and(Option::is_none)
+    }
+
     /// Whether the provider ranks `person` high enough to be in the
     /// network. `None` if it was not asked about them.
     pub fn in_network(&self, person: &PublicKey) -> Option<bool> {
@@ -185,6 +205,68 @@ impl Network<'_> {
     }
 }
 
+/// For how many days it is kept that a provider had no card for
+/// somebody, counted from when it was last asked about them.
+pub const UNRANKED_KEPT_DAYS: u64 = 30;
+
+/// The file that is kept in, in the directory of the event store.
+const UNRANKED_FILE: &str = "unranked.json";
+
+/// Who each provider had no card for, and when it last said so: what
+/// the event store can't keep, there being no event that says it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unranked {
+    /// By provider, and then by whom it had no card for, both as hex:
+    /// when it was last asked about them, in seconds.
+    by: HashMap<String, HashMap<String, u64>>,
+}
+
+impl Unranked {
+    /// Whether `provider` had no card for `person` when it was last
+    /// asked about them, and that is not too long before `now`.
+    pub fn has(&self, provider: &PublicKey, person: &PublicKey, now: u64) -> bool {
+        let asked = self.by.get(&provider.to_hex()).and_then(|people| people.get(&person.to_hex()));
+        asked.is_some_and(|asked| now.saturating_sub(*asked) <= UNRANKED_KEPT_DAYS * 24 * 60 * 60)
+    }
+
+    /// `provider` was asked about `person` at `now`, and had a card for
+    /// them or (`unranked`) had none.
+    pub fn set(&mut self, provider: &PublicKey, person: &PublicKey, unranked: bool, now: u64) {
+        let people = self.by.entry(provider.to_hex()).or_default();
+        if unranked {
+            people.insert(person.to_hex(), now);
+        } else {
+            people.remove(&person.to_hex());
+        }
+    }
+
+    /// Let go of what was last said too long before `now`.
+    pub fn forget_old(&mut self, now: u64) {
+        for people in self.by.values_mut() {
+            people.retain(|_, asked| now.saturating_sub(*asked) <= UNRANKED_KEPT_DAYS * 24 * 60 * 60);
+        }
+        self.by.retain(|_, people| !people.is_empty());
+    }
+
+    /// Where this is kept, for the store in `store`.
+    pub fn path_in(store: &Path) -> PathBuf {
+        store.join(UNRANKED_FILE)
+    }
+
+    /// What `path` says, less what is too old at `now`; or nothing, if
+    /// it says nothing that can be read.
+    pub async fn load(path: &Path, now: u64) -> Self {
+        let mut kept: Self = beside_store::load(path).await;
+        kept.forget_old(now);
+        kept
+    }
+
+    /// Write this to `path`, whole or not at all.
+    pub async fn save(&self, path: &Path) -> std::io::Result<()> {
+        beside_store::save(self, path).await
+    }
+}
+
 /// What the provider is asked with, about those who wrote in a
 /// conversation: who it is, and the network as it stood when the
 /// question was put together, which says who need not be asked about.
@@ -206,7 +288,10 @@ impl Asking {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asking, CARD_KIND, MIN_RANK, Network, PROVIDERS_KIND, Provider, Ranks, card_filters, rank_on, rank_provider};
+    use super::{
+        Asking, CARD_KIND, MIN_RANK, Network, PROVIDERS_KIND, Provider, Ranks, UNRANKED_KEPT_DAYS, Unranked, card_filters,
+        rank_on, rank_provider,
+    };
     use nostr_sdk::prelude::{Event, EventBuilder, FinalizeEvent, Keys, PublicKey, RelayUrl, Tag};
     use std::collections::HashSet;
 
@@ -264,6 +349,52 @@ mod tests {
     }
 
     #[test]
+    fn who_a_provider_had_no_card_for_is_kept_for_a_while() {
+        const DAY: u64 = 24 * 60 * 60;
+        let [provider, other, spammer, stranger] = [(); 4].map(|()| Keys::generate().public_key());
+        let mut unranked = Unranked::default();
+        let asked = 1_000 * DAY;
+        unranked.set(&provider, &spammer, true, asked);
+        assert!(unranked.has(&provider, &spammer, asked));
+        // Of nobody else, and not on another provider's word.
+        assert!(!unranked.has(&provider, &stranger, asked));
+        assert!(!unranked.has(&other, &spammer, asked));
+        // For so many days, and no longer.
+        assert!(unranked.has(&provider, &spammer, asked + UNRANKED_KEPT_DAYS * DAY));
+        assert!(!unranked.has(&provider, &spammer, asked + UNRANKED_KEPT_DAYS * DAY + 1));
+        // Asked again, it is kept from then.
+        unranked.set(&provider, &spammer, true, asked + 10 * DAY);
+        assert!(unranked.has(&provider, &spammer, asked + UNRANKED_KEPT_DAYS * DAY + 1));
+        // What is too old is let go of, and a provider with nobody left.
+        unranked.set(&other, &stranger, true, asked);
+        unranked.forget_old(asked + UNRANKED_KEPT_DAYS * DAY + 1);
+        assert_eq!(unranked.by.len(), 1);
+        assert!(unranked.has(&provider, &spammer, asked + 11 * DAY));
+        // A card turned up: they are no longer among those without one.
+        unranked.set(&provider, &spammer, false, asked + 11 * DAY);
+        assert!(!unranked.has(&provider, &spammer, asked + 11 * DAY));
+
+        // It is read back as it was written, less what is too old by then.
+        let directory = std::env::temp_dir().join(format!("avestruz-test-unranked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = Unranked::path_in(&directory);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            assert_eq!(Unranked::load(&path, asked).await, Unranked::default());
+            let mut kept = Unranked::default();
+            kept.set(&provider, &spammer, true, asked);
+            kept.set(&provider, &stranger, true, asked + 20 * DAY);
+            kept.save(&path).await.unwrap();
+            assert_eq!(Unranked::load(&path, asked + 20 * DAY).await, kept);
+            let later = Unranked::load(&path, asked + 40 * DAY).await;
+            assert!(!later.has(&provider, &spammer, asked + 40 * DAY) && later.has(&provider, &stranger, asked + 40 * DAY));
+            assert_eq!(later.by.values().map(|people| people.len()).sum::<usize>(), 1);
+        });
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
     fn cards_are_asked_of_the_provider_about_so_many_people_at_a_time() {
         let provider = provider();
         let people: Vec<PublicKey> = (0..150).map(|_| Keys::generate().public_key()).collect();
@@ -308,6 +439,7 @@ mod tests {
         assert_eq!((ranks.in_network(&low), ranks.len(), ranks.is_empty()), (Some(true), 4, false));
         // The friend the provider has no card for, and the one unranked.
         assert_eq!(ranks.outside(), 2);
+        assert!(ranks.unranked(&unranked) && !ranks.unranked(&low) && !ranks.unranked(&stranger));
 
         // A question put together from the same is about the same people.
         let asking = Asking { provider: provider(), me: Some(me), follows, ranks };

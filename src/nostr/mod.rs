@@ -53,6 +53,7 @@
 //! | Module | What it is |
 //! |---|---|
 //! | [`account`] | Parsing an `nsec`, an `npub` or a bunker address, keeping what is secret in the keyring, signing, encrypting |
+//! | [`beside_store`] | Small files kept in the event store's directory, for what is no event |
 //! | [`blossom`] | The account's media servers, and sending a file to them for a note to link to |
 //! | [`bookmarks`] | The account's bookmark list, and what it keeps to itself |
 //! | [`client`] | The relay pools and the LMDB event store behind them |
@@ -84,6 +85,7 @@
 //! [`crate::guide::relays`].
 
 pub mod account;
+pub mod beside_store;
 pub mod blossom;
 pub mod bookmarks;
 pub mod client;

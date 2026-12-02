@@ -61,7 +61,10 @@
 //!
 //! An answer nothing is known of yet is kept back until the relays have
 //! answered, and not shown in full to be folded a moment later: a row
-//! never gets smaller under its reader. Nor does one that was shown in
+//! never gets smaller under its reader. That is the first time somebody
+//! turns up: who the provider had no card for is remembered from one
+//! run to the next, and is folded from the start (see
+//! [`Unranked`](crate::nostr::trust::Unranked)). Nor does one that was shown in
 //! full get folded afterwards, whatever turns out about who wrote it.
 //!
 //! Where a thread's notes come from, and which relays are asked, is in
