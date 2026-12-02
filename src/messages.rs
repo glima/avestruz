@@ -59,6 +59,7 @@ use crate::nostr::zap::{Invoice, ZapError};
 use crate::previews::Linked;
 use crate::screen::Screen;
 use crate::state::Step;
+use crate::update_check::AvailableUpdate;
 use crate::video::Speed;
 use crate::youtube::{FindError, Stream};
 
@@ -528,4 +529,14 @@ pub enum Message {
     // Errors
     /// Dismiss the error banner
     ClearError,
+
+    // A newer release
+    /// Ask GitHub from now on, when Avestruz starts, whether a newer release is out; or don't
+    SetCheckForUpdates(bool),
+    /// GitHub was asked whether a newer release is out: the release, if one is
+    UpdateChecked(Result<Option<AvailableUpdate>, String>),
+    /// Open the page of the newer release in the browser
+    OpenReleaseNotes,
+    /// Dismiss the line that says a newer release is out
+    DismissUpdate,
 }

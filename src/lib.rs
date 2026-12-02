@@ -60,6 +60,7 @@
 //! | [`video`] | The videos notes link to, played in their rows |
 //! | [`youtube`] | Which links are YouTube videos, and asking yt-dlp what there is to play of one |
 //! | [`drafts`] | What is being written |
+//! | [`update_check`] | Whether a release newer than the one running is out |
 //! | [`media`] | A file to be attached to a note: what it is, and a picture without what it says beside the picture |
 //! | [`screen`], [`links`], [`logging`], [`helpers`], [`i18n`] | The rest |
 //!
@@ -100,6 +101,7 @@ pub mod previews;
 pub mod requests;
 pub mod screen;
 pub mod state;
+pub mod update_check;
 pub mod video;
 pub mod views;
 pub mod youtube;

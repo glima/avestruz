@@ -172,6 +172,17 @@ impl AppModel {
         widget::Column::new().push(text(fl!("settings-keep-open")).size(14)).push(toggle).spacing(8).into()
     }
 
+    /// Whether GitHub is asked, when Avestruz starts, if a newer release
+    /// is out.
+    fn view_settings_updates(&self) -> Element<'_, Message> {
+        let toggle = widget::Row::new()
+            .push(text(fl!("settings-updates-description")).size(11).wrapping(Wrapping::WordOrGlyph).width(Length::Fill))
+            .push(widget::toggler(self.config.check_for_updates).on_toggle(Message::SetCheckForUpdates))
+            .spacing(8)
+            .align_y(Alignment::Center);
+        widget::Column::new().push(text(fl!("settings-updates")).size(14)).push(toggle).spacing(8).into()
+    }
+
     /// How much is logged: an applet has no command line to say so on.
     fn view_settings_logging(&self) -> Element<'_, Message> {
         let chosen = LogLevel::ALL.iter().position(|level| *level == self.config.log_level);
@@ -202,6 +213,7 @@ impl AppModel {
             .push(self.view_settings_keep_open())
             .push(self.view_settings_name_client())
             .push(self.view_settings_keeping())
+            .push(self.view_settings_updates())
             .push(self.view_settings_logging())
             .push(settings_source())
             .spacing(16);

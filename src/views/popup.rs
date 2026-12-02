@@ -131,6 +131,42 @@ fn error_banner(error: &str) -> Element<'_, Message> {
         .into()
 }
 
+/// A line across the top of the content that says the release
+/// `version` is out, which is newer than the one running: with a link to
+/// what is new in it, and a button to dismiss it.
+///
+/// In the colours of the popup itself, within an outline in the accent
+/// colour: it is news, and nothing went wrong.
+fn update_banner(version: &str) -> Element<'_, Message> {
+    let row = widget::Row::new()
+        .push(text(fl!("update-available", version = version)).size(12))
+        .push(button::link(fl!("update-whats-new")).font_size(12).padding(0).on_press(Message::OpenReleaseNotes))
+        .push(widget::space::horizontal())
+        .push(
+            button::icon(widget::icon::from_name("window-close-symbolic"))
+                .tooltip(fl!("error-dismiss"))
+                .on_press(Message::DismissUpdate)
+                .padding(2),
+        )
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
+
+    container(row)
+        .padding(8)
+        .width(Length::Fill)
+        .class(cosmic::theme::Container::custom(|theme| {
+            let cosmic = theme.cosmic();
+            container::Style {
+                background: Some(cosmic::iced::Background::Color(cosmic.primary(false).component.base.into())),
+                text_color: Some(cosmic.primary(false).component.on.into()),
+                border: cosmic::iced::Border { radius: 4.0.into(), width: 1.0, color: cosmic.accent_color().into() },
+                ..Default::default()
+            }
+        }))
+        .into()
+}
+
 impl AppModel {
     /// What the rows of a list are built with, as things stand now: the
     /// list whose long notes in full are `expanded`, and in which the
@@ -191,13 +227,16 @@ impl AppModel {
     }
 
     /// Build the full content tree for the popup: the current view, under
-    /// the error banner if there is something to say.
+    /// what there is to say, if anything: what went wrong, and that a
+    /// newer release is out.
     pub fn view_content(&self) -> Element<'_, Message> {
         let page = self.view_page_content();
-        match &self.error_message {
-            Some(error) => widget::Column::new().push(error_banner(error)).push(page).spacing(8).into(),
-            None => page,
+        let error = self.error_message.as_deref().map(error_banner);
+        let update = self.available_update.as_ref().map(|update| update_banner(&update.version));
+        if error.is_none() && update.is_none() {
+            return page;
         }
+        widget::Column::new().push_maybe(error).push_maybe(update).push(page).spacing(8).into()
     }
 
     /// Render the main popup window, in the applet popup container, which

@@ -263,6 +263,13 @@
 //! itself asks that site nothing: it is named in a link the user copies,
 //! and hears of the note when whoever is given the link opens it.
 //!
+//! And one site is asked something without being named by anybody: where
+//! the releases are, GitHub, whether a newer one is out, once each time
+//! Avestruz starts ([`crate::update_check`]). It is where whoever runs
+//! this got it from, or its source; what it is told is which version
+//! asks, and nothing of the account or of what was read. It is a
+//! setting, on unless it is turned off, and off is the end of it.
+//!
 //! # Every address is somebody else's word
 //!
 //! Every URL this client fetches, and every relay it hears of from a list

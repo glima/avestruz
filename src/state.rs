@@ -68,6 +68,7 @@ use crate::nostr::zap::Invoice;
 use crate::previews::PreviewStore;
 use crate::requests::Inbox;
 use crate::screen::Screen;
+use crate::update_check::AvailableUpdate;
 use crate::video::Videos;
 use crate::views::components::{Held, RowHeights};
 
@@ -1137,6 +1138,12 @@ pub struct AppModel {
 
     /// Something went wrong that the user should know about.
     pub error_message: Option<String>,
+    /// A release newer than the one running, to say so over what the
+    /// popup shows until it is dismissed.
+    pub available_update: Option<AvailableUpdate>,
+    /// Whether a newer release was asked about already, since this
+    /// started: it is asked once.
+    pub update_check_started: bool,
 }
 
 #[cfg(test)]

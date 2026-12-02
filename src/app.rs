@@ -200,7 +200,7 @@ impl cosmic::Application for AppModel {
         // And for what the pages notes link to say of themselves, likewise.
         let (preview_store, preview_requests) = PreviewStore::new();
 
-        let app = AppModel {
+        let mut app = AppModel {
             core,
             config,
             popup: None,
@@ -263,6 +263,8 @@ impl cosmic::Application for AppModel {
             preview_requests: Arc::new(Mutex::new(preview_requests)),
             http: http::client(),
             error_message: None,
+            available_update: None,
+            update_check_started: false,
         };
 
         let draft_task = Task::perform(drafts::load(draft_path), |text| cosmic::Action::App(Message::DraftLoaded(text)));
@@ -270,7 +272,8 @@ impl cosmic::Application for AppModel {
         // Before any popup: see `keep_what_is_copied`.
         let keeper = app.keep_what_is_copied();
         let measured = app.measure_screen_soon();
-        (app, Task::batch([keeper, open_task, restore_task, draft_task, measured]))
+        let update = app.check_for_update_if_asked_to();
+        (app, Task::batch([keeper, open_task, restore_task, draft_task, measured, update]))
     }
 
     /// Escape, pressed where nothing in the popup had a use for it of its
@@ -604,6 +607,19 @@ impl AppModel {
             Message::UploadTick => Task::none(),
             Message::ClearError => {
                 self.error_message = None;
+                Task::none()
+            }
+            Message::SetCheckForUpdates(check) => self.handle_set_check_for_updates(check),
+            Message::UpdateChecked(result) => {
+                self.handle_update_checked(result);
+                Task::none()
+            }
+            Message::OpenReleaseNotes => {
+                self.handle_open_release_notes();
+                Task::none()
+            }
+            Message::DismissUpdate => {
+                self.available_update = None;
                 Task::none()
             }
             // Image handlers

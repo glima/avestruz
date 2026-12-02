@@ -289,12 +289,20 @@
 //! whether the popup stays open when something else is clicked,
 //! whether what is published names the client,
 //! for how long other people's notes are kept on this machine (a week, a
-//! month, three months, a year, or for good), and how much is written to
+//! month, three months, a year, or for good), whether to check for a
+//! newer release, and how much is written to
 //! the journal. Over them is the logo, with the version that is running,
 //! which is what a report of something wrong is to say; under them, a
 //! link to where the source is, which opens in the browser.
 //!
-//! Where: [`crate::handlers::settings`], [`crate::config`].
+//! **Check for updates** has Avestruz ask GitHub, once each time it
+//! starts, whether a release newer than the one running is out. If one
+//! is, a line over whatever the popup shows says so, with a link to what
+//! is new in it, until it is dismissed. It is on unless it is turned
+//! off; a check that fails says nothing.
+//!
+//! Where: [`crate::handlers::settings`], [`crate::config`],
+//! [`crate::update_check`].
 //!
 //! # Your relays
 //!

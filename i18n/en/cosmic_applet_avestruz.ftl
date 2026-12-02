@@ -143,6 +143,10 @@ settings-keep-days = { $days ->
     }
 settings-keep-forever = For good
 settings-keep-description = How long other people's notes, and the reactions, reposts and zaps on them, stay on this machine once they were read. Older ones are asked of the relays again when they are looked at. Your own notes and your bookmarks stay.
+settings-updates = Check for updates
+settings-updates-description = Once each time it starts, Avestruz asks GitHub whether a newer release is out, and says so here if one is. Nothing about you or your account is sent.
+update-available = Avestruz { $version } is out
+update-whats-new = What's new
 settings-logging = Logging
 settings-logging-description = How much Avestruz writes to the system journal. Applies immediately.
 

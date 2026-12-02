@@ -106,6 +106,10 @@ pub struct Config {
     /// client wrote them (see [`crate::nostr::compose::client_tag`]). Off
     /// unless it was turned on: what one writes with is one's own to tell.
     pub name_client: bool,
+    /// Whether GitHub is asked, once each time this runs, if a newer
+    /// release is out (see [`crate::update_check`]). On unless it was
+    /// turned off.
+    pub check_for_updates: bool,
     /// The emoji reacted with, how often and when last: what is offered
     /// first to react with (see [`crate::emoji`]). Kept on this machine
     /// only.
@@ -134,6 +138,7 @@ impl Default for Config {
             keep_days: KEEP_DAYS_DEFAULT,
             keep_open: false,
             name_client: false,
+            check_for_updates: true,
             reaction_emojis: Vec::new(),
             notifications_seen: BTreeMap::new(),
         }
