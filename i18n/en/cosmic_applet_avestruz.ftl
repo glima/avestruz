@@ -171,6 +171,7 @@ keys-compose = Write a new note
 keys-bookmarks = Show your bookmarks
 keys-search = Search
 keys-notifications = Show your notifications
+keys-own-profile = Show your own profile
 keys-new = Show the new notes that wait
 keys-help = Show this list
 keys-publish = Publish what is being written

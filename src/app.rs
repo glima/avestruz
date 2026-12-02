@@ -397,6 +397,7 @@ impl cosmic::Application for AppModel {
                         Key::Character("B") => Some(Message::GoToBookmarks),
                         Key::Character("s") => Some(Message::GoToSearch),
                         Key::Character("n") => Some(Message::GoToNotifications),
+                        Key::Character("p") => Some(Message::GoToOwnProfile),
                         Key::Character("?") => Some(Message::ShowKeys),
                         _ => None,
                     }
@@ -488,6 +489,7 @@ impl AppModel {
             Message::GoToSearch => self.handle_go_to_search(),
             Message::GoToComposer => self.handle_go_to_composer(),
             Message::GoToNotifications => self.handle_go_to_notifications(),
+            Message::GoToOwnProfile => self.handle_go_to_own_profile(),
             Message::ShowKeys => self.handle_show_keys(),
             Message::ShowWaiting => self.handle_show_waiting(),
             Message::GoBack => self.handle_go_back(),

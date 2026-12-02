@@ -21,6 +21,7 @@
 //! | `b` | Bookmark the marked note, or take its bookmark off, as the ribbon under it does |
 //! | `B` | Show the bookmarks, over the list on show |
 //! | `n` | Show what the account is told of, over the list on show |
+//! | `p` | Show the account's own profile, over the list on show |
 //! | `s` | Show a page to search on, with the keyboard where the search is typed; on one already, only that |
 //! | `.` | Show the notes that wait, as the button over the list does |
 //! | `?` | Show what the keys do: a view of its own, which the menu above the feed opens too |
@@ -678,6 +679,16 @@ impl AppModel {
             return Task::none();
         }
         self.handle_open_notifications()
+    }
+
+    /// `p` was pressed: show the profile of the account itself, as a
+    /// click on its picture above the feed does. Not if it is open
+    /// already, on show or under what is: one of it is enough.
+    pub fn handle_go_to_own_profile(&mut self) -> Task<cosmic::Action<Message>> {
+        match &self.account {
+            Some(account) if self.keys_go_elsewhere() => self.handle_open_profile(account.public_key),
+            _ => Task::none(),
+        }
     }
 
     /// `?` was pressed: show what the keys do, in the view that says so.

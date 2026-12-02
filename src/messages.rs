@@ -138,6 +138,8 @@ pub enum Message {
     GoToComposer,
     /// `n` was pressed there: show what the account is told of
     GoToNotifications,
+    /// `p` was pressed there: show the account's own profile
+    GoToOwnProfile,
     /// `?` was pressed there: show what the keys do
     ShowKeys,
     /// `.` was pressed there: show the notes that wait for the list on show
