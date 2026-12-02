@@ -178,7 +178,12 @@
 //! ```
 //!
 //! A relay that is avoided is left alone for ten minutes: plans are made
-//! without it, and the others are asked.
+//! without it, and the others are asked. One that said no to what it was
+//! asked (it wants to know who asks, it takes no such question) would say
+//! so again: it is left alone for as long as the applet runs, and the
+//! journal says so once
+//! ([`says_no_for_good`](crate::nostr::client::says_no_for_good)). Not
+//! one that said it is asked too often, which passes.
 //!
 //! A relay of other people's gets less time than the account's own, to
 //! connect and to answer: it is asked for what may well be had already,

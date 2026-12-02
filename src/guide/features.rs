@@ -237,8 +237,9 @@
 //! of a note, is connected to only if it is
 //! encrypted (`wss`) and on the open internet: not one on this machine or
 //! this network, and no onion service. It gets two seconds to connect and
-//! six to answer; one that doesn't, or says no, is left alone for ten
-//! minutes, so that nothing waits for it twice. Such a connection is closed
+//! six to answer; one that doesn't is left alone for ten
+//! minutes, so that nothing waits for it twice, and one that says no for
+//! as long as the applet runs. Such a connection is closed
 //! after two minutes with nothing asked, and the relay forgotten after
 //! fifteen.
 //!

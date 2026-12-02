@@ -231,6 +231,10 @@ struct Reached {
     lookup: Vec<RelayUrl>,
     /// The relays the account never connects to on anyone's word.
     blocked: HashSet<RelayUrl>,
+    /// Those of other people's relays that said no to what they were
+    /// asked, in so many words: not asked again for as long as this runs
+    /// (see [`says_no_for_good`]).
+    refused: HashSet<RelayUrl>,
 }
 
 /// How a relay this is connected to has been doing, since the applet
@@ -247,6 +251,36 @@ pub struct RelayUse {
     pub succeeded: usize,
     /// How long it takes to answer, on average, if that was measured.
     pub latency: Option<Duration>,
+}
+
+/// Why a relay sent nothing when it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Unanswered {
+    /// It said no, in these words: what it closed the question with.
+    Refused(String),
+    /// It could not be asked: it is not connected, or not in the pool.
+    Failed(String),
+}
+
+impl fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) | Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Whether a relay that closed a question with `why` will say the same
+/// to the next one: it wants to know who asks (`auth-required`), takes no
+/// questions or not this kind (`restricted`, `blocked`, a bad request, an
+/// error of its own making). All it may say but that it is asked too
+/// often (`rate-limited`), which passes.
+///
+/// Such a relay is one somebody's relay list names and this client has
+/// no use for: asking it again is a connection, a wait and a line in the
+/// journal for nothing, every time.
+pub(crate) fn says_no_for_good(why: &str) -> bool {
+    !why.trim_start().to_ascii_lowercase().starts_with("rate-limited")
 }
 
 /// What a relay sent when it was asked.
@@ -636,10 +670,11 @@ impl NostrService {
     /// keeps no such events) and sends nothing is an error. One that ran
     /// out of time is not, and what it sent counts; that it did is said
     /// with what it sent.
-    async fn ask(&self, pool: Pool, relay: &RelayUrl, filters: Vec<Filter>, timeout: Duration) -> Result<Asked, String> {
+    async fn ask(&self, pool: Pool, relay: &RelayUrl, filters: Vec<Filter>, timeout: Duration) -> Result<Asked, Unanswered> {
         let started = Instant::now();
-        let connection = self.pool(pool).relay(relay).await.map_err(|e| e.to_string())?.ok_or("not in the pool")?;
-        let mut sent = connection.stream_events(filters).timeout(timeout).await.map_err(|e| e.to_string())?;
+        let failed = |e: &dyn fmt::Display| Unanswered::Failed(e.to_string());
+        let connection = self.pool(pool).relay(relay).await.map_err(|e| failed(&e))?.ok_or_else(|| failed(&"not in the pool"))?;
+        let mut sent = connection.stream_events(filters).timeout(timeout).await.map_err(|e| failed(&e))?;
         let mut events = Vec::new();
         let mut refusal = None;
         while let Some(event) = sent.next().await {
@@ -649,7 +684,7 @@ impl NostrService {
             }
         }
         match refusal {
-            Some(refusal) if events.is_empty() => Err(refusal),
+            Some(refusal) if events.is_empty() => Err(Unanswered::Refused(refusal)),
             refusal => {
                 if let Some(refusal) = refusal {
                     tracing::warn!("{relay} sent an event that was not taken: {refusal}");
@@ -667,12 +702,12 @@ impl NostrService {
     }
 
     /// The relays that are being left alone, and those the account has
-    /// blocked, which always are.
+    /// blocked or that said no for good, which always are.
     fn left_alone(&self) -> HashSet<RelayUrl> {
         let now = Instant::now();
         let mut reached = self.reached();
         reached.failed.retain(|_, at| now.duration_since(*at) < REACH_AVOID);
-        reached.failed.keys().chain(&reached.blocked).cloned().collect()
+        reached.failed.keys().chain(&reached.blocked).chain(&reached.refused).cloned().collect()
     }
 
     /// The account's own relays to ask: those that are connected, less
@@ -716,20 +751,29 @@ impl NostrService {
     /// What the relays of `asks`, which are of the pool `pool`, send for
     /// the filters each is asked with, each event once and the newest
     /// first; how many of them answered; and what one that didn't said.
-    /// Which relay sent which note is noted, and a relay that said no, or
-    /// ran out of time, is left alone for a while.
+    /// Which relay sent which note is noted, and a relay that could not
+    /// be asked, or ran out of time, is left alone for a while.
+    ///
+    /// One of other people's relays that said no is not asked again for
+    /// as long as this runs, by this or by any other question (see
+    /// [`says_no_for_good`]): it is said so once, and left out here from
+    /// then on.
     async fn gather(
         &self,
         pool: Pool,
-        asks: Vec<(RelayUrl, Vec<Filter>)>,
+        mut asks: Vec<(RelayUrl, Vec<Filter>)>,
         timeout: Duration,
     ) -> (Vec<Event>, usize, Option<String>) {
+        if pool == Pool::Others {
+            let reached = self.reached();
+            asks.retain(|(relay, _)| !reached.refused.contains(relay));
+        }
         let answers = join_all(asks.iter().map(|(relay, filters)| self.ask(pool, relay, filters.clone(), timeout))).await;
 
         let mut events: HashMap<EventId, Event> = HashMap::new();
         let mut failure = None;
         let mut answered = 0;
-        let (mut slow, mut refused) = (Vec::new(), Vec::new());
+        let (mut slow, mut refused, mut for_good) = (Vec::new(), Vec::new(), Vec::new());
         {
             let mut sightings = self.sightings();
             for ((relay, _), answer) in asks.iter().zip(answers) {
@@ -746,10 +790,16 @@ impl NostrService {
                             events.entry(event.id).or_insert(event);
                         }
                     }
+                    Err(Unanswered::Refused(why)) if pool == Pool::Others && says_no_for_good(&why) => {
+                        for_good.push(relay);
+                        tracing::warn!("{relay} said no, and is not asked again until Avestruz starts again: {why}");
+                        failure = Some(why);
+                    }
                     Err(e) => {
-                        tracing::warn!("{relay} could not be asked: {e}");
-                        refused.push((relay, e.clone()));
-                        failure = Some(e);
+                        let why = e.to_string();
+                        tracing::warn!("{relay} could not be asked: {why}");
+                        refused.push((relay, why.clone()));
+                        failure = Some(why);
                     }
                 }
             }
@@ -763,6 +813,7 @@ impl NostrService {
             for (relay, why) in refused {
                 self.leave_alone(relay, &why);
             }
+            self.reached().refused.extend(for_good.into_iter().cloned());
         }
         let mut events: Vec<Event> = events.into_values().collect();
         events.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.id.cmp(&b.id)));
@@ -2141,7 +2192,7 @@ impl NostrService {
                     }
                     Err(e) => {
                         tracing::warn!("{relay} could not be searched: {e}");
-                        failure = Some(e);
+                        failure = Some(e.to_string());
                     }
                 }
             }
@@ -2521,7 +2572,7 @@ fn newest_handler(events: Vec<Event>) -> Option<Profile> {
 mod tests {
     use super::{
         AUTHORS_PER_FILTER, FetchError, FollowError, ListError, NostrService, PublishError, Reach, Source, feed_filters, newest,
-        newest_profiles,
+        newest_profiles, says_no_for_good,
     };
     use crate::nostr::account::testing::{Approves, with_remote_signer_for};
     use crate::nostr::account::{SignError, Signer};
@@ -2539,12 +2590,14 @@ mod tests {
     use nostr_connect::prelude::{Nip04, Nip44};
     use nostr_sdk::prelude::{
         Event, EventBuilder, EventId, Filter, FinalizeEvent, Keys, Kind, LocalRelay, MachineReadablePrefix, Nip19Event,
-        PublicKey, RelayUrl, Tag, Timestamp, ToBech32, Url, WritePolicy, WritePolicyResult,
+        PublicKey, QueryPolicy, QueryPolicyResult, RelayUrl, Tag, Timestamp, ToBech32, Url, WritePolicy, WritePolicyResult,
     };
     use std::collections::HashMap;
     use std::future::Future;
     use std::net::SocketAddr;
     use std::pin::Pin;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     fn people(count: usize) -> Vec<PublicKey> {
@@ -3166,6 +3219,86 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(300)).await;
             let without = service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes;
             assert_eq!(ids(&without), [there.id, older.id]);
+        });
+    }
+
+    /// A relay that says no to every question, in the words of `prefix`,
+    /// and counts how often it was asked.
+    #[derive(Debug)]
+    struct SaysNo {
+        prefix: MachineReadablePrefix,
+        asked: Arc<AtomicUsize>,
+    }
+
+    impl QueryPolicy for SaysNo {
+        fn admit_query<'a>(
+            &'a self,
+            _query: &'a mut Filter,
+            _addr: &'a SocketAddr,
+        ) -> Pin<Box<dyn Future<Output = QueryPolicyResult> + Send + 'a>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let prefix = self.prefix.clone();
+            Box::pin(async move { QueryPolicyResult::reject(prefix, "not for you") })
+        }
+    }
+
+    #[test]
+    fn a_relay_of_somebody_elses_that_says_no_is_not_asked_again() {
+        // Asked too often passes; anything else a relay closes a question
+        // with is what it will say to the next.
+        for why in ["auth-required: authenticate with AUTH before subscribing", "restricted: this relay does not accept REQs"] {
+            assert!(says_no_for_good(why), "{why}");
+        }
+        for why in
+            ["ERROR: bad req: filter validation failed: kind not allowed: 1", "error: search filter is required", "blocked: no"]
+        {
+            assert!(says_no_for_good(why), "{why}");
+        }
+        assert!(!says_no_for_good("rate-limited: slow down"));
+        assert!(!says_no_for_good(" Rate-Limited: slow down"));
+
+        with_relays("refused", 2, 20, async |service, relays, urls| {
+            // Two relays that say no: one for good, one for now.
+            let saying_no = |prefix: MachineReadablePrefix| async move {
+                let asked = Arc::new(AtomicUsize::new(0));
+                let relay = LocalRelay::builder().query_policy(SaysNo { prefix, asked: asked.clone() }).build();
+                relay.run().await.unwrap();
+                (relay.url().await, relay, asked)
+            };
+            let (closed, closed_relay, closed_asked) = saying_no(MachineReadablePrefix::AuthRequired).await;
+            let (busy, busy_relay, busy_asked) = saying_no(MachineReadablePrefix::RateLimited).await;
+
+            // Two people write to one of them each, and both to one that
+            // answers.
+            let (far, further) = (Keys::generate(), Keys::generate());
+            let there = note_by(&far, "on theirs", 200, vec![]);
+            relays[0].add_event(relay_list(&far, &[&closed, &urls[1]], &[])).await.unwrap();
+            relays[0].add_event(relay_list(&further, &[&busy, &urls[1]], &[])).await.unwrap();
+            relays[1].add_event(there.clone()).await.unwrap();
+
+            let authors = [far.public_key(), further.public_key()];
+            let page = service.fetch_feed(&authors, None, 50).await.unwrap().notes;
+            assert_eq!(ids(&page), [there.id], "the relay that answers is not held up by those that say no");
+            let (asked_closed, asked_busy) = (closed_asked.load(Ordering::SeqCst), busy_asked.load(Ordering::SeqCst));
+            assert!(asked_closed > 0 && asked_busy > 0, "both were asked: {asked_closed}, {asked_busy}");
+            assert_eq!(service.reached().refused.iter().collect::<Vec<_>>(), [&closed], "one said no for good");
+
+            // Neither is asked the next thing: one for as long as this
+            // runs, the other for a while. And the one that answers is.
+            let again = service.fetch_feed(&authors, Some(250), 50).await.unwrap().notes;
+            assert_eq!(ids(&again), [there.id]);
+            assert_eq!(closed_asked.load(Ordering::SeqCst), asked_closed);
+            assert_eq!(busy_asked.load(Ordering::SeqCst), asked_busy);
+            assert!(service.left_alone().contains(&closed) && service.left_alone().contains(&busy));
+
+            // Nor is the one that said no for good when it is asked for
+            // by name, on somebody's word: an address that names it.
+            let named = service.ask_where_named(Some(&closed), feed_filters(&authors, None, 50)).await;
+            assert!(named.is_empty());
+            assert_eq!(closed_asked.load(Ordering::SeqCst), asked_closed);
+
+            closed_relay.shutdown();
+            busy_relay.shutdown();
         });
     }
 
