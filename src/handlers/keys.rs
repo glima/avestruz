@@ -8,7 +8,7 @@
 //! | `j` | The next row: marked, and put at the top of what is in view |
 //! | `k` | The one before |
 //! | Home | The very top: its first row is marked |
-//! | `l`, Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is |
+//! | `l`, Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
 //! | `y` | Copy a link to the marked note that anyone can open, as the chain link under it does |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
 //! | →, ← | Show all of the marked note, if it is a long one, and cut it again: what the button under its text does |
@@ -98,7 +98,7 @@ use crate::nostr::engagement::Mark;
 use crate::nostr::models::Note;
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
-use crate::nostr::thread::ThreadRow;
+use crate::nostr::thread::ShownRow;
 use crate::previews::PreviewState;
 use crate::state::{AppModel, Expanded, FeedState, Page, Passing, RepostMenu, Step, ViewState};
 use crate::views::components::{RowHeights, RowSizes, estimated_note_height, estimated_notification_height};
@@ -123,6 +123,8 @@ enum Leads {
     Thread(EventId),
     /// The profile of this person.
     Profile(PublicKey),
+    /// This answer in full, which is folded where it is.
+    Reply(EventId),
 }
 
 /// A row of the list on show, or something above its rows that is a
@@ -302,17 +304,22 @@ impl AppModel {
             }
             ViewState::Page => Some(match self.pages.last()? {
                 Page::Thread(state) => {
-                    let listed = state.thread.rows();
+                    let listed = &state.shown;
                     let starts = state.heights.starts(
                         listed,
-                        |row: &ThreadRow| row.note.id,
-                        |row, width| estimated_row_height(row, sizes, width, &state.expanded),
+                        |row: &ShownRow| row.id,
+                        |row, width| estimated_row_height(state, row, sizes, width),
                     );
                     // The note the thread is for leads nowhere: it is here.
                     let focused = state.thread.focused();
-                    let leads = |note: EventId| (note != focused).then_some(Leads::Thread(note));
-                    let rows = listed.iter().zip(starts);
-                    let rows = rows.map(|(row, start)| Row { leads: leads(row.note.id), ..Row::of_note(row.note.id, start) });
+                    let row = |row: &ShownRow, start: f32| match row.folded {
+                        // A folded answer shows no note to act on, and
+                        // opening it is unfolding it.
+                        Some(_) => Row { key: Some(row.id), start, leads: Some(Leads::Reply(row.id)), note: None },
+                        None if row.id == focused => Row { leads: None, ..Row::of_note(row.id, start) },
+                        None => Row::of_note(row.id, start),
+                    };
+                    let rows = listed.iter().zip(starts).map(|(shown, start)| row(shown, start));
                     Rows { rows: rows.collect(), here: state.position.get(), marked: state.marked }
                 }
                 // Who they are is above their notes, in the same scroller.
@@ -519,6 +526,10 @@ impl AppModel {
         match self.row_at_the_keys().and_then(|row| row.leads) {
             Some(Leads::Thread(note)) => self.handle_open_thread(note, Whereabouts::default()),
             Some(Leads::Profile(person)) => self.handle_open_profile(person),
+            Some(Leads::Reply(answer)) => {
+                self.handle_show_reply(answer);
+                Task::none()
+            }
             None => Task::none(),
         }
     }

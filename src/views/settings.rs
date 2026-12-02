@@ -15,6 +15,7 @@ use crate::fl;
 use crate::messages::Message;
 use crate::nostr::account::Account;
 use crate::nostr::models::{display_name, short_npub};
+use crate::nostr::trust::MIN_RANK;
 use crate::state::AppModel;
 use crate::views::components::{app_icon, avatar};
 
@@ -172,6 +173,23 @@ impl AppModel {
         widget::Column::new().push(text(fl!("settings-keep-open")).size(14)).push(toggle).spacing(8).into()
     }
 
+    /// Who works out the account's network, if somebody does, and what
+    /// is made of it. Nothing to set: the account says who, in a list of
+    /// its own (see [`crate::nostr::trust`]).
+    fn view_settings_network(&self) -> Element<'_, Message> {
+        let said = match &self.trust.provider {
+            Some(provider) => {
+                fl!("settings-network-provider", relay = provider.relay.as_str_without_trailing_slash(), rank = MIN_RANK)
+            }
+            None => fl!("settings-network-none"),
+        };
+        widget::Column::new()
+            .push(text(fl!("settings-network")).size(14))
+            .push(text(said).size(11).wrapping(Wrapping::WordOrGlyph))
+            .spacing(8)
+            .into()
+    }
+
     /// Whether GitHub is asked, when Avestruz starts, if a newer release
     /// is out.
     fn view_settings_updates(&self) -> Element<'_, Message> {
@@ -212,6 +230,7 @@ impl AppModel {
             .push(self.view_settings_text_size())
             .push(self.view_settings_keep_open())
             .push(self.view_settings_name_client())
+            .push(self.view_settings_network())
             .push(self.view_settings_keeping())
             .push(self.view_settings_updates())
             .push(self.view_settings_logging())

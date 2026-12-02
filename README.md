@@ -36,7 +36,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, the note you are reading stays put when others turn up around it, and the popup reopens where you left it.
 - **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
 - **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
-- **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to.
+- **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to. If your account names a trust provider (NIP-85), replies from people outside your network start folded to one line, to be clicked open.
 - **Profiles** — picture, banner, bio, website, Lightning address, a verified NIP-05 name, and their notes.
 - **Following** — Follow and Unfollow, on a profile and among the people a search found; your contact list is never overwritten if it could not be loaded first.
 - **Settings** — the size of notes' text, whether the popup stays open when you click elsewhere, whether your notes say they were written with Avestruz (a `client` tag, NIP-89; off by default), how long other people's notes are kept, whether to check for a newer release (once per start, asking GitHub; on by default), how much is logged, and signing out; with the version that is running and a link to the source.

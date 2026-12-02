@@ -622,14 +622,6 @@ impl AppModel {
         }
     }
 
-    /// Every open thread, on show or under other pages.
-    pub(crate) fn threads_mut(&mut self) -> impl Iterator<Item = &mut ThreadState> {
-        self.pages.iter_mut().filter_map(|page| match page {
-            Page::Thread(state) => Some(state.as_mut()),
-            Page::Profile(_) | Page::Bookmarks(_) | Page::Search(_) | Page::Notifications(_) => None,
-        })
-    }
-
     /// Every open profile, on show or under other pages.
     pub(crate) fn profiles_mut(&mut self) -> impl Iterator<Item = &mut ProfileState> {
         self.pages.iter_mut().filter_map(|page| match page {

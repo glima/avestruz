@@ -36,6 +36,34 @@
 //! order is the same however the notes arrived: the list is put in order
 //! anew each time notes are added ([`Thread::merge`]).
 //!
+//! # Answers from outside the network
+//!
+//! An account that has a provider of trust scores has a network (see
+//! [`crate::nostr::trust`]), and an answer from somebody outside it is,
+//! as often as not, somebody selling something. Such an answer starts
+//! *folded*: a line that says who wrote it and why it is folded, and
+//! none of what it says, with the answers to it out of sight under it.
+//! Whoever reads the thread unfolds it, if they care to.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     answer["An answer in the thread"] --> open{"The note the thread was opened for, or one it answers? Shown in full before? Written by whoever started the thread?"}
+//!     open -->|"yes"| full["In full"]
+//!     open -->|"no"| answered{"Did whoever started the thread, or somebody in the network, answer it, however far down?"}
+//!     answered -->|"yes"| full
+//!     answered -->|"no"| who{"Is who wrote it in the network?"}
+//!     who -->|"yes"| full
+//!     who -->|"no"| folded["Folded, and the answers to it out of sight"]
+//!     who -->|"not known yet"| waiting{"Are the relays still to answer?"}
+//!     waiting -->|"yes"| held["Not shown yet: it is shown one way or the other when they have"]
+//!     waiting -->|"no"| full
+//! ```
+//!
+//! An answer nothing is known of yet is kept back until the relays have
+//! answered, and not shown in full to be folded a moment later: a row
+//! never gets smaller under its reader. Nor does one that was shown in
+//! full get folded afterwards, whatever turns out about who wrote it.
+//!
 //! Where a thread's notes come from, and which relays are asked, is in
 //! [`crate::guide::flows`].
 
@@ -52,6 +80,30 @@ pub struct ThreadRow {
     /// How many answers deep the note is: 0 for one that answers nothing
     /// the thread knows.
     pub depth: usize,
+}
+
+/// One row of a thread as it is shown: a note in full, or an answer
+/// from outside the network, folded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownRow {
+    /// Which note it shows.
+    pub id: EventId,
+    /// Which of the thread's rows that is (see [`Thread::rows`]).
+    pub at: usize,
+    /// For a folded answer, how many answers are out of sight under it.
+    /// `None` for a note in full.
+    pub folded: Option<usize>,
+}
+
+/// How an answer is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// In full.
+    Open,
+    /// As a line that says who wrote it, with what answers it out of sight.
+    Folded,
+    /// Not yet: it is not known which of the other two it is to be.
+    Held,
 }
 
 /// The notes of one conversation, in reading order.
@@ -135,6 +187,86 @@ impl Thread {
     /// Whether a note is known that answers the focused one.
     pub fn has_replies(&self) -> bool {
         self.rows.iter().any(|row| row.note.reply_to.is_some_and(|reply| reply.parent == self.focused))
+    }
+
+    /// The rows before the row `at` that it is under, however far up:
+    /// the note it answers, the one that answers, and so on.
+    fn above(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut depth = self.rows.get(at).map_or(0, |row| row.depth);
+        (0..at).rev().filter(move |before| {
+            let over = self.rows.get(*before).is_some_and(|row| row.depth < depth);
+            if over {
+                depth = self.rows.get(*before).map_or(0, |row| row.depth);
+            }
+            over
+        })
+    }
+
+    /// Whether any of the rows under the row `at`, however far down,
+    /// is one that `speaks`.
+    fn answered_by(&self, at: usize, speaks: impl Fn(&Note) -> bool) -> bool {
+        let depth = self.rows.get(at).map_or(0, |row| row.depth);
+        let under = self.rows.iter().skip(at + 1).take_while(|row| row.depth > depth);
+        under.into_iter().any(|row| speaks(&row.note))
+    }
+
+    /// The thread as it is shown (see the [module](self)): its notes in
+    /// reading order, the answers from outside the network folded, and
+    /// nothing of what is under one that is.
+    ///
+    /// `opened` are the notes that were shown in full already, or that
+    /// their reader unfolded: they stay so. `in_network` says whether
+    /// somebody is in the account's network, if that is known; with no
+    /// network, it says everybody is. An answer it knows nothing of is
+    /// kept back while the thread is `waiting` for the relays, and
+    /// shown in full once it is not.
+    pub fn shown(
+        &self,
+        opened: &HashSet<EventId>,
+        waiting: bool,
+        in_network: impl Fn(&PublicKey) -> Option<bool>,
+    ) -> Vec<ShownRow> {
+        let started_by = self.rows.first().map(|row| row.note.author);
+        let speaks = |note: &Note| Some(note.author) == started_by || in_network(&note.author) == Some(true);
+        // The note the thread is for, and what it answers, are never
+        // folded: what is under a folded answer is out of sight.
+        let kept_open: HashSet<usize> = self.focused_row().into_iter().flat_map(|row| self.above(row).chain([row])).collect();
+        let fate = |at: usize, row: &ThreadRow| {
+            let open = row.depth == 0 || kept_open.contains(&at) || opened.contains(&row.note.id) || speaks(&row.note);
+            if open || self.answered_by(at, speaks) {
+                return Fate::Open;
+            }
+            match in_network(&row.note.author) {
+                Some(false) => Fate::Folded,
+                None if waiting => Fate::Held,
+                _ => Fate::Open,
+            }
+        };
+
+        let mut shown: Vec<ShownRow> = Vec::with_capacity(self.rows.len());
+        // How deep the answer is that what follows is out of sight
+        // under, and which of the rows shown it is, if it is shown.
+        let mut under: Option<(usize, Option<usize>)> = None;
+        for (at, row) in self.rows.iter().enumerate() {
+            if let Some((depth, folded)) = under {
+                if row.depth > depth {
+                    if let Some(hidden) = folded.and_then(|folded| shown.get_mut(folded)).and_then(|row| row.folded.as_mut()) {
+                        *hidden += 1;
+                    }
+                    continue;
+                }
+                under = None;
+            }
+            match fate(at, row) {
+                Fate::Open => shown.push(ShownRow { id: row.note.id, at, folded: None }),
+                Fate::Folded => {
+                    under = Some((row.depth, Some(shown.len())));
+                    shown.push(ShownRow { id: row.note.id, at, folded: Some(0) });
+                }
+                Fate::Held => under = Some((row.depth, None)),
+            }
+        }
+        shown
     }
 
     /// Add `notes`, each where it belongs. One that is already here is
@@ -260,6 +392,118 @@ mod tests {
         quoting.quoted = vec![note(9, 50, 0, 0, c)];
         assert_eq!(thread.merge([quoting.clone(), note(2, 200, 1, 1, b)]), [a, c]);
         assert_eq!(thread.rows()[0].note, quoting);
+    }
+
+    /// Each row shown as (note, how many answers are folded under it).
+    fn shown(
+        thread: &Thread,
+        opened: &[u8],
+        waiting: bool,
+        in_network: impl Fn(&PublicKey) -> Option<bool>,
+    ) -> Vec<(u8, Option<usize>)> {
+        let opened = opened.iter().map(|byte| id(*byte)).collect();
+        let rows = thread.shown(&opened, waiting, in_network);
+        // Each says which of the thread's rows it is.
+        assert!(rows.iter().all(|row| thread.rows()[row.at].note.id == row.id));
+        rows.iter().map(|row| (row.id.as_bytes()[0], row.folded)).collect()
+    }
+
+    #[test]
+    fn an_answer_from_outside_the_network_is_folded_with_what_answers_it() {
+        let [me, friend, spammer, other] = [(); 4].map(|()| Keys::generate().public_key());
+        let in_network = |person: &PublicKey| Some(*person == friend);
+        // 1 is mine. 2 (a friend) and 3 (spam) answer it; 4 and 5 (more
+        // spam) answer 3, and 6 answers 5.
+        let mut thread = Thread::new(id(1), None);
+        thread.merge([
+            note(1, 100, 0, 0, me),
+            note(2, 200, 1, 1, friend),
+            note(3, 300, 1, 1, spammer),
+            note(4, 400, 1, 3, other),
+            note(5, 500, 1, 3, spammer),
+            note(6, 600, 1, 5, other),
+        ]);
+        assert_eq!(shown(&thread, &[], false, in_network), [(1, None), (2, None), (3, Some(3))]);
+
+        // Unfolded by its reader, the answers to it are judged each for
+        // itself: both are folded, one with what answers it.
+        assert_eq!(shown(&thread, &[3], false, in_network), [(1, None), (2, None), (3, None), (4, Some(0)), (5, Some(1))]);
+
+        // With no network, nothing is: everybody is said to be in it.
+        let all: Vec<(u8, Option<usize>)> = (1..=6).map(|byte| (byte, None)).collect();
+        assert_eq!(shown(&thread, &[], false, |_| Some(true)), all);
+    }
+
+    #[test]
+    fn what_whoever_started_it_or_somebody_in_the_network_answered_is_not_folded() {
+        let [me, friend, stranger, other] = [(); 4].map(|()| Keys::generate().public_key());
+        let in_network = |person: &PublicKey| Some(*person == friend);
+        // 2 and 5 are a stranger's. I answered 2 myself (3), and a friend
+        // answered an answer to 5 (7, under 6).
+        let mut thread = Thread::new(id(1), None);
+        thread.merge([
+            note(1, 100, 0, 0, me),
+            note(2, 200, 1, 1, stranger),
+            note(3, 300, 1, 2, me),
+            note(5, 500, 1, 1, stranger),
+            note(6, 600, 1, 5, other),
+            note(7, 700, 1, 6, friend),
+            note(8, 800, 1, 5, other),
+        ]);
+        // Both stay open, and so does 6, which the friend answered; 8,
+        // which nobody did, is folded.
+        let rows = shown(&thread, &[], false, in_network);
+        assert_eq!(rows, [(1, None), (2, None), (3, None), (5, None), (6, None), (7, None), (8, Some(0))]);
+
+        // What whoever started the thread wrote is never folded, whoever
+        // they are: a thread of a stranger's is read for what they say.
+        let mut theirs = Thread::new(id(1), None);
+        theirs.merge([note(1, 100, 0, 0, stranger), note(2, 200, 1, 1, other), note(3, 300, 1, 1, stranger)]);
+        assert_eq!(shown(&theirs, &[], false, in_network), [(1, None), (2, Some(0)), (3, None)]);
+    }
+
+    #[test]
+    fn the_note_a_thread_is_for_and_what_it_answers_are_never_folded() {
+        let [me, stranger] = [(); 2].map(|()| Keys::generate().public_key());
+        // Opened for 3, a stranger's answer to a stranger's answer.
+        let mut thread = Thread::new(id(3), None);
+        thread.merge([
+            note(1, 100, 0, 0, me),
+            note(2, 200, 1, 1, stranger),
+            note(3, 300, 1, 2, stranger),
+            note(4, 400, 1, 3, stranger),
+            note(5, 500, 1, 1, stranger),
+        ]);
+        let rows = shown(&thread, &[], false, |_| Some(false));
+        assert_eq!(rows, [(1, None), (2, None), (3, None), (4, Some(0)), (5, Some(0))]);
+
+        // Notes that answer nothing the thread knows stand at its top,
+        // and are not answers to fold.
+        let mut loose = Thread::new(id(9), None);
+        loose.merge([note(3, 300, 1, 2, stranger), note(5, 500, 7, 6, stranger)]);
+        assert_eq!(shown(&loose, &[], false, |_| Some(false)), [(3, None), (5, None)]);
+    }
+
+    #[test]
+    fn an_answer_nothing_is_known_of_is_kept_back_until_the_relays_have_answered() {
+        let [me, friend, stranger] = [(); 3].map(|()| Keys::generate().public_key());
+        let in_network = |person: &PublicKey| (*person == friend).then_some(true);
+        let mut thread = Thread::new(id(1), None);
+        thread.merge([
+            note(1, 100, 0, 0, me),
+            note(2, 200, 1, 1, stranger),
+            note(3, 300, 1, 2, stranger),
+            note(4, 400, 1, 1, friend),
+        ]);
+        // While they are still to answer: neither it nor what is under
+        // it, and no row in its place.
+        assert_eq!(shown(&thread, &[], true, in_network), [(1, None), (4, None)]);
+        // They answered, and nothing was said of who wrote it: in full.
+        assert_eq!(shown(&thread, &[], false, in_network), [(1, None), (2, None), (3, None), (4, None)]);
+        // What was shown in full stays so, whatever turns out later.
+        assert_eq!(shown(&thread, &[2], false, |_| Some(false)), [(1, None), (2, None), (3, Some(0)), (4, Some(0))]);
+        // A thread with nothing in it shows nothing.
+        assert!(Thread::new(id(1), None).shown(&Default::default(), true, in_network).is_empty());
     }
 
     #[test]

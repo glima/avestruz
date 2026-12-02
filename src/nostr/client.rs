@@ -95,6 +95,7 @@ use crate::nostr::relay_lists::{self, Kept, ListedRelays, RelayLists, Section};
 use crate::nostr::search::{self, Found, SearchFor};
 use crate::nostr::sightings::Sightings;
 use crate::nostr::sweep;
+use crate::nostr::trust::{self, Asking, Provider, Ranks};
 
 /// How many notes one page of a feed asks for.
 pub const FEED_PAGE: usize = 50;
@@ -150,6 +151,10 @@ pub(crate) const RELAY_LISTS_FRESH: Duration = Duration::from_secs(60 * 60);
 
 /// How long a relay that searches gets to answer.
 pub(crate) const SEARCH_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// How long the relay of a provider of trust scores gets to say what it
+/// has of the people in a conversation, which waits for it.
+pub(crate) const TRUST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many of the relays an account's own relay list says it writes to
 /// are joined to the ones the config names.
@@ -2020,6 +2025,109 @@ impl NostrService {
         }
     }
 
+    /// Who works out ranks for `account`, by the list it names its
+    /// providers of trust scores in (NIP-85, see [`trust`]): the list in
+    /// the store, or the newest the relays have. `None` if it has no
+    /// such list, or names nobody for ranks in the open.
+    pub async fn trust_provider(&self, account: PublicKey, source: Source) -> Result<Option<Provider>, FetchError> {
+        let list = match source {
+            Source::Store => self.stored_list(trust::PROVIDERS_KIND, account).await,
+            Source::Relays => self.newest_list(trust::PROVIDERS_KIND, account).await?,
+        };
+        Ok(list.as_ref().and_then(trust::rank_provider))
+    }
+
+    /// The conversation around the note `focused`, as [`Self::thread`]
+    /// gives it, and what the account's provider of trust scores says of
+    /// those who wrote in it, if it has one (`asking`): of those `source`
+    /// knows to have written in it, less who need not be asked about.
+    ///
+    /// The relays are asked about everybody the store has in the
+    /// conversation, and not only those whose notes the relays sent
+    /// this time: an answer the store had before, which no relay
+    /// answering now has, is shown all the same, and what it is shown
+    /// as is the provider's to say.
+    pub async fn thread_with_ranks(
+        &self,
+        source: Source,
+        focused: EventId,
+        whereabouts: &Whereabouts,
+        asking: Option<&Asking>,
+    ) -> (Result<Vec<Note>, FetchError>, Ranks) {
+        let result = self.thread(source, focused, whereabouts).await;
+        let Some(asking) = asking else {
+            return (result, Ranks::default());
+        };
+        let mut wrote: Vec<PublicKey> = result.iter().flatten().map(|note| note.author).collect();
+        if source == Source::Relays
+            && let Ok(stored) = self.thread(Source::Store, focused, whereabouts).await
+        {
+            wrote.extend(stored.iter().map(|note| note.author));
+        }
+        let ranks = self.trust_ranks(&asking.provider, &asking.about(wrote), source).await;
+        (result, ranks)
+    }
+
+    /// What `provider` says of `people`, as far as `source` knows.
+    ///
+    /// The store has the cards that were received before, and so knows
+    /// of those it has one for. The provider's relay, which the account
+    /// itself named, is asked about them all, and what it sends is kept
+    /// in the store: if it answers in full, those it sent no card for
+    /// have none. If it does not (it could not be reached, it ran out
+    /// of time, it went away while answering), they are no better known
+    /// than before: somebody is only outside the network on the
+    /// provider's word, never for want of it.
+    pub async fn trust_ranks(&self, provider: &Provider, people: &[PublicKey], source: Source) -> Ranks {
+        let mut ranks = Ranks::default();
+        let filters = trust::card_filters(provider, people);
+        if filters.is_empty() {
+            return ranks;
+        }
+        let mut read = |cards: Vec<Event>| {
+            for (person, rank) in cards.iter().filter(|card| card.pubkey == provider.key).filter_map(trust::rank_on) {
+                ranks.set(person, rank);
+            }
+        };
+        for filter in filters.clone() {
+            match self.client.database().query(filter).await {
+                Ok(cards) => read(cards.into_iter().collect()),
+                Err(e) => tracing::warn!("the cards of trust could not be read from the store: {e}"),
+            }
+        }
+        if source == Source::Store {
+            return ranks;
+        }
+
+        let relay = &provider.relay;
+        let pool = if self.reachable_relays().await.contains(relay) {
+            Pool::Home
+        } else if self.connected(vec![(relay.clone(), ())]).await.is_empty() {
+            tracing::warn!("{relay}, where the cards of trust are, could not be reached");
+            return ranks;
+        } else {
+            Pool::Others
+        };
+        match self.ask(pool, relay, filters, TRUST_TIMEOUT).await {
+            Ok(Asked { events, in_time }) => {
+                read(events);
+                // A relay that went away in the middle of answering
+                // sends no more, as one that has no more does: only one
+                // that is still there said that was all.
+                let still_there =
+                    matches!(self.pool(pool).relay(relay).await, Ok(Some(there)) if there.status() == RelayStatus::Connected);
+                // All it has was sent: whoever it sent nothing of has no card.
+                if in_time && still_there {
+                    for person in people.iter().filter(|person| !ranks.has(person)).copied().collect::<Vec<_>>() {
+                        ranks.set(person, None);
+                    }
+                }
+            }
+            Err(e) => tracing::warn!("{relay} could not be asked for cards of trust: {e}"),
+        }
+        ranks
+    }
+
     /// Who `account` follows, by the contact list already in the store.
     /// `None` if the store has no list of theirs.
     pub async fn cached_contacts(&self, account: PublicKey) -> Option<Vec<PublicKey>> {
@@ -3335,6 +3443,95 @@ mod tests {
         });
         drop(runtime);
         let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn who_is_in_the_network_is_asked_of_the_relay_the_account_named() {
+        use crate::nostr::trust::{Asking, CARD_KIND, PROVIDERS_KIND, Provider, Ranks};
+
+        with_relays("trust", 2, 20, async |service, relays, urls| {
+            let (me, provider, ranked, low, unranked) =
+                (Keys::generate(), Keys::generate(), Keys::generate(), Keys::generate(), Keys::generate());
+            let tagged = |kind: Kind, tags: &[&[&str]], keys: &Keys| {
+                let tags = tags.iter().map(|tag| Tag::parse(tag.iter().copied()).unwrap());
+                EventBuilder::new(kind, "").tags(tags).finalize(keys).unwrap()
+            };
+            // The account's list is on its own relay, and names a provider
+            // whose cards are on another.
+            let by = provider.public_key().to_hex();
+            let named = [&["30382:rank", by.as_str(), urls[1].as_str()][..]];
+            relays[0].add_event(tagged(PROVIDERS_KIND, &named, &me)).await.unwrap();
+            assert_eq!(service.trust_provider(me.public_key(), Source::Store).await.unwrap(), None);
+            let found = service.trust_provider(me.public_key(), Source::Relays).await.unwrap();
+            assert_eq!(found, Some(Provider { key: provider.public_key(), relay: urls[1].clone() }));
+            assert_eq!(service.trust_provider(me.public_key(), Source::Store).await.unwrap(), found, "it is kept");
+            let found = found.unwrap();
+            // Somebody else has no such list.
+            assert_eq!(service.trust_provider(ranked.public_key(), Source::Relays).await.unwrap(), None);
+
+            // The provider has a card for two of three people; and
+            // somebody else wrote one about the third, which is nothing.
+            let card = |about: &Keys, rank: &str, by: &Keys| {
+                tagged(CARD_KIND, &[&["d", &about.public_key().to_hex()], &["rank", rank]], by)
+            };
+            relays[1].add_event(card(&ranked, "90", &provider)).await.unwrap();
+            relays[1].add_event(card(&low, "2", &provider)).await.unwrap();
+            relays[1].add_event(card(&unranked, "99", &me)).await.unwrap();
+
+            let people = [ranked.public_key(), low.public_key(), unranked.public_key()];
+            // The store knows nothing until the relay was asked.
+            assert_eq!(service.trust_ranks(&found, &people, Source::Store).await, Ranks::default());
+            // One at a time: the relay of these tests, asked for the
+            // cards about several people at once, looks for the first.
+            let mut ranks = Ranks::default();
+            for person in &people {
+                ranks.extend(service.trust_ranks(&found, std::slice::from_ref(person), Source::Relays).await);
+            }
+            let in_network = |ranks: &Ranks| people.map(|person| ranks.in_network(&person));
+            assert_eq!(in_network(&ranks), [Some(true), Some(false), Some(false)]);
+            // Of nobody, nothing is asked.
+            assert!(service.trust_ranks(&found, &[], Source::Relays).await.is_empty());
+
+            // The cards it sent are in the store, which knows those two
+            // from now on, all asked about at once. Of the third it says
+            // nothing: only the relay can say there is no card.
+            let stored = service.trust_ranks(&found, &people, Source::Store).await;
+            assert_eq!(in_network(&stored), [Some(true), Some(false), None]);
+            // A conversation is asked about with those who wrote in it:
+            // the relays have what started it, and the store alone an
+            // answer to it, which no relay has any more.
+            let stranger = Keys::generate();
+            let started = note_by(&me, "what started it", 100, vec![]);
+            let answer = note_by(&stranger, "an answer", 200, vec![Tag::parse(["e", &started.id.to_hex(), "", "root"]).unwrap()]);
+            relays[0].add_event(started.clone()).await.unwrap();
+            service.client.database().save_event(&started).await.unwrap();
+            service.client.database().save_event(&answer).await.unwrap();
+            let asking =
+                Asking { provider: found.clone(), me: Some(me.public_key()), follows: HashSet::new(), ranks: Ranks::default() };
+            let whereabouts = Whereabouts::default();
+            // The store knows of no card of theirs, and says nothing.
+            let (stored, ranks) = service.thread_with_ranks(Source::Store, started.id, &whereabouts, Some(&asking)).await;
+            let mut both = ids(&stored.unwrap());
+            both.sort();
+            assert_eq!(both, sorted(vec![started.id, answer.id]));
+            assert!(ranks.is_empty());
+            // The relays send the note that started it and not the
+            // answer, and whoever wrote the answer is asked about all
+            // the same: the provider has no card for them.
+            let (fetched, ranks) = service.thread_with_ranks(Source::Relays, started.id, &whereabouts, Some(&asking)).await;
+            assert!(fetched.unwrap().iter().all(|note| note.id != answer.id));
+            assert_eq!(ranks.in_network(&stranger.public_key()), Some(false));
+            assert_eq!(ranks.in_network(&me.public_key()), None, "the account itself is not asked about");
+            // With no provider, nobody is asked anything.
+            let (plain, ranks) = service.thread_with_ranks(Source::Relays, started.id, &whereabouts, None).await;
+            assert!(plain.is_ok() && ranks.is_empty());
+
+            // Nor is anything said of them when the relay is not there
+            // to be asked: nobody is outside for want of an answer.
+            let nowhere = Provider { relay: RelayUrl::parse("ws://127.0.0.1:9").unwrap(), ..found.clone() };
+            let unanswered = service.trust_ranks(&nowhere, &people, Source::Relays).await;
+            assert_eq!(in_network(&unanswered), [Some(true), Some(false), None]);
+        });
     }
 
     /// A relay that says no to every question, in the words of `prefix`,

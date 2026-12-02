@@ -63,7 +63,7 @@ use crate::video::Videos;
 pub use crate::messages::Message;
 use crate::nostr::notifications::Tab;
 pub use crate::state::{AppModel, BookmarkState, FeedState, LoginProgress, MediaState, RelaysState, ViewState};
-use crate::state::{NotificationsState, PopupKeyboard, REACTIONS_OFFERED, Step};
+use crate::state::{NotificationsState, PopupKeyboard, REACTIONS_OFFERED, Step, Trust};
 
 /// The name the panel, the settings and the keyring know Avestruz by.
 pub const APP_ID: &str = "io.github.cosmic-applet-avestruz";
@@ -263,6 +263,7 @@ impl cosmic::Application for AppModel {
             preview_requests: Arc::new(Mutex::new(preview_requests)),
             http: http::client(),
             error_message: None,
+            trust: Trust::default(),
             available_update: None,
             update_check_started: false,
         };
@@ -777,7 +778,15 @@ impl AppModel {
 
             // Thread handlers
             Message::OpenThread(id, whereabouts) => self.handle_open_thread(id, whereabouts),
-            Message::ThreadLoaded { focused, source, result } => self.handle_thread_loaded(focused, source, result),
+            Message::ThreadLoaded { focused, source, result, ranks } => self.handle_thread_loaded(focused, source, result, ranks),
+            Message::ShowReply(id) => {
+                self.handle_show_reply(id);
+                Task::none()
+            }
+            Message::TrustProviderLoaded { account, source, result } => {
+                self.handle_trust_provider_loaded(account, source, result);
+                Task::none()
+            }
 
             // Profile handlers
             Message::OpenProfile(public_key) => self.handle_open_profile(public_key),

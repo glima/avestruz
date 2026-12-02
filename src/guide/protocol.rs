@@ -35,6 +35,7 @@
 //!     subgraph own["What the account keeps"]
 //!         k10003["10003: bookmarks"]
 //!         lists["10006, 10007, 10050, 10086, 10089: lists of relays"]
+//!         k10040["10040: who works out trust scores for it"]
 //!         k31234["31234: drafts"]
 //!     end
 //!     done --> said
@@ -57,11 +58,13 @@
 //! | 10003 | A bookmark list | Its private half | Its private half | [`crate::nostr::bookmarks`] |
 //! | 10006 | Blocked relays | Yes | Yes | [`crate::nostr::relay_lists`] |
 //! | 10007 | Search relays | Yes | Yes | [`crate::nostr::relay_lists`] |
+//! | 10040 | Trust providers: who works out trust scores for the account, and where (NIP-85) | Yes: who it names for ranks, in the open | No | [`crate::nostr::trust`] |
 //! | 10050 | The relays direct messages go to | Yes | Yes | [`crate::nostr::relay_lists`] |
 //! | 10063 | A media server list (BUD-03) | Yes | Yes | [`crate::nostr::blossom`] |
 //! | 10086 | Indexer relays | Yes | Yes | [`crate::nostr::relay_lists`] |
 //! | 10089 | Trusted relays | Yes | Yes | [`crate::nostr::relay_lists`] |
 //! | 24242 | An authorization to send a file to media servers (BUD-11) | No | Signed, and sent to no relay: it goes to the media servers, with the file | [`crate::nostr::blossom`] |
+//! | 30382 | A trust provider's card about one person (NIP-85) | Its rank, from the provider the account named | No | [`crate::nostr::trust`] |
 //! | 31234 | A draft wrap | Yes | Yes, to the relay it runs itself alone | [`crate::nostr::kept_drafts`] |
 //!
 //! A feed shows kinds 1 and 1111. Anything else that a note quotes or a
@@ -94,6 +97,7 @@
 //! | 65 | Relay lists | Where the account writes, where everyone else is read from, and where what names the account is looked for: the relays it reads | [`crate::nostr::outbox`] |
 //! | 70 | Protected events | A note whose author asked that it go nowhere they didn't send it is reposted without being carried whole | [`crate::nostr::engagement`] |
 //! | 84 | Highlights | Shown in the feed, on profiles and wherever a note is. Not written | [`crate::nostr::content`] |
+//! | 85 | Trusted assertions | The account's provider of ranks is read from its list, and asked for its cards about those who answer in a thread: an answer from somebody it does not rank starts folded | [`crate::nostr::trust`], [`crate::nostr::thread`] |
 //! | 92 | `imeta` tags | Read for a picture's size, so that its room is held before it arrives; and for which links are videos, their proportions and the picture that stands for them. Written for each file attached to a note: its kind, hash, size, and a picture's width and height | [`crate::nostr::content`], [`crate::nostr::blossom`] |
 //!
 //! Beside the NIPs, zapping speaks LNURL-pay to a Lightning address

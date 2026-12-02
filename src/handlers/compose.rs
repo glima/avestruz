@@ -659,9 +659,11 @@ impl AppModel {
                 Task::batch([shown, self.look_up_people(people)])
             }
             Target::Reply(parent) => {
-                for state in self.threads_mut().filter(|state| state.thread.contains(parent)) {
-                    people.extend(state.thread.merge([note.clone()]));
-                }
+                self.with_threads(|state, network, _| {
+                    if state.thread.contains(parent) {
+                        people.extend(state.take([note.clone()], network));
+                    }
+                });
                 // The note answered has one more answer, wherever it shows.
                 if let Some(engagement) = self.engagement.get_mut(&parent) {
                     engagement.replies += 1;

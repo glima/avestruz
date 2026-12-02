@@ -36,6 +36,7 @@
 //!     hints["Relays the address of a note names"] --> others
 //!     indexers["The account's indexer relays"] --> others
 //!     search["The account's search relays"] --> others
+//!     trust["The relay of the account's provider of trust scores"] --> others
 //!     home <--> store
 //!     others --> store
 //!     private <--> store
@@ -44,7 +45,7 @@
 //!
 //! | | The home pool | The pool of other people's | The relay it runs itself |
 //! |---|---|---|---|
-//! | Which relays | The account's own: the config's, then the ones its relay list says it writes to | The ones other people's relay lists name, the ones a note's address names, and the account's indexer and search relays | One, over the same store |
+//! | Which relays | The account's own: the config's, then the ones its relay list says it writes to | The ones other people's relay lists name, the ones a note's address names, the account's indexer and search relays, and the relay of its provider of trust scores | One, over the same store |
 //! | Asked about | Everything | The people who list each, and nobody else | The account's drafts |
 //! | Sent | Everything the account writes | What is meant for the people who read there | Drafts, and nothing else |
 //! | Connected | For as long as the applet runs | When something is asked of them, and for a while after | It listens nowhere: a connection is made in memory |
@@ -265,6 +266,13 @@
 //!
 //! There are no built-in search or indexer relays. An account that has
 //! set none searches nowhere, and the page says where to set them.
+//!
+//! One more relay is the account's to name, in a list of another kind:
+//! the one its provider of trust scores keeps its cards on (kind 10040,
+//! NIP-85; see [`crate::nostr::trust`]). It is asked one thing, when a
+//! thread opens: what the provider says of those who wrote in it and
+//! are not followed, each of them once while the applet runs. With no
+//! such list, no relay is asked, and nothing is folded.
 //!
 //! Where: [`crate::nostr::relay_lists`], [`crate::handlers::relays`],
 //! [`crate::views::relays`].

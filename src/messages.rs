@@ -55,6 +55,7 @@ use crate::nostr::outbox::Whereabouts;
 use crate::nostr::relay_info::RelayInfo;
 use crate::nostr::relay_lists::{ListedRelays, RelayLists, Section};
 use crate::nostr::search::{Found, SearchFor};
+use crate::nostr::trust::{Provider, Ranks};
 use crate::nostr::zap::{Invoice, ZapError};
 use crate::previews::Linked;
 use crate::screen::Screen;
@@ -222,8 +223,13 @@ pub enum Message {
     /// Show the thread of this note, which may be where the second says
     /// if it is not at hand
     OpenThread(EventId, Whereabouts),
-    /// The conversation around a thread's note, as far as one source knows it
-    ThreadLoaded { focused: EventId, source: Source, result: Result<Vec<Note>, FetchError> },
+    /// The conversation around a thread's note, as far as one source knows it, and what the account's provider of trust
+    /// scores says of those who wrote in it
+    ThreadLoaded { focused: EventId, source: Source, result: Result<Vec<Note>, FetchError>, ranks: Ranks },
+    /// Show in full the answer from outside the account's network that is folded in the thread on show
+    ShowReply(EventId),
+    /// Who works out trust scores for `account`, as one source knows it
+    TrustProviderLoaded { account: PublicKey, source: Source, result: Result<Option<Provider>, FetchError> },
 
     // Profiles
     /// Show this person's profile

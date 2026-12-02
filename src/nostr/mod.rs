@@ -76,6 +76,7 @@
 //! | [`sightings`] | Which relays each note was seen on |
 //! | [`sweep`] | What the event store lets go of, and what it keeps however old |
 //! | [`thread`] | A conversation: a note, what it answers, and what answers it |
+//! | [`trust`] | Who is in the account's network, as its provider of trust scores says |
 //! | [`zap`] | Asking someone's Lightning address for an invoice that zaps a note |
 //!
 //! Which NIP and which kind each of these speaks is in
@@ -106,4 +107,5 @@ pub mod share;
 pub mod sightings;
 pub mod sweep;
 pub mod thread;
+pub mod trust;
 pub mod zap;

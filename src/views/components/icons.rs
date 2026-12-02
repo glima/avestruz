@@ -29,6 +29,10 @@ const BELL_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/bell-symbo
 const SHOW_MORE_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/show-more-symbolic.svg");
 const SHOW_LESS_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/show-less-symbolic.svg");
 
+/// A shield: what is kept at a distance. The icon theme has locks and
+/// badges, each saying something else.
+const SHIELD_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/shield-symbolic.svg");
+
 /// An embedded icon that is drawn in whatever colour it is given.
 fn symbolic(svg: &'static [u8]) -> icon::Handle {
     let mut handle = icon::from_svg_bytes(svg);
@@ -76,6 +80,11 @@ pub fn fold_icon(less: bool) -> icon::Handle {
 /// A bell: the way to what the account is told of.
 pub fn bell_icon() -> icon::Handle {
     symbolic(BELL_ICON_SVG)
+}
+
+/// A shield: an answer from outside the account's network.
+pub fn shield_icon() -> icon::Handle {
+    symbolic(SHIELD_ICON_SVG)
 }
 
 /// Two machines, one on the other: the relays a note was seen on.

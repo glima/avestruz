@@ -247,6 +247,11 @@
 //! A relay built in for searching would be a party every user's searches
 //! are sent to because a developer chose it.
 //!
+//! And for who is trusted: **whose answers are folded in a thread is the
+//! account's provider of trust scores to say**, which the account names
+//! in a list of its own (NIP-85). With none named, nobody is outside
+//! anything, and nothing is folded ([`crate::nostr::trust`]).
+//!
 //! The same goes for media servers: **where an account's files are kept
 //! is the account's to say**, in its server list. With none set, nothing
 //! can be attached, and the page they are set on opens instead and says

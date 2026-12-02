@@ -105,6 +105,11 @@ thread-not-found = That note could not be found on the relays.
 thread-loading = Loading replies…
 thread-no-replies = No replies yet.
 thread-reply = Reply
+thread-outside-network = Outside your network · click to show
+thread-folded-replies = { $count ->
+    [one] +{ $count } reply
+   *[other] +{ $count } replies
+}
 
 # Profiles
 profile-title = Profile
@@ -143,6 +148,9 @@ settings-keep-days = { $days ->
     }
 settings-keep-forever = For good
 settings-keep-description = How long other people's notes, and the reactions, reposts and zaps on them, stay on this machine once they were read. Older ones are asked of the relays again when they are looked at. Your own notes and your bookmarks stay.
+settings-network = Your network
+settings-network-provider = In a thread, replies from people outside your network start folded. Your network is you, the people you follow, and anyone your trust provider ranks { $rank } or higher. Its scores are read from { $relay }, as your account's list of trust providers says (NIP-85).
+settings-network-none = Your account names no trust provider (NIP-85), so no reply is folded. Name one with a client that edits that list, and replies in a thread from people it does not rank will start folded here.
 settings-updates = Check for updates
 settings-updates-description = Once each time it starts, Avestruz asks GitHub whether a newer release is out, and says so here if one is. Nothing about you or your account is sent.
 update-available = Avestruz { $version } is out

@@ -15,10 +15,11 @@ use cosmic::widget::{self, button, container, text};
 
 use crate::fl;
 use crate::messages::Message;
-use crate::nostr::thread::ThreadRow;
-use crate::state::{AppModel, Expanded, ThreadState};
+use crate::nostr::thread::ShownRow;
+use crate::state::{AppModel, ThreadState};
 use crate::views::components::{
-    RowSizes, VirtualList, estimated_note_height, list_scroller, marking, note_row, opening_thread, status_line,
+    RowSizes, VirtualList, estimated_note_height, folded_reply, folded_reply_height, list_scroller, marking, note_row,
+    opening_thread, status_line,
 };
 
 /// How far an answer is set in from the note it answers, and how many
@@ -37,13 +38,17 @@ const FOCUSED_TINT: f32 = 0.06;
 const FOCUSED_PADDING: u16 = 6;
 const FOCUSED_RADIUS: f32 = 6.0;
 
-/// How tall a thread row will be, near enough, before it has been laid
-/// out, set in `sizes` in a list `width` wide, with the long notes among
-/// `expanded` in full. An answer set in is a little narrower than the
-/// estimate assumes, and so sometimes a line taller: the list finds out
-/// when the row is in view.
-pub fn estimated_row_height(row: &ThreadRow, sizes: RowSizes, width: f32, expanded: &Expanded) -> f32 {
-    estimated_note_height(&row.note, sizes, width, expanded.has(&row.note.id))
+/// How tall the row `shown` of the thread `state` will be, near enough,
+/// before it has been laid out, set in `sizes` in a list `width` wide.
+/// A folded answer is as tall as every folded answer. An answer in full
+/// that is set in is a little narrower than the estimate assumes, and so
+/// sometimes a line taller: the list finds out when the row is in view.
+pub fn estimated_row_height(state: &ThreadState, shown: &ShownRow, sizes: RowSizes, width: f32) -> f32 {
+    match (shown.folded, state.row(shown)) {
+        (Some(_), _) => folded_reply_height(sizes),
+        (None, Some(row)) => estimated_note_height(&row.note, sizes, width, state.expanded.has(&row.note.id)),
+        (None, None) => 0.0,
+    }
 }
 
 /// `note`, the row of an answer `depth` deep, set in under what it answers
@@ -100,16 +105,23 @@ impl AppModel {
         let context = self.row_context(&state.expanded, state.marked);
         let (accent, sizes) = (context.accent, context.sizes);
         let focused = state.thread.focused();
-        let list: VirtualList<'_, ThreadRow, _, Message, cosmic::Theme, cosmic::Renderer> = VirtualList::new(
-            state.thread.rows(),
+        let list: VirtualList<'_, ShownRow, _, Message, cosmic::Theme, cosmic::Renderer> = VirtualList::new(
+            &state.shown,
             &state.heights,
-            |row: &ThreadRow| row.note.id,
-            move |row, width| estimated_row_height(row, sizes, width, context.expanded),
-            move |_index, row| {
-                let note = note_row(&row.note, &context);
-                let note =
-                    if row.note.id == focused { picked_out(note, accent) } else { opening_thread(note, row.note.id, &context) };
-                set_in(marking(note, row.note.id, &context), row.depth)
+            |shown: &ShownRow| shown.id,
+            move |shown, width| estimated_row_height(state, shown, sizes, width),
+            move |_index, shown| {
+                // What is shown is put together from the thread's rows
+                // whenever they change: each is one of them.
+                let Some(row) = state.row(shown) else {
+                    return widget::Space::new().into();
+                };
+                let note = match shown.folded {
+                    Some(hidden) => folded_reply(&row.note, hidden, &context),
+                    None if shown.id == focused => picked_out(note_row(&row.note, &context), accent),
+                    None => opening_thread(note_row(&row.note, &context), shown.id, &context),
+                };
+                set_in(marking(note, shown.id, &context), row.depth)
             },
         );
 
@@ -144,7 +156,7 @@ mod tests {
     use crate::previews::PreviewStore;
     use crate::state::Expanded;
     use crate::video::Videos;
-    use crate::views::components::{Bookmarking, Reacting, RowContext, RowSizes, note_row};
+    use crate::views::components::{Bookmarking, Reacting, RowContext, RowSizes, folded_reply, folded_reply_height, note_row};
     use cosmic::Element;
     use cosmic::iced::core::layout;
     use cosmic::iced::core::widget::Tree;
@@ -155,6 +167,12 @@ mod tests {
     /// How tall `dress` makes the row of a note of a few lines, in a list
     /// as wide as the popup's.
     fn height(dress: impl for<'a> Fn(Element<'a, Message>) -> Element<'a, Message>) -> f32 {
+        height_of(13, |note, context| dress(note_row(note, context)))
+    }
+
+    /// How tall the row `build` makes of a note of a few lines is, with
+    /// notes set at `text_size`, in a list as wide as the popup's.
+    fn height_of(text_size: u16, build: impl for<'a> Fn(&'a Note, &RowContext<'a>) -> Element<'a, Message>) -> f32 {
         let note = Note {
             id: EventId::from_byte_array([7; 32]),
             kind: Kind::TextNote,
@@ -193,12 +211,30 @@ mod tests {
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
-            sizes: RowSizes::new(13),
+            sizes: RowSizes::new(text_size),
         };
-        let mut element = dress(note_row(&note, &context));
+        let mut element = build(&note, &context);
         let mut tree = Tree::new(element.as_widget());
         let limits = layout::Limits::new(Size::ZERO, Size::new(374.0, f32::INFINITY));
         element.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
+    }
+
+    #[test]
+    fn a_folded_answer_is_as_tall_as_it_is_said_to_be_whatever_is_under_it() {
+        // At every size notes can be set at: the list counts on the
+        // height before the row is laid out, and is never wrong.
+        for text_size in [10, 13, 16, 20, 24] {
+            let said = folded_reply_height(RowSizes::new(text_size));
+            for hidden in [0, 1, 250] {
+                let measured = height_of(text_size, |note, context| folded_reply(note, hidden, context));
+                assert_eq!(measured, said, "text at {text_size}, {hidden} under it");
+                // Set in under what it answers, it is no taller.
+                let set_in = height_of(text_size, |note, context| set_in(folded_reply(note, hidden, context), 2));
+                assert_eq!(set_in, said);
+            }
+        }
+        // And much shorter than the answer in full, which is the point.
+        assert!(folded_reply_height(RowSizes::new(13)) < height(|note| note) / 2.0);
     }
 
     #[test]

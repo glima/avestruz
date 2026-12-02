@@ -52,7 +52,7 @@ use crate::messages::Message;
 use crate::nostr::client::{FEED_PAGE, FetchError, NostrService, Source};
 use crate::nostr::feed::{Feed, FeedMode, FeedPage, FetchedPage};
 use crate::nostr::models::{Note, Profile};
-use crate::state::{AppModel, FeedState, Page, ViewState};
+use crate::state::{AppModel, FeedState, Page, Trust, ViewState};
 use crate::views::components::{Held, RowHeights, RowSizes, estimated_note_height};
 
 /// How long after the feed was looked at for new notes it is not looked at
@@ -823,6 +823,7 @@ impl AppModel {
     /// changed. Anything still on its way for the old one is dropped.
     pub(crate) fn reset_following(&mut self) {
         self.follows = None;
+        self.trust = Trust::default();
         self.following = self.new_feed();
     }
 
@@ -841,6 +842,7 @@ impl AppModel {
             self.look_up_people(vec![account]),
             self.load_bookmarks(),
             self.load_relay_lists(&ALWAYS_READ),
+            self.load_trust_provider(),
             self.load_drafts(),
             self.load_notifications(),
         ])

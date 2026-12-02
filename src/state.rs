@@ -63,7 +63,8 @@ use crate::nostr::notifications::Notifications;
 use crate::nostr::relay_info::RelayInfo;
 use crate::nostr::relay_lists::{RelayLists, RelaySets, Section};
 use crate::nostr::search::SearchFor;
-use crate::nostr::thread::Thread;
+use crate::nostr::thread::{ShownRow, Thread, ThreadRow};
+use crate::nostr::trust::{Network, Provider, Ranks};
 use crate::nostr::zap::Invoice;
 use crate::previews::PreviewStore;
 use crate::requests::Inbox;
@@ -239,6 +240,15 @@ pub struct ThreadState {
     pub expanded: Expanded,
     /// The relays are being asked about it.
     pub loading: bool,
+    /// The notes that were shown in full, or that their reader unfolded:
+    /// they stay in full, whatever turns out about who wrote them (see
+    /// [`crate::nostr::thread`]).
+    pub opened: HashSet<EventId>,
+    /// The thread as it is shown: its notes in reading order, less what
+    /// is under an answer from outside the account's network, which is
+    /// folded. Put together anew whenever the thread changes (see
+    /// [`Self::arrange`]), and what the list is made of.
+    pub shown: Vec<ShownRow>,
     /// How far its list is scrolled, kept by the view: where to scroll back
     /// to when a thread opened from this one is closed.
     pub position: Cell<f32>,
@@ -253,15 +263,72 @@ impl ThreadState {
     /// to be among the others.
     pub fn new(thread: Thread) -> Self {
         let marked = Some(thread.focused());
-        Self {
+        let mut state = Self {
             thread,
             heights: RowHeights::default(),
             expanded: Expanded::default(),
             loading: true,
+            opened: HashSet::new(),
+            shown: Vec::new(),
             position: Cell::new(0.0),
             marked,
-        }
+        };
+        // The note it was opened for, if it is at hand: never folded.
+        state.arrange(&Network { me: None, follows: &HashSet::new(), ranks: None });
+        state
     }
+
+    /// Put together what the thread shows, as `network` has it now: see
+    /// [`Thread::shown`]. What shows in full stays in full from here on.
+    pub fn arrange(&mut self, network: &Network<'_>) {
+        self.shown = self.thread.shown(&self.opened, self.loading, |person| network.has(person));
+        self.opened.extend(self.shown.iter().filter(|row| row.folded.is_none()).map(|row| row.id));
+    }
+
+    /// Add `notes` to the conversation, and show it with them (see
+    /// [`Thread::merge`], whose answer this is, and [`Self::arrange`]).
+    pub fn take(&mut self, notes: impl IntoIterator<Item = Note>, network: &Network<'_>) -> Vec<PublicKey> {
+        let people = self.thread.merge(notes);
+        self.arrange(network);
+        people
+    }
+
+    /// Show the folded answer `id` in full, and the answers to it each
+    /// as it is to be shown. Returns whether there was such an answer.
+    /// Its row is another height from now on.
+    pub fn unfold(&mut self, id: EventId, network: &Network<'_>) -> bool {
+        let folded = self.shown.iter().any(|row| row.id == id && row.folded.is_some());
+        if folded {
+            self.opened.insert(id);
+            self.heights.measure_anew(id);
+            self.arrange(network);
+        }
+        folded
+    }
+
+    /// The note the row `shown` shows, and how deep it is set in.
+    pub fn row(&self, shown: &ShownRow) -> Option<&ThreadRow> {
+        self.thread.rows().get(shown.at)
+    }
+
+    /// Which of the rows shown the note it was opened for is, once it
+    /// is known.
+    pub fn focused_shown(&self) -> Option<usize> {
+        let focused = self.thread.focused();
+        self.shown.iter().position(|row| row.id == focused)
+    }
+}
+
+/// What is known of the account's network (see [`crate::nostr::trust`]).
+#[derive(Debug, Default)]
+pub struct Trust {
+    /// Who works out ranks for the account, if its list of providers
+    /// names somebody. `None` until that is known, and if it names
+    /// nobody: there is then no network, and nothing is made of it.
+    pub provider: Option<Provider>,
+    /// What the provider said of the people it was asked about, since
+    /// Avestruz started.
+    pub ranks: Ranks,
 }
 
 /// One open profile, as the model keeps it. What its person says of
@@ -1138,6 +1205,9 @@ pub struct AppModel {
 
     /// Something went wrong that the user should know about.
     pub error_message: Option<String>,
+    /// The account's network: who its provider of trust scores is, and
+    /// what it said.
+    pub trust: Trust,
     /// A release newer than the one running, to say so over what the
     /// popup shows until it is dismissed.
     pub available_update: Option<AvailableUpdate>,
@@ -1166,6 +1236,80 @@ mod tests {
         expanded.expand(one);
         assert_eq!(expanded.collapse(&one), Some(240.0));
         assert!(!expanded.has(&one));
+    }
+
+    #[test]
+    fn a_thread_shows_answers_from_outside_the_network_folded_until_they_are_unfolded() {
+        use super::ThreadState;
+        use crate::nostr::content;
+        use crate::nostr::models::{Note, ReplyTo};
+        use crate::nostr::thread::Thread;
+        use crate::nostr::trust::{Network, Ranks};
+        use nostr_sdk::prelude::{Keys, Kind, PublicKey};
+        use std::collections::HashSet;
+
+        let id = |byte: u8| EventId::from_byte_array([byte; 32]);
+        // The note `byte`, by `author`: the first of them, or an answer
+        // to `parent` in what the first started.
+        let note = |byte: u8, parent: u8, author: PublicKey| Note {
+            id: id(byte),
+            kind: Kind::TextNote,
+            author,
+            created_at: u64::from(byte),
+            content: content::parse("said", 100),
+            reply_to: (parent != 0).then(|| ReplyTo { root: id(1), parent: id(parent) }),
+            quoted: Vec::new(),
+            repost: None,
+            client: None,
+        };
+        let shown = |state: &ThreadState| -> Vec<(u8, Option<usize>)> {
+            state.shown.iter().map(|row| (row.id.as_bytes()[0], row.folded)).collect()
+        };
+        let [me, friend, spammer, stranger] = [(); 4].map(|()| Keys::generate().public_key());
+        let follows: HashSet<PublicKey> = [friend].into();
+        let mut ranks = Ranks::default();
+        ranks.set(spammer, None);
+
+        // Opened for a note of mine, which is at hand: it shows at once.
+        let mut state = ThreadState::new(Thread::new(id(1), Some(note(1, 0, me))));
+        assert_eq!(shown(&state), [(1, None)]);
+        assert_eq!(state.focused_shown(), Some(0));
+
+        // The store has four answers: a friend's, one the provider has
+        // no card for with an answer under it, and one by somebody it
+        // was not asked about yet, which is kept back for the relays.
+        let network = Network { me: Some(me), follows: &follows, ranks: Some(&ranks) };
+        let stored = [note(2, 1, friend), note(3, 1, spammer), note(4, 3, stranger), note(5, 1, stranger)];
+        assert_eq!(state.take(stored, &network).len(), 3, "the people the new notes are shown with");
+        assert_eq!(shown(&state), [(1, None), (2, None), (3, Some(1))]);
+        assert_eq!(state.row(&state.shown[2]).map(|row| (row.note.id, row.depth)), Some((id(3), 1)));
+
+        // The relays answered, and the provider said nothing of the
+        // stranger: their answer shows in full, and stays so.
+        state.loading = false;
+        state.take([], &network);
+        assert_eq!(shown(&state), [(1, None), (2, None), (3, Some(1)), (5, None)]);
+        let mut later = ranks.clone();
+        later.set(stranger, None);
+        let network = Network { me: Some(me), follows: &follows, ranks: Some(&later) };
+        state.arrange(&network);
+        assert_eq!(shown(&state), [(1, None), (2, None), (3, Some(1)), (5, None)], "what was shown in full is not folded");
+
+        // Unfolded by its reader, the answer under it is judged for
+        // itself, and is folded: now the stranger is known to be outside.
+        assert!(state.unfold(id(3), &network));
+        assert_eq!(shown(&state), [(1, None), (2, None), (3, None), (4, Some(0)), (5, None)]);
+        // What is not folded is not unfolded, and nothing changes.
+        assert!(!state.unfold(id(2), &network) && !state.unfold(id(9), &network));
+        assert!(state.unfold(id(4), &network));
+        assert_eq!(shown(&state), [(1, None), (2, None), (3, None), (4, None), (5, None)]);
+
+        // With no provider there is no network: a thread shows as it
+        // always did.
+        let none = Network { me: Some(me), follows: &follows, ranks: None };
+        let mut plain = ThreadState::new(Thread::new(id(1), None));
+        plain.take([note(1, 0, me), note(3, 1, spammer), note(4, 3, stranger)], &none);
+        assert_eq!(shown(&plain), [(1, None), (3, None), (4, None)]);
     }
 
     #[test]

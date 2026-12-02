@@ -126,7 +126,7 @@
 //! | `j` | The next note: marked, and put at the top of what is in view |
 //! | `k` | The one before |
 //! | Home | The very top, and its first note |
-//! | `l` or Enter | Open the marked note: its thread |
+//! | `l` or Enter | Open the marked note: its thread; a folded answer in a thread, in full |
 //! | `y` | Copy a share link to the marked note |
 //! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
 //! | → and ← | Show all of the marked note, if it is a long one, and cut it again |
@@ -256,7 +256,20 @@
 //! opens the comments around it, under what they are about when that is an
 //! event: shown as its text, whatever kind of thing it is.
 //!
-//! Where: [`crate::nostr::thread`], [`crate::handlers::thread`].
+//! An account that names a provider of trust scores (NIP-85) has a
+//! network: itself, those it follows, and whoever the provider ranks
+//! high enough. An answer from outside it shows **folded**: one line
+//! with who wrote it, "Outside your network", and how many answers are
+//! under it, and nothing of what it says; a click, or `l` or Enter with
+//! the keyboard at it, shows it in full. The note the thread was opened
+//! for is never folded, nor what it answers, nor anything whoever
+//! started the thread wrote, nor an answer that somebody in the network
+//! answered. Without such a provider nothing is folded. The settings say
+//! which provider there is.
+//!
+//! Where: [`crate::nostr::thread`], [`crate::nostr::trust`],
+//! [`crate::handlers::thread`],
+//! [`folded_reply`](mod@crate::views::components::folded_reply).
 //!
 //! # Profiles
 //!
@@ -288,7 +301,8 @@
 //! the bookmarks, the relays, the media servers, what the keys do, and
 //! the settings: who is signed in, signing out, how large notes are set,
 //! whether the popup stays open when something else is clicked,
-//! whether what is published names the client,
+//! whether what is published names the client, who works out the
+//! account's network (which is read from the account, and not set here),
 //! for how long other people's notes are kept on this machine (a week, a
 //! month, three months, a year, or for good), whether to check for a
 //! newer release, and how much is written to

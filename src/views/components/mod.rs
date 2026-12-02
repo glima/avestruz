@@ -30,6 +30,7 @@
 //! | [`card`](mod@card) | How something shown inside a note is set apart from it |
 //! | [`chip`](mod@chip) | A small choice button |
 //! | [`constants`](mod@constants) | Sizes shared between views, and the scroller they share |
+//! | [`folded_reply`](mod@folded_reply) | An answer from outside the account's network, folded: one line, to be clicked open |
 //! | [`icons`](mod@icons) | The app icon, embedded |
 //! | [`link_preview`](mod@link_preview) | What a web page a note links to says of itself, as a card |
 //! | [`mark_bar`](mod@mark_bar) | The mark of the row the keyboard is at: a bar beside it |
@@ -51,6 +52,7 @@ pub mod badge;
 pub mod card;
 pub mod chip;
 pub mod constants;
+pub mod folded_reply;
 pub mod icons;
 pub mod link_preview;
 pub mod mark_bar;
@@ -76,8 +78,10 @@ pub use constants::{
     LIST_MAX_WIDTH, LIST_PADDING_LEFT, LIST_PADDING_RIGHT, LIST_SCROLL_ID, POPUP_MAX_HEIGHT_UNMEASURED, POPUP_MAX_WIDTH,
     POPUP_MIN_HEIGHT, POPUP_MIN_WIDTH,
 };
+pub use folded_reply::{folded_reply, folded_reply_height};
 pub use icons::{
-    app_icon, bell_icon, bookmark_icon, fold_icon, like_icon, link_icon, relays_icon, reply_icon, repost_icon, zap_icon,
+    app_icon, bell_icon, bookmark_icon, fold_icon, like_icon, link_icon, relays_icon, reply_icon, repost_icon, shield_icon,
+    zap_icon,
 };
 pub use link_preview::{link_preview, link_preview_height};
 pub use mark_bar::Marked;
