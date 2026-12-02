@@ -30,12 +30,13 @@ use std::time::{Duration, Instant};
 use cosmic::applet::cosmic_panel_config::{CosmicPanelConfig, PanelAnchor};
 use cosmic::cosmic_config::ConfigGet;
 use cosmic::iced::platform_specific::runtime::wayland::layer_surface::{IcedMargin, SctkLayerSurfaceSettings};
+use cosmic::iced::platform_specific::shell::commands::blur::blur;
 use cosmic::iced::platform_specific::shell::commands::layer_surface::{
     Anchor, KeyboardInteractivity, Layer, destroy_layer_surface, get_layer_surface, set_keyboard_interactivity,
 };
 use cosmic::iced::widget::scrollable::{AbsoluteOffset, scroll_to};
 use cosmic::iced::window::{self, Id};
-use cosmic::iced::{Limits, Rectangle, Vector};
+use cosmic::iced::{Limits, Point, Rectangle, Size, Vector};
 use cosmic::prelude::*;
 use nostr_sdk::prelude::EventId;
 
@@ -195,6 +196,54 @@ pub(crate) fn scroll_list_within(y: f32) -> Task<cosmic::Action<Message>> {
 /// whatever else is clicked.
 fn keyboard_of(keep_open: bool) -> KeyboardInteractivity {
     if keep_open { KeyboardInteractivity::OnDemand } else { KeyboardInteractivity::Exclusive }
+}
+
+/// How far in from the side a popup with a corner of radius `radius`
+/// begins, `depth` down from the edge the corner is at: nothing, under
+/// the corner; and on the corner, where its arc is, rounded inwards.
+fn corner_inset(radius: f32, depth: f32) -> f32 {
+    if depth >= radius {
+        return 0.0;
+    }
+    let up = radius - depth;
+    (radius - (radius * radius - up * up).sqrt()).ceil()
+}
+
+/// What of a popup `size` large is the popup, for the compositor to blur
+/// what is behind: all of it but what is outside its round corners, whose
+/// radii are `radius` (top left, top right, bottom right, bottom left, as
+/// the theme has them).
+///
+/// As rectangles, which is all a region can be made of: one for the
+/// middle, and one for each line of points down the corners, as wide as
+/// the popup is there and no wider, so that nothing outside its outline
+/// is blurred.
+fn blurred_under(radius: [f32; 4], size: Size) -> Vec<Rectangle> {
+    let (width, height) = (size.width.round().max(0.0), size.height.round().max(0.0));
+    // No corner is rounder than half the popup.
+    let [top_left, top_right, bottom_right, bottom_left] = radius.map(|corner| corner.clamp(0.0, width.min(height) / 2.0));
+    // The lines of points the corners at the top are on, and those at the
+    // bottom: no line is both.
+    let above = top_left.max(top_right).ceil().min(height);
+    let below = bottom_left.max(bottom_right).ceil().min(height - above);
+    let line = |y: f32, depth: f32, left: f32, right: f32| {
+        let (from, to) = (corner_inset(left, depth), width - corner_inset(right, depth));
+        Rectangle::new(Point::new(from, y), Size::new((to - from).max(0.0), 1.0))
+    };
+    let mut region = Vec::new();
+    let mut down = 0.0;
+    while down < above {
+        region.push(line(down, down + 0.5, top_left, top_right));
+        down += 1.0;
+    }
+    region.push(Rectangle::new(Point::new(0.0, above), Size::new(width, (height - above - below).max(0.0))));
+    let mut up = 0.0;
+    while up < below {
+        region.push(line(height - 1.0 - up, up + 0.5, bottom_left, bottom_right));
+        up += 1.0;
+    }
+    region.retain(|part| part.width > 0.0 && part.height > 0.0);
+    region
 }
 
 /// How long the popup asks for the keyboard as a popup of the panel's
@@ -385,6 +434,27 @@ impl AppModel {
         self.popup = None;
         self.popup_unfocused_at = Some(Instant::now());
         Task::batch([destroy_layer_surface(id), self.popup_left()])
+    }
+
+    /// The surface `id` is `size` large, from now on. If it is the popup,
+    /// the compositor is told what of it to blur what is behind: the
+    /// popup, and not the four bits of the surface outside its round
+    /// corners (see [`blurred_under`]).
+    ///
+    /// Where the desktop has what is behind a window show through it
+    /// blurred, the toolkit asks for that behind all of a surface, and a
+    /// surface is a rectangle. Outside the popup's corners nothing is
+    /// drawn, and what was blurred there showed, as a smudge beside each
+    /// corner. Said again at every size, after the toolkit has asked.
+    ///
+    /// Not where nothing is blurred, which the theme knows: there is
+    /// nothing to put right, and asking would be asking for it.
+    pub fn handle_surface_sized(&mut self, id: Id, size: Size) -> Task<cosmic::Action<Message>> {
+        let theme = cosmic::theme::active();
+        if self.popup != Some(id) || !theme.transparent {
+            return Task::none();
+        }
+        blur(id, Some(blurred_under(theme.cosmic().corner_radii.radius_m, size))).discard()
     }
 
     /// The popup has the keyboard: it opened, it was clicked, or it asked
@@ -692,12 +762,66 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shortcut, Wing, closes_unfocused, keyboard_of, max_height_on, popup_anchor, shortcut_does, wing_of};
+    use super::{
+        Shortcut, Wing, blurred_under, closes_unfocused, corner_inset, keyboard_of, max_height_on, popup_anchor, shortcut_does,
+        wing_of,
+    };
     use crate::config::Config;
     use crate::state::PopupKeyboard;
     use cosmic::applet::cosmic_panel_config::PanelAnchor;
     use cosmic::iced::platform_specific::shell::commands::layer_surface::{Anchor, KeyboardInteractivity};
     use cosmic::iced::window::Id;
+    use cosmic::iced::{Point, Rectangle, Size};
+
+    #[test]
+    fn what_is_blurred_behind_the_popup_is_the_popup_and_not_its_corners() {
+        let (radius, size) = (16.0, Size::new(640.0, 308.0));
+        let region = blurred_under([radius; 4], size);
+        let covered = |x: f32, y: f32| region.iter().any(|part| part.contains(Point::new(x, y)));
+        // Whether a point is in the popup: in its rectangle, and not out
+        // past the arc of the corner it is nearest.
+        let in_popup = |x: f32, y: f32| {
+            let (from_side, from_end) = (x.min(size.width - x), y.min(size.height - y));
+            let (across, along) = ((radius - from_side).max(0.0), (radius - from_end).max(0.0));
+            across * across + along * along <= radius * radius
+        };
+
+        // Nothing outside the popup's outline is blurred, anywhere; and
+        // all of it is but a point or so along the arcs.
+        let (mut outside, mut missed, mut inside) = (0_u32, 0_u32, 0_u32);
+        for (x, y) in (0..640).flat_map(|x| (0..308).map(move |y| (x as f32 + 0.5, y as f32 + 0.5))) {
+            match (in_popup(x, y), covered(x, y)) {
+                (false, true) => outside += 1,
+                (true, false) => missed += 1,
+                (true, true) => inside += 1,
+                (false, false) => {}
+            }
+        }
+        assert_eq!(outside, 0, "blurred outside the corners");
+        assert!(missed <= 4 * 16, "{missed} points of the popup are not blurred behind");
+        assert!(inside > 640 * 308 - 4 * 16 * 16);
+        // The very corners are not, and the middle of every edge is.
+        for (x, y) in [(0.5, 0.5), (639.5, 0.5), (0.5, 307.5), (639.5, 307.5), (3.5, 3.5)] {
+            assert!(!covered(x, y), "({x}, {y})");
+        }
+        for (x, y) in [(320.0, 0.5), (320.0, 307.5), (0.5, 154.0), (639.5, 154.0)] {
+            assert!(covered(x, y), "({x}, {y})");
+        }
+        // No part of it reaches outside the surface, or over another.
+        let whole = Rectangle::with_size(size);
+        assert!(region.iter().all(|part| whole.is_within(part) || whole.intersection(part) == Some(*part)));
+        let area: f32 = region.iter().map(|part| part.width * part.height).sum();
+        assert!((area - inside as f32).abs() < 1.0, "{area} in its parts, {inside} covered");
+
+        // Square corners: all of it, in one piece. And a surface that is
+        // not laid out yet, a point across, has no corners to speak of.
+        assert_eq!(blurred_under([0.0; 4], size), [whole]);
+        assert_eq!(blurred_under([radius; 4], Size::new(1.2, 1.2)), [Rectangle::with_size(Size::new(1.0, 1.0))]);
+        assert!(blurred_under([radius; 4], Size::ZERO).is_empty());
+        // Under a corner, the side is the side.
+        assert_eq!(corner_inset(radius, radius), 0.0);
+        assert_eq!(corner_inset(radius, 0.0), radius);
+    }
 
     #[test]
     fn the_key_gives_a_popup_that_is_kept_open_the_keyboard_back_before_it_closes_it() {

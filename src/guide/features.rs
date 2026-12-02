@@ -64,6 +64,11 @@
 //! does, and nothing in it is lost for that; with a menu open, it puts the
 //! menu away first.
 //!
+//! Where the desktop blurs what is behind a window, the compositor is
+//! told to blur behind the popup and not behind the four bits of its
+//! surface outside its round corners, where what was blurred showed as a
+//! smudge ([`handle_surface_sized`](crate::state::AppModel::handle_surface_sized)).
+//!
 //! **Keep the window open**, in the settings, has the popup stay where it
 //! is when something else is clicked: over the other windows, as before,
 //! and without the keyboard until it is clicked again, so that the keys

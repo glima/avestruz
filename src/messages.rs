@@ -32,6 +32,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use cosmic::iced::Size;
 use cosmic::iced::core::window::Screenshot;
 use cosmic::iced::window::Id;
 use cosmic::widget::{segmented_button, text_editor};
@@ -150,6 +151,8 @@ pub enum Message {
     PopupUnfocused(Id),
     /// The popup has the keyboard: it opened, was clicked, or asked for it back
     PopupFocused(Id),
+    /// A surface of the window's was given its size, or another
+    SurfaceSized(Id, Size),
     /// The popup, which asked for the keyboard back at this moment, has had long enough to be given it
     PopupRefocusOver(Id, Instant),
     /// The button in the panel is gone: there is nothing left to open the popup with

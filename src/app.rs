@@ -339,7 +339,7 @@ impl cosmic::Application for AppModel {
             // the keys of a list, where no widget had a use for the key: a
             // text being typed takes them for itself. What they do is in
             // `handlers::keys`.
-            cosmic::iced::event::listen_with(|event, status, _window| match event {
+            cosmic::iced::event::listen_with(|event, status, window| match event {
                 // A picture of the popup, wherever the keyboard is in it:
                 // no text takes Ctrl+Shift+S for itself.
                 cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, repeat: false, .. })
@@ -408,6 +408,9 @@ impl cosmic::Application for AppModel {
                     _,
                     id,
                 ))) => Some(Message::PopupFocused(id)),
+                cosmic::iced::Event::Window(
+                    cosmic::iced::window::Event::Opened { size, .. } | cosmic::iced::window::Event::Resized(size),
+                ) => Some(Message::SurfaceSized(window, size)),
                 _ => None,
             }),
         ])
@@ -489,6 +492,7 @@ impl AppModel {
             Message::PopupClosed(id) => self.handle_popup_closed(id),
             Message::PopupUnfocused(id) => self.handle_popup_unfocused(id),
             Message::PopupFocused(id) => self.handle_popup_focused(id),
+            Message::SurfaceSized(id, size) => self.handle_surface_sized(id, size),
             Message::PopupRefocusOver(id, since) => self.handle_popup_refocus_over(id, since),
             Message::ShortcutPressed => self.handle_shortcut_pressed(),
             Message::ButtonGone => cosmic::iced::exit(),
