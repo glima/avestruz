@@ -51,8 +51,10 @@ use cosmic::iced::core::widget::{Id, Operation};
 use cosmic::iced::core::{Clipboard, Element, Event, Layout, Length, Rectangle, Shell, Size, Vector, Widget};
 use cosmic::widget::{self, container};
 
+use nostr_sdk::prelude::EventId;
+
 use crate::messages::Message;
-use crate::views::components::{LIST_PADDING_LEFT, LIST_PADDING_RIGHT, LIST_SCROLL_ID};
+use crate::views::components::{Held, LIST_PADDING_LEFT, LIST_PADDING_RIGHT, LIST_SCROLL_ID, hold};
 
 /// `content`, a view's list and whatever it has above and under it, in the
 /// scroller the views share, which keeps `position` at how far it is
@@ -63,6 +65,17 @@ use crate::views::components::{LIST_PADDING_LEFT, LIST_PADDING_RIGHT, LIST_SCROL
 /// the view puts above it.
 pub fn list_scroller<'a>(
     position: &'a Cell<f32>,
+    content: impl Into<cosmic::Element<'a, Message>>,
+) -> cosmic::Element<'a, Message> {
+    list_scroller_holding(position, None, content)
+}
+
+/// As [`list_scroller`], for a list that may grow above what is being
+/// read: a row that `held` names is put back where it says, once, the
+/// next time the scroller hears of anything (see [`Held`]).
+pub fn list_scroller_holding<'a>(
+    position: &'a Cell<f32>,
+    held: Option<&'a Cell<Option<Held<EventId>>>>,
     content: impl Into<cosmic::Element<'a, Message>>,
 ) -> cosmic::Element<'a, Message> {
     let content = widget::Column::new().push(ScrollPosition::new(position)).push(content);
@@ -78,7 +91,7 @@ pub fn list_scroller<'a>(
             .id(LIST_SCROLL_ID.clone())
             .height(Length::Shrink);
 
-    Restoring::new(position, LIST_SCROLL_ID.clone(), scroller).into()
+    Restoring { held, ..Restoring::new(position, LIST_SCROLL_ID.clone(), scroller) }.into()
 }
 
 /// Whether a [`Restoring`] has put its scroller where it was. Widget state:
@@ -87,16 +100,20 @@ pub fn list_scroller<'a>(
 struct Restored(bool);
 
 /// `content`, which holds the scroller `scroller`, scrolled to `position`
-/// before it is first drawn. After that the scroller is its user's.
+/// before it is first drawn. After that the scroller is its user's, but
+/// for a row that is to be held where it was.
 pub struct Restoring<'a, Message, Theme, Renderer> {
     position: &'a Cell<f32>,
     scroller: Id,
+    /// A row of a list in the scroller to put back where it was, and
+    /// then no longer.
+    held: Option<&'a Cell<Option<Held<EventId>>>>,
     content: Element<'a, Message, Theme, Renderer>,
 }
 
 impl<'a, Message, Theme, Renderer> Restoring<'a, Message, Theme, Renderer> {
     pub fn new(position: &'a Cell<f32>, scroller: Id, content: impl Into<Element<'a, Message, Theme, Renderer>>) -> Self {
-        Self { position, scroller, content: content.into() }
+        Self { position, scroller, held: None, content: content.into() }
     }
 }
 
@@ -149,6 +166,13 @@ impl<Message, Theme, Renderer: renderer::Renderer> Widget<Message, Theme, Render
         if first_time && place > 0.0 {
             let mut to_place = scroll_to::<()>(self.scroller.clone(), AbsoluteOffset { x: None, y: Some(place) });
             self.content.as_widget_mut().operate(child, layout, renderer, &mut to_place);
+        }
+        // And after that: the list grew above a row since it was last
+        // drawn, here or while something else was on show, and the row
+        // is where it was before anything is drawn again.
+        if let Some(held) = self.held.and_then(Cell::take) {
+            let mut to_row = hold(self.scroller.clone(), held);
+            self.content.as_widget_mut().operate(child, layout, renderer, &mut to_row);
         }
         self.content.as_widget_mut().update(child, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
@@ -481,6 +505,98 @@ mod tests {
         tree.diff(element.as_widget_mut());
         frame(&mut element, &mut tree);
         assert_eq!(position.get(), 420.0);
+    }
+
+    #[test]
+    fn a_row_that_is_held_stays_where_it_was_when_the_list_grows_above_it() {
+        use crate::views::components::{Held, RowHeights, VirtualList};
+        use nostr_sdk::prelude::EventId;
+
+        /// A row: which it is, how tall it is, and how tall it is assumed
+        /// to be until it was measured.
+        type Item = (EventId, f32, f32);
+        let id = |byte: u8| EventId::from_byte_array([byte; 32]);
+        fn scroller<'a>(
+            position: &'a Cell<f32>,
+            held: &'a Cell<Option<Held<EventId>>>,
+            items: &'a [Item],
+            heights: &'a RowHeights<EventId>,
+            space: impl Fn(f32) -> cosmic::widget::Space + 'a,
+        ) -> cosmic::Element<'a, crate::messages::Message> {
+            let list: VirtualList<'a, Item, _, crate::messages::Message, cosmic::Theme, cosmic::Renderer> = VirtualList::new(
+                items,
+                heights,
+                |item: &Item| item.0,
+                |item: &Item, _| item.2,
+                move |_, item: &'a Item| space(item.1).into(),
+            );
+            // Under something else, as a profile's notes are.
+            let content = cosmic::widget::Column::new().push(cosmic::widget::Space::new().height(30)).push(list);
+            super::list_scroller_holding(position, Some(held), content)
+        }
+
+        /// One frame of the list of `items`, in the scroller `tree` is
+        /// of: or in a new one, as when the popup just opened.
+        fn shown(
+            position: &Cell<f32>,
+            held: &Cell<Option<Held<EventId>>>,
+            items: &[Item],
+            heights: &RowHeights<EventId>,
+            tree: &mut Option<Tree>,
+        ) {
+            let space = |height: f32| cosmic::widget::Space::new().width(cosmic::iced::Length::Fill).height(height);
+            let mut element = scroller(position, held, items, heights, space);
+            match tree {
+                Some(tree) => tree.diff(element.as_widget_mut()),
+                None => *tree = Some(Tree::new(element.as_widget())),
+            }
+            if let Some(tree) = tree {
+                frame(&mut element, tree);
+            }
+        }
+
+        // Ten rows 200 tall under a header of 30, in a window of 500,
+        // scrolled to 480: the third row starts at 430, 50 above the top
+        // of what is in view.
+        let mut items: Vec<Item> = (0..10).map(|row| (id(row), 200.0, 200.0)).collect();
+        let (position, held, heights) = (Cell::new(480.0), Cell::new(None), RowHeights::default());
+        let mut tree = None;
+        shown(&position, &held, &items, &heights, &mut tree);
+        assert_eq!(position.get(), 480.0);
+
+        // Two rows turn up above it, 120 and 80 tall, each assumed to be
+        // 50: they are measured, and the list is scrolled by what they
+        // take, so that the third row is still 50 above the top.
+        items.splice(2..2, [(id(100), 120.0, 50.0), (id(101), 80.0, 50.0)]);
+        heights.measure_anew(id(100));
+        heights.measure_anew(id(101));
+        held.set(Some(Held { key: id(2), under_the_top: -50.0 }));
+        shown(&position, &held, &items, &heights, &mut tree);
+        assert_eq!(position.get(), 680.0, "480, and the 200 the two rows take");
+        assert_eq!(held.get(), None, "once");
+        // From there on the scroller is its user's again.
+        shown(&position, &held, &items, &heights, &mut tree);
+        assert_eq!(position.get(), 680.0);
+
+        // A row the list has not is held nowhere: nothing moves.
+        held.set(Some(Held { key: id(200), under_the_top: 0.0 }));
+        shown(&position, &held, &items, &heights, &mut tree);
+        assert_eq!((position.get(), held.get()), (680.0, None));
+
+        // A list that is not on show when it grows is put right when it
+        // next is: a new scroller, which starts where the last one was
+        // left and then holds the row.
+        items.insert(0, (id(102), 60.0, 50.0));
+        heights.measure_anew(id(102));
+        held.set(Some(Held { key: id(2), under_the_top: -50.0 }));
+        tree = None;
+        shown(&position, &held, &items, &heights, &mut tree);
+        assert_eq!(position.get(), 740.0);
+
+        // Held further down than the list goes, it is as near as that is.
+        held.set(Some(Held { key: id(0), under_the_top: 400.0 }));
+        shown(&position, &held, &items, &heights, &mut tree);
+        assert_eq!(position.get(), 0.0);
     }
 
     /// How tall a view lays out in a popup that may be `popup` tall: a

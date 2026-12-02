@@ -30,10 +30,10 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 
 - **Panel applet** — a button in the panel opens a popup that holds the whole client, as tall as the screen has room; Escape or a click outside closes it, and drafts and your place are kept. A setting keeps it open over other windows until you dismiss it.
 - **Signing in** — with an `nsec`, an `npub` (read-only) or a `bunker://` remote signer (NIP-46); secrets are stored only in the system keyring.
-- **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes** or with **Replies**; older ones load as you scroll.
+- **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes** or with **Replies**; older ones load as you scroll, at once where they were read before.
 - **From the keyboard** — every list is read and acted on with single keys (`j`/`k`, Enter, `r`, `R`, `z`, `b`, `c`, `s`, `n`…); `?` shows them all.
 - **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a desktop shortcut to open and close the popup from anywhere. With the popup kept open, the shortcut first brings the keyboard back to it.
-- **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, and the popup reopens where you left it.
+- **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, the note you are reading stays put when others turn up around it, and the popup reopens where you left it.
 - **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
 - **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
 - **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to.

@@ -70,10 +70,12 @@
 //! flowchart TD
 //!     still["The rows on screen stay where they are"]
 //!     above["Nothing goes in above them unasked"] --> still
+//!     held["What has to go in above is put in around the row being read"] --> still
 //!     height["No row changes height after it is shown"] --> still
 //!     kept["The place is kept while the list is not on show"] --> still
 //!     pending["New notes wait behind a button"] --> above
 //!     older["Older pages go in below"] --> above
+//!     late["Notes the relays add among those the store gave first are measured, and the list scrolled by what they take"] --> held
 //!     room["A picture's room is held before it arrives"] --> height
 //!     card["A link's card is as tall asked as answered"] --> height
 //!     quotes["Quoted notes are looked for before the note shows"] --> height
@@ -89,6 +91,7 @@
 //! | A link's preview arriving | Its card is the same height before, after, and for every page | [`crate::views::components::link_preview`](mod@crate::views::components::link_preview) |
 //! | A video being played | Its room is settled from what the note says of it, before anything of it is fetched, and what plays is fitted inside | [`box_size`](crate::video::box_size) |
 //! | A quoted note arriving | It is looked for before the note quoting it is shown at all | [`crate::views::components::quoted_note`](mod@crate::views::components::quoted_note) |
+//! | Notes the relays have and the store had not, among older ones the store gave at once | They are measured before they are drawn, and the list is scrolled by what they take: the row being read stays where it is | [`Held`](crate::views::components::Held) |
 //! | The popup closing | The offset and the measured heights are in the model | [`ScrollPosition`](crate::views::components::ScrollPosition), [`RowHeights`](crate::views::components::RowHeights) |
 //! | Rows never yet shown | Each has an estimate that depends on nothing but itself, so it doesn't change as others are measured | [`crate::views::components::virtual_list`] |
 //! | A bookmark taken off, on the bookmarks page | The note stays in its place with an empty ribbon | [`crate::views::bookmarks`] |
@@ -391,7 +394,6 @@
 //! - The account's own repost at the top of its feed as soon as it is
 //!   made: it is there the next time the feed is looked at.
 //! - A live subscription, in place of looking on a timer.
-//! - Older pages of a feed read from the store when no relay answers.
 //! - Pictures kept on disk; animated pictures.
 //! - A video larger than its row: full screen, or a window of its own.
 //! - YouTube in more than its smallest size, which takes playing

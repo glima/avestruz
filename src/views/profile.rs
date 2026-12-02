@@ -17,7 +17,9 @@ use crate::messages::Message;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::nip05;
 use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
-use crate::views::components::{MediaPlaceholder, POPUP_MAX_WIDTH, PlaceInScroller, avatar, link_line, list_scroller, zap_icon};
+use crate::views::components::{
+    MediaPlaceholder, POPUP_MAX_WIDTH, PlaceInScroller, avatar, link_line, list_scroller_holding, zap_icon,
+};
 
 /// How wide the picture on a profile is: the largest an avatar is shown,
 /// which is what avatars are kept for.
@@ -210,7 +212,9 @@ impl AppModel {
         widget::Column::new()
             .push(self.view_profile_header())
             .push(widget::divider::horizontal::default())
-            .push(self.with_new_notes(list_scroller(&state.notes.position, content), &state.notes))
+            .push(
+                self.with_new_notes(list_scroller_holding(&state.notes.position, Some(&state.notes.held), content), &state.notes),
+            )
             .into()
     }
 }

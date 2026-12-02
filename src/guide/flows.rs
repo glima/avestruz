@@ -177,6 +177,46 @@
 //! they are. That is one half of keeping a list still; the other half is
 //! in how rows are measured (see [`crate::guide::decisions`]).
 //!
+//! An older page is asked for well before the list's end is in view
+//! ([`LOAD_OLDER_WITHIN`](crate::views::feed::LOAD_OLDER_WITHIN)), and
+//! comes from two places. The store is read first: what it has before
+//! the list's last note shows at once, with nothing to wait for. Then the
+//! relays are asked, from as far back as they answer for the list, for
+//! what they have that the store had not.
+//!
+//! ```mermaid
+//! sequenceDiagram
+//!     participant list as The list
+//!     participant store as The event store
+//!     participant relays as The relays
+//!     Note over list: scrolled near its end
+//!     list->>store: the page before the last note
+//!     store-->>list: what it has, at once: it goes in below
+//!     list->>list: is the store known to have all there was, that far back?
+//!     alt it is: the relays gave it all before
+//!         Note over list: nothing is asked
+//!     else it is not
+//!         list->>relays: the page before where they answer for the list
+//!         relays-->>list: what they have
+//!         Note over list: what the store had not goes in around the row being read
+//!         Note over list: asked again while the list goes further back than they answer for
+//!     end
+//! ```
+//!
+//! What the relays add may belong among rows that are on show already,
+//! above what is being read. Those rows are measured before they are
+//! drawn, and the list is scrolled by exactly what they take, so that the
+//! row being read (the one the keyboard is at, if it is in view, or else
+//! the one at the top) is where it was. It is the one case of something
+//! going in above unasked, and the row under the eye does not move for
+//! it (see [`Held`](crate::views::components::Held)).
+//!
+//! Which stretches of a list the store has all of is kept, by the people
+//! the list is of ([`crate::nostr::coverage`]): every page the relays
+//! gave says so of the stretch it covers. Scrolling back through notes
+//! that were read before, in this run or an earlier one, asks the relays
+//! nothing.
+//!
 //! A list has no holes. If more turned up than one page holds, the notes
 //! that wait don't reach down to the list's newest, and showing them
 //! starts the list over from them rather than leave a gap nobody could

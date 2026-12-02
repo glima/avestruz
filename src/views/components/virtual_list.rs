@@ -66,6 +66,26 @@
 //! in the layout that follows, so that the list is the right length at
 //! once.
 //!
+//! Rows that are put in above what is being read (notes the relays had
+//! and the store did not, among those the store gave first) are measured
+//! the same way, and the list is scrolled by as much as they take: the
+//! row being read is [held](Held) where it is, and the rest moves around
+//! it.
+//!
+//! ```mermaid
+//! sequenceDiagram
+//!     participant model as The model
+//!     participant list as VirtualList
+//!     participant scroller as The scroller
+//!     Note over model: notes arrive that belong above the row being read
+//!     model->>model: which row is read, and how far down what is in view (Held)
+//!     model->>list: the new rows above it are to be measured (measure_anew)
+//!     Note over list: the next layout measures them: the row starts further down
+//!     list->>scroller: where the row starts now (Places, to an operation)
+//!     scroller->>scroller: scrolled to where the row is as far down as it was
+//!     Note over scroller: drawn: the row has not moved, what is above it has
+//! ```
+//!
 //! Heights are remembered by row *key*, not index, in a [`RowHeights`] the
 //! caller owns. Rows added at the front leave the rest measured, and the
 //! measurements outlive the widget tree: a popup that is closed and opened
@@ -83,8 +103,9 @@ use cosmic::iced::core::layout;
 use cosmic::iced::core::mouse;
 use cosmic::iced::core::overlay;
 use cosmic::iced::core::renderer;
-use cosmic::iced::core::widget::Operation;
+use cosmic::iced::core::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
 use cosmic::iced::core::widget::tree::{self, Tree};
+use cosmic::iced::core::widget::{Id, Operation};
 use cosmic::iced::core::window;
 use cosmic::iced::core::{Clipboard, Element, Event, Layout, Length, Point, Rectangle, Shell, Size, Vector, Widget};
 
@@ -203,6 +224,80 @@ impl<K: Eq + Hash + Clone> RowHeights<K> {
     }
 }
 
+/// Where the rows of a list start, as it was last laid out: what the
+/// list tells an [`Operation`] that goes through it.
+pub struct Places<K> {
+    /// The key of each row, top to bottom.
+    keys: Vec<K>,
+    /// Where each row starts, measured or assumed, and after the last one,
+    /// where the list ends. Rebuilt by every layout.
+    offsets: Vec<f32>,
+}
+
+impl<K: PartialEq> Places<K> {
+    /// How far under the top of the list the row `key` starts.
+    fn start_of(&self, key: &K) -> Option<f32> {
+        let at = self.keys.iter().position(|known| known == key)?;
+        self.offsets.get(at).copied()
+    }
+}
+
+/// A row to keep where it is while the list changes above it: which, and
+/// how far under the top of what is in view it starts (above it, if that
+/// is less than nothing).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Held<K> {
+    pub key: K,
+    pub under_the_top: f32,
+}
+
+/// Scroll `scroller` to where the row `held` says, of a [`VirtualList`]
+/// in it, is as far under the top of what is in view as it says: or as
+/// near to that as the scroller goes. Nothing, if no list in it has the
+/// row.
+///
+/// For a list that was just laid out with more rows above that one: it
+/// goes by where the row starts now.
+pub fn hold<K: PartialEq + Send + 'static>(scroller: Id, held: Held<K>) -> impl Operation<()> {
+    struct Hold<K> {
+        scroller: Id,
+        held: Held<K>,
+        /// How far down the window's layout the row starts, scrolled or
+        /// not.
+        row: Option<f32>,
+    }
+
+    impl<K: PartialEq + Send + 'static> Operation<()> for Hold<K> {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+            operate(self);
+        }
+
+        fn custom(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(start) = state.downcast_ref::<Places<K>>().and_then(|places| places.start_of(&self.held.key)) {
+                self.row = Some(bounds.y + start);
+            }
+        }
+
+        // After what the scroller holds: it is gone through first.
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            bounds: Rectangle,
+            content_bounds: Rectangle,
+            _translation: Vector,
+            state: &mut dyn Scrollable,
+        ) {
+            if let (true, Some(row)) = (id == Some(&self.scroller), self.row) {
+                let furthest = (content_bounds.height - bounds.height).max(0.0);
+                let y = (row - content_bounds.y - self.held.under_the_top).clamp(0.0, furthest);
+                state.scroll_to(AbsoluteOffset { x: None, y: Some(y) });
+            }
+        }
+    }
+
+    Hold { scroller, held, row: None }
+}
+
 /// How tall the row of an item is assumed to be until it has been in view,
 /// in a list as wide as the second argument.
 type Estimate<'a, T> = Box<dyn Fn(&T, f32) -> f32 + 'a>;
@@ -268,9 +363,8 @@ struct Row<K> {
 struct State<K> {
     /// The limits rows are laid out with: the list's width, and any height.
     limits: layout::Limits,
-    /// Where each row starts, measured or assumed, and after the last one,
-    /// where the list ends. Rebuilt by every layout.
-    offsets: Vec<f32>,
+    /// Where each row starts. Rebuilt by every layout.
+    places: Places<K>,
     /// The rows in view, top to bottom.
     rows: Vec<Row<K>>,
     /// The list length and viewport position at which nearing the end was
@@ -301,7 +395,7 @@ where
         let view_bottom = view_top + viewport.height;
 
         // The last row that starts at or above the top of the viewport.
-        let starts = state.offsets.get(..self.items.len()).unwrap_or_default();
+        let starts = state.places.offsets.get(..self.items.len()).unwrap_or_default();
         let first = starts.partition_point(|&start| start <= view_top).saturating_sub(1);
         let mut y = starts.get(first).copied().unwrap_or(0.0);
 
@@ -344,7 +438,12 @@ where
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::<K> { limits: layout::Limits::NONE, offsets: Vec::new(), rows: Vec::new(), near_end_told: None })
+        tree::State::new(State::<K> {
+            limits: layout::Limits::NONE,
+            places: Places { keys: Vec::new(), offsets: Vec::new() },
+            rows: Vec::new(),
+            near_end_told: None,
+        })
     }
 
     fn size(&self) -> Size<Length> {
@@ -384,14 +483,19 @@ where
         // again: a layout asked for mid-frame is followed by a draw.
         self.synced = None;
 
-        state.offsets.clear();
-        state.offsets.reserve(self.items.len() + 1);
+        let Places { keys, offsets } = &mut state.places;
+        keys.clear();
+        offsets.clear();
+        keys.reserve(self.items.len());
+        offsets.reserve(self.items.len() + 1);
         let mut y = 0.0;
         for item in self.items {
-            state.offsets.push(y);
-            y += self.heights.get(&(self.key)(item)).unwrap_or_else(|| (self.estimate)(item, width).max(0.0));
+            let key = (self.key)(item);
+            offsets.push(y);
+            y += self.heights.get(&key).unwrap_or_else(|| (self.estimate)(item, width).max(0.0));
+            keys.push(key);
         }
-        state.offsets.push(y);
+        offsets.push(y);
 
         layout::Node::new(limits.resolve(Length::Fill, Length::Shrink, Size::new(width, y)))
     }
@@ -435,7 +539,7 @@ where
             && !matches!(event, Event::Window(window::Event::RedrawRequested(_)))
             && !self.items.is_empty()
         {
-            let end = state.offsets.last().copied().unwrap_or(0.0);
+            let end = state.places.offsets.last().copied().unwrap_or(0.0);
             let view_bottom = viewport.y + viewport.height - layout.position().y;
             let here = (self.items.len(), viewport.y);
             if end - view_bottom <= *distance && state.near_end_told != Some(here) {
@@ -490,6 +594,8 @@ where
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
         let state = tree.state.downcast_mut::<State<K>>();
+        // Where its rows start, for whoever asks (see [`hold`]).
+        operation.custom(None, layout.bounds(), &mut state.places);
         let offset = layout.position() - Point::ORIGIN;
         for (element, row) in self.visible.iter_mut().zip(&mut state.rows) {
             element.as_widget_mut().operate(&mut row.tree, Layout::with_offset(offset, &row.node), renderer, operation);

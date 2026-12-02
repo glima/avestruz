@@ -29,6 +29,23 @@
 //! would leave one, so showing them starts the list over, and what is
 //! older comes back as it is scrolled to its end.
 //!
+//! That is said of what the relays gave. At its end a list may go on
+//! with what the store has, which shows at once and may well have holes:
+//! the store has what was asked for before, by whoever asked. The list
+//! knows how far back the relays answer for it ([`Feed::vouched`]) and
+//! how far back it goes ([`Feed::oldest`]); between the two, the relays
+//! are still to be asked, and what they have that the store had not goes
+//! in among what is there.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     top["The newest note"] --- vouched["Down to here the relays answer for the list: no holes"]
+//!     vouched --- tail["Further down: what the store had, shown at once. The relays may have more among these"]
+//!     tail --- oldest["The oldest note: the next page of the store starts here"]
+//!     relays["A page from the relays, asked from where they answer for"] -->|"moves it down, and puts in what was missing"| vouched
+//!     store["A page from the store"] -->|"goes under"| oldest
+//! ```
+//!
 //! How this fits with looking for new notes on a timer is in
 //! [`crate::guide::flows`].
 
@@ -112,6 +129,13 @@ pub struct FetchedPage {
 }
 
 impl FetchedPage {
+    /// Whether this page, the newest there is, leaves no hole above a
+    /// list whose newest note came at `known`: it is all there is, or
+    /// reaches back that far. As it does to a list that has nothing.
+    fn joins(&self, known: Option<u64>) -> bool {
+        !self.full || known.is_none_or(|known| self.reaches_back_to.is_some_and(|oldest| oldest <= known))
+    }
+
     /// A page that brought `notes` and reaches no further back than
     /// they do.
     pub fn of(notes: Vec<Note>, full: bool) -> Self {
@@ -132,9 +156,13 @@ pub struct Feed {
     /// these are not one among the others.
     starters: Vec<Note>,
     ids: HashSet<EventId>,
-    /// How far back the pages it was filled from reach, if that is
-    /// further than its oldest note (see [`FetchedPage::reaches_back_to`]).
+    /// How far back the pages the relays gave for it reach (see
+    /// [`FetchedPage::reaches_back_to`]): from there up, it has what
+    /// they had.
     reached: Option<u64>,
+    /// How far back the pages the store gave for it reach, if that is
+    /// further than its oldest note.
+    read: Option<u64>,
 }
 
 impl Feed {
@@ -161,14 +189,14 @@ impl Feed {
         self.notes.is_empty()
     }
 
-    /// How far back it reaches: where the next older page starts. When
-    /// its oldest note came to be in it, or further back, if the pages
-    /// it was filled from reach further than the notes they brought.
+    /// How far back it goes: where the next page of the store starts.
+    /// When its oldest note came to be in it, or further back, if the
+    /// pages the store gave reach further than the notes they brought.
     pub fn oldest(&self) -> Option<u64> {
         let oldest = self.notes.last().map(Note::listed_at);
-        match (oldest, self.reached) {
-            (Some(oldest), Some(reached)) => Some(oldest.min(reached)),
-            (oldest, reached) => oldest.or(reached),
+        match (oldest, self.read) {
+            (Some(oldest), Some(read)) => Some(oldest.min(read)),
+            (oldest, read) => oldest.or(read),
         }
     }
 
@@ -177,12 +205,42 @@ impl Feed {
         self.notes.first().map(Note::listed_at)
     }
 
-    /// A page it was filled from reaches `back_to`: no page that starts
-    /// after that has anything to add.
+    /// How far back the relays answer for it: where the next page asked
+    /// of them starts. From there up it has what they had. Until they
+    /// gave a page that is its newest note, and all of it is still to
+    /// be asked about.
+    pub fn vouched(&self) -> Option<u64> {
+        self.reached.or_else(|| self.newest())
+    }
+
+    /// Whether it goes further back than the relays answer for: its end
+    /// is what the store had, and the relays may have more among that.
+    pub fn has_unvouched(&self) -> bool {
+        matches!((self.oldest(), self.vouched()), (Some(oldest), Some(vouched)) if oldest < vouched)
+    }
+
+    /// A page the relays gave for it reaches `back_to`: no page of theirs
+    /// that starts after that has anything to add.
     pub fn reach(&mut self, back_to: Option<u64>) {
         if let Some(back_to) = back_to {
             self.reached = Some(self.reached.map_or(back_to, |reached| reached.min(back_to)));
         }
+    }
+
+    /// A page the store gave for it reaches `back_to`: the next starts
+    /// there.
+    pub fn read_back_to(&mut self, back_to: Option<u64>) {
+        if let Some(back_to) = back_to {
+            self.read = Some(self.read.map_or(back_to, |read| read.min(back_to)));
+        }
+    }
+
+    /// Whether `page`, the newest the relays have, reaches down to its
+    /// newest note, or is all they have: together they are then a list
+    /// without a hole, and the relays answer for it as far back as the
+    /// page reaches.
+    pub fn is_joined_by(&self, page: &FetchedPage) -> bool {
+        page.joins(self.newest())
     }
 
     /// Whether the note `id` is among these.
@@ -298,15 +356,14 @@ impl Pending {
     /// already wait, those are let go of: the page is newer, and a hole
     /// between the two could not be shown.
     pub fn offer(&mut self, feed: &Feed, page: FetchedPage) -> Vec<PublicKey> {
-        let FetchedPage { notes, reaches_back_to, full } = page;
-        let fresh: Vec<Note> = notes.into_iter().filter(|note| !feed.contains(note.id)).collect();
+        let (joins_the_list, joins_what_waits) = (page.joins(feed.newest()), page.joins(self.notes.newest()));
+        let fresh: Vec<Note> = page.notes.into_iter().filter(|note| !feed.contains(note.id)).collect();
         if fresh.is_empty() {
             return Vec::new();
         }
-        let joins = |known: Option<u64>| !full || known.is_none_or(|known| reaches_back_to.is_some_and(|oldest| oldest <= known));
-        if joins(feed.newest()) {
+        if joins_the_list {
             self.detached = false;
-        } else if !joins(self.notes.newest()) {
+        } else if !joins_what_waits {
             self.notes = Feed::default();
             self.detached = true;
         } else if self.notes.is_empty() {
@@ -651,18 +708,51 @@ mod tests {
     fn a_list_reaches_as_far_back_as_the_pages_it_was_filled_from() {
         let a = author();
         let mut feed = feed_of([5, 4, 3], a);
-        assert_eq!(feed.oldest(), Some(30));
+        // Nothing the relays gave yet: all of it is to be asked about,
+        // from its newest note down.
+        assert_eq!((feed.oldest(), feed.vouched()), (Some(30), Some(50)));
+        assert!(feed.has_unvouched());
+        // The relays gave a page that reaches as far back as it goes.
+        feed.reach(Some(30));
+        assert_eq!(feed.vouched(), Some(30));
+        assert!(!feed.has_unvouched());
         // A page that reached further back than the notes it brought:
         // the next one starts where it ended.
         feed.reach(Some(12));
-        assert_eq!(feed.oldest(), Some(12));
+        assert_eq!(feed.vouched(), Some(12));
         // One that did not get as far changes nothing, and none says nothing.
         feed.reach(Some(25));
         feed.reach(None);
-        assert_eq!(feed.oldest(), Some(12));
-        // Notes from further back still are where it ends then.
+        assert_eq!((feed.oldest(), feed.vouched()), (Some(30), Some(12)));
+        assert!(!feed.has_unvouched());
+
+        // A note the store had, from further back: the list goes on to
+        // there, and the relays do not answer for that yet.
         feed.merge([note(1, 5, a)]);
-        assert_eq!(feed.oldest(), Some(5));
+        assert_eq!((feed.oldest(), feed.vouched()), (Some(5), Some(12)));
+        assert!(feed.has_unvouched());
+        // The store read further than the notes it gave: its next page
+        // starts there, and so far the relays are to be asked.
+        feed.read_back_to(Some(3));
+        feed.read_back_to(Some(4));
+        feed.read_back_to(None);
+        assert_eq!(feed.oldest(), Some(3));
+        feed.reach(Some(4));
+        assert!(feed.has_unvouched());
+        feed.reach(Some(3));
+        assert!(!feed.has_unvouched());
+        // A list with nothing in it is answered for by nobody, and is
+        // not short of anything.
+        assert_eq!((Feed::default().vouched(), Feed::default().has_unvouched()), (None, false));
+
+        // The newest page joins a list it reaches down to, or that it
+        // is all there is for; a full one that stops short does not.
+        let list = feed_of([5, 4], a);
+        let page = |notes: Vec<Note>, full: bool| FetchedPage::of(notes, full);
+        assert!(list.is_joined_by(&page(vec![note(7, 70, a), note(5, 50, a)], true)));
+        assert!(!list.is_joined_by(&page(vec![note(7, 70, a), note(6, 60, a)], true)));
+        assert!(list.is_joined_by(&page(vec![note(7, 70, a), note(6, 60, a)], false)));
+        assert!(Feed::default().is_joined_by(&page(vec![note(7, 70, a)], true)));
 
         // A page says how far back it reaches by its notes, unless it is told.
         assert_eq!(FetchedPage::of(vec![note(2, 20, a), note(1, 10, a).reposted(a, 90)], true).reaches_back_to, Some(20));

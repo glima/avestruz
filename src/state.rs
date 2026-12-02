@@ -69,7 +69,7 @@ use crate::previews::PreviewStore;
 use crate::requests::Inbox;
 use crate::screen::Screen;
 use crate::video::Videos;
-use crate::views::components::RowHeights;
+use crate::views::components::{Held, RowHeights};
 
 /// Which way the list on show is stepped through from the keyboard, a row
 /// at a time.
@@ -155,7 +155,15 @@ pub struct FeedState {
     pub refreshing: bool,
     /// An older page is being fetched.
     pub loading_older: bool,
-    /// The relays had nothing older than the feed's last note.
+    /// The store is being read for what it has before the list's last
+    /// note.
+    pub reading_store: bool,
+    /// The store had nothing before the list's last note.
+    pub store_ended: bool,
+    /// An older page was wanted of the relays before they had answered
+    /// for the newest: it is asked for when they have.
+    pub older_wanted: bool,
+    /// The relays had nothing older than what they answer for.
     pub end_reached: bool,
     /// How many older pages in a row brought nothing to show: replies
     /// only, to a list read without them. Looking further back stops at
@@ -165,6 +173,10 @@ pub struct FeedState {
     /// to when it shows again after something else did, or the popup opens
     /// again.
     pub position: Cell<f32>,
+    /// The row that was being read when notes went in above it, and
+    /// where it was: the view puts it back there, the next time the
+    /// list is drawn, and then it is nothing again (see [`Held`]).
+    pub held: Cell<Option<Held<EventId>>>,
     /// The relays answered for its newest notes once, or failed to: it has
     /// been filled, and is its reader's from here on.
     pub settled: bool,
@@ -185,6 +197,12 @@ impl FeedState {
         self.barren_pages >= BARREN_PAGES_MAX && !self.end_reached && !self.loading_older
     }
 
+    /// Whether the list is at its end: neither the relays nor the store
+    /// have anything before its last note.
+    pub fn ended(&self) -> bool {
+        self.end_reached && self.store_ended
+    }
+
     /// An empty list, the `id`th there has been.
     pub fn new(id: u64) -> Self {
         Self {
@@ -194,9 +212,13 @@ impl FeedState {
             expanded: Expanded::default(),
             refreshing: false,
             loading_older: false,
+            reading_store: false,
+            store_ended: false,
+            older_wanted: false,
             end_reached: false,
             barren_pages: 0,
             position: Cell::new(0.0),
+            held: Cell::new(None),
             settled: false,
             pending: Pending::default(),
             show_when_fetched: false,

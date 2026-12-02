@@ -748,6 +748,7 @@ impl AppModel {
             Message::FeedCached(id, result) => self.handle_feed_cached(id, result),
             Message::RefreshFeed => self.handle_refresh_feed(),
             Message::FeedFetched { list, page, until, result } => self.handle_feed_fetched(list, page, until, result),
+            Message::OlderCached { list, until, result } => self.handle_older_cached(list, until, result),
             Message::CheckForNewNotes => self.handle_check_for_new_notes(),
             Message::ShowNewNotes(id) => self.show_new_notes(id),
             Message::LoadOlderNotes(id) => self.handle_load_older_notes(id),

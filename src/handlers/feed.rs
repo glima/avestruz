@@ -9,6 +9,15 @@
 //! for an older page each time the list is scrolled near its end. Nothing
 //! is fetched unasked after that: Refresh pulls the feed's latest.
 //!
+//! An older page is the store's first, which is there at once, and then
+//! the relays', for what they have that the store had not: unless the
+//! store is known to have all there was that far back, because the
+//! relays gave it before ([`crate::nostr::coverage`]). The list keeps how
+//! far back the relays answer for it apart from how far back it goes
+//! (see [`crate::nostr::feed`]), and asks them on until the two meet.
+//! What they add above the row being read is put in around it: the row
+//! stays where it is ([`Held`]).
+//!
 //! What a list shows is its reader's: it only changes when they say so.
 //! The feed is looked at again every so often, and notes that turned up
 //! since wait beside it ([`Pending`](crate::nostr::feed::Pending)), offered
@@ -29,6 +38,7 @@
 //! first and then asked of the relays. Whenever that answer changes — another
 //! account, or a newer list — the feed starts over, as a new list.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use cosmic::prelude::*;
@@ -43,7 +53,7 @@ use crate::nostr::client::{FEED_PAGE, FetchError, NostrService, Source};
 use crate::nostr::feed::{Feed, FeedMode, FeedPage, FetchedPage};
 use crate::nostr::models::{Note, Profile};
 use crate::state::{AppModel, FeedState, Page, ViewState};
-use crate::views::components::RowHeights;
+use crate::views::components::{Held, RowHeights, RowSizes, estimated_note_height};
 
 /// How long after the feed was looked at for new notes it is not looked at
 /// again for the popup opening.
@@ -69,6 +79,195 @@ fn went_further_back(back_to: Option<u64>, until: Option<u64>) -> bool {
     match (back_to, until) {
         (Some(back_to), Some(until)) => back_to < until,
         _ => false,
+    }
+}
+
+/// Which row of a list is being read, and how far under the top of what
+/// is in view it starts: the one to keep where it is when rows go in
+/// above it (see [`Held`]).
+///
+/// `starts` is where each row starts, from the top of the list, which is
+/// `top` down what its scroller holds; that is scrolled to `here`, and
+/// shows `view` of it. The row the keyboard is at (`marked`) is the one
+/// being read, if any of it is in view. Otherwise it is the row at the
+/// top of what is in view, which keeps everything in view where it is.
+fn row_being_read(starts: &[f32], marked: Option<usize>, here: f32, top: f32, view: f32) -> Option<(usize, f32)> {
+    let under = |at: usize| starts.get(at).map(|start| top + start - here);
+    let in_view = |at: &usize| {
+        let ends_under_the_top = under(at + 1).is_none_or(|end| end > 0.0);
+        under(*at).is_some_and(|start| start < view) && ends_under_the_top
+    };
+    let at_the_top = || starts.partition_point(|start| top + start <= here).saturating_sub(1);
+    let at = marked.filter(in_view).unwrap_or_else(at_the_top);
+    Some((at, under(at)?))
+}
+
+/// What a page that was looked further back for brought to its list.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Taken {
+    /// The people its new notes are shown with.
+    people: Vec<PublicKey>,
+    /// Those of its notes the list did not have.
+    notes: Vec<EventId>,
+    /// How many those are.
+    added: usize,
+    /// How many of those show, as the list is read.
+    shown: usize,
+}
+
+/// What to do after a page that was looked further back for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Further {
+    /// Nothing: there is something to read, or nothing more to be had,
+    /// or looking stopped until it is asked for.
+    Nothing,
+    /// Ask the relays for their next page.
+    Relays,
+    /// Read the store again, and then ask the relays.
+    Store,
+}
+
+impl FeedState {
+    /// Add `notes`, which belong at the list's end or among what is
+    /// there, and keep the row `held` where it is if any of them go in
+    /// above it: they are measured before the list is next laid out, and
+    /// the view scrolls by what they take (see [`Held`]). A row that is
+    /// held already stays the one.
+    fn take_older(&mut self, notes: Vec<Note>, mode: FeedMode, held: Option<Held<EventId>>) -> Taken {
+        let (before, shown_before) = (self.feed.len(), self.feed.notes(mode).len());
+        let fresh: HashSet<EventId> = notes.iter().map(|note| note.id).filter(|id| !self.feed.contains(*id)).collect();
+        let people = self.feed.merge(notes);
+        if let Some(held) = self.held.get().or(held) {
+            let rows = self.feed.notes(mode);
+            let above = rows.iter().take_while(|note| note.id != held.key).filter(|note| fresh.contains(&note.id));
+            let mut any = false;
+            for note in above {
+                self.heights.measure_anew(note.id);
+                any = true;
+            }
+            if any {
+                self.held.set(Some(held));
+            }
+        }
+        Taken {
+            people,
+            notes: fresh.into_iter().collect(),
+            added: self.feed.len() - before,
+            shown: self.feed.notes(mode).len() - shown_before,
+        }
+    }
+
+    /// The page of the store before `until` was read: what it has goes
+    /// in at once. `None` if the list no longer goes back to there: it
+    /// started over since, and the page would leave a hole.
+    ///
+    /// The relays are asked next, for what they have that the store had
+    /// not. A page with nothing to show is followed by the next, for a
+    /// while: whoever scrolled here has nothing under them to scroll to.
+    fn take_store_page(
+        &mut self,
+        until: u64,
+        page: FetchedPage,
+        mode: FeedMode,
+        held: Option<Held<EventId>>,
+    ) -> Option<(Taken, Further)> {
+        self.reading_store = false;
+        if self.feed.oldest().is_none_or(|oldest| oldest > until) {
+            return None;
+        }
+        let further_back = went_further_back(page.reaches_back_to, Some(until));
+        let taken = self.take_older(page.notes, mode, held);
+        self.feed.read_back_to(page.reaches_back_to);
+        self.store_ended = taken.added == 0 && !further_back;
+        let further = if taken.shown > 0 {
+            self.barren_pages = 0;
+            Further::Relays
+        } else if self.store_ended {
+            Further::Relays
+        } else {
+            self.barren_pages = self.barren_pages.saturating_add(1);
+            if self.paused() { Further::Relays } else { Further::Store }
+        };
+        Some((taken, further))
+    }
+
+    /// The page the relays have before `until` arrived: what the list
+    /// did not have goes in where it belongs, and the relays answer for
+    /// the list as far back as the page reaches. `None` if the list
+    /// started over since it was asked for.
+    ///
+    /// While the list goes further back than that, on what the store
+    /// had, the relays are asked for their next page at once. Past its
+    /// end, a page with nothing to show is followed by the next, for a
+    /// while.
+    fn take_relay_page(
+        &mut self,
+        until: Option<u64>,
+        page: FetchedPage,
+        mode: FeedMode,
+        held: Option<Held<EventId>>,
+    ) -> Option<(Taken, Further)> {
+        self.loading_older = false;
+        // Asked from before where they answer for it now: the list
+        // started over since, and the page would leave a hole. One asked
+        // from there, or from after it, has only what belongs.
+        if !matches!((self.feed.vouched(), until), (Some(vouched), Some(until)) if vouched <= until) {
+            return None;
+        }
+        // A page may reach further back than the notes it brought: what
+        // it was made of may all be reposts of notes the list has, or
+        // notes the store gave already. The relays are then asked on
+        // from where the page ends, and have not come to their end.
+        let further_back = went_further_back(page.reaches_back_to, until);
+        let taken = self.take_older(page.notes, mode, held);
+        self.feed.reach(page.reaches_back_to);
+        self.end_reached = taken.added == 0 && !further_back;
+        let further = if self.end_reached {
+            self.barren_pages = 0;
+            // What the store has left is all there is: it is read, if it
+            // was not, so that the list knows where it ends.
+            if self.store_ended { Further::Nothing } else { Further::Store }
+        } else if self.feed.has_unvouched() {
+            Further::Relays
+        } else if taken.shown > 0 {
+            self.barren_pages = 0;
+            Further::Nothing
+        } else {
+            self.barren_pages = self.barren_pages.saturating_add(1);
+            if self.paused() { Further::Nothing } else { Further::Store }
+        };
+        Some((taken, further))
+    }
+
+    /// Where to ask the relays for their next older page from, if they
+    /// are to be asked now, which they then are.
+    ///
+    /// `covered` says how far back from a moment the store is known to
+    /// have all the relays had (see [`crate::nostr::coverage`]): that
+    /// far, as far as the store was read, the list is answered for
+    /// without asking. The relays are asked from where that ends, if the
+    /// list goes further back than that; or if the store has nothing
+    /// more, and the next page is theirs to give.
+    fn ask_relays_from(&mut self, covered: impl Fn(u64) -> Option<u64>) -> Option<u64> {
+        if self.loading_older || self.end_reached {
+            return None;
+        }
+        // The newest page is on its way: it says where they answer from.
+        if !self.settled {
+            self.older_wanted = true;
+            return None;
+        }
+        let from = self.feed.vouched()?;
+        // What the store has no more of, it has all of.
+        let read = if self.store_ended { Some(0) } else { self.feed.oldest() };
+        if let (Some(start), Some(read)) = (covered(from), read) {
+            self.feed.reach(Some(start.max(read)));
+        }
+        if !self.feed.has_unvouched() && !self.store_ended {
+            return None;
+        }
+        self.loading_older = true;
+        self.feed.vouched()
     }
 }
 
@@ -132,7 +331,8 @@ impl AppModel {
     }
 
     /// Ask the relays for a page of the list `id`, unless that page is
-    /// already on its way (or, for an older page, there is nothing older).
+    /// already on its way; or, for an older page, there is nothing older,
+    /// or nothing to ask them for yet (see [`FeedState::ask_relays_from`]).
     pub(crate) fn fetch_feed(&mut self, id: u64, page: FeedPage) -> Task<cosmic::Action<Message>> {
         let (Some(service), Some(authors)) = (self.nostr.clone(), self.feed_authors(id)) else {
             return Task::none();
@@ -149,16 +349,16 @@ impl AppModel {
                 None
             }
             FeedPage::Older => {
-                if state.loading_older || state.end_reached {
-                    return Task::none();
-                }
-                let Some(oldest) = state.feed.oldest() else {
+                let answered_for = state.feed.vouched();
+                let Some(from) = state.ask_relays_from(|at| service.covered_back_from(&authors, at)) else {
                     return Task::none();
                 };
-                state.loading_older = true;
-                // `until` includes its own second, so notes sharing the
-                // oldest note's second come again and are skipped as known.
-                Some(oldest)
+                if answered_for.is_some_and(|before| from < before) {
+                    tracing::debug!("list {id}: the store has all there was from {answered_for:?} back to {from}");
+                }
+                // `until` includes its own second, so notes sharing that
+                // second come again and are skipped as known.
+                Some(from)
             }
         };
         Task::perform(async move { service.fetch_feed(&authors, until, FEED_PAGE).await }, move |result| {
@@ -220,11 +420,16 @@ impl AppModel {
             Ok(fetched) => {
                 let received = fetched.notes.len();
                 let unread = state.feed.is_empty() || (first && state.position.get() <= 0.0);
+                // A page that leaves no hole above the list is the relays
+                // answering for it, as far back as the page reaches. One
+                // that does starts the list over, if it is shown.
+                let answered_back_to = state.feed.is_joined_by(&fetched).then_some(fetched.reaches_back_to).flatten();
                 // What the store had to show came without the quoted notes
                 // only the relays have: while nobody can have been
                 // reading, it is shown with them.
                 let mut people = if unread { state.feed.take_quotes_from(&fetched.notes) } else { Vec::new() };
                 people.extend(state.pending.offer(&state.feed, fetched));
+                state.feed.reach(answered_back_to);
                 tracing::info!(
                     "list {id}: {received} note(s) from the relays for Newest, {} not shown yet",
                     state.pending.notes(mode).len()
@@ -234,7 +439,7 @@ impl AppModel {
                 state.end_reached = false;
                 let looked_up = self.look_up_people(people);
                 let shown = if asked_for || unread { self.show_new_notes(id) } else { Task::none() };
-                Task::batch([looked_up, shown, self.look_back_if_nothing_to_show(id)])
+                Task::batch([looked_up, shown, self.look_back_if_nothing_to_show(id), self.fetch_older_if_wanted(id)])
             }
             Err(e) => {
                 // A look in passing that came to nothing is not worth a
@@ -245,13 +450,125 @@ impl AppModel {
                 } else {
                     tracing::warn!("list {id}: no new notes could be looked for: {e:?}");
                 }
-                Task::none()
+                self.fetch_older_if_wanted(id)
             }
         }
     }
 
-    /// The page of the list `id` before the note written at `until`
-    /// arrived from the relays (or didn't).
+    /// Ask the relays for the older page of the list `id` that was
+    /// wanted while they had not answered for its newest, if one was.
+    fn fetch_older_if_wanted(&mut self, id: u64) -> Task<cosmic::Action<Message>> {
+        let wanted = self.feed_mut(id).is_some_and(|state| std::mem::take(&mut state.older_wanted));
+        if wanted { self.fetch_feed(id, FeedPage::Older) } else { Task::none() }
+    }
+
+    /// How far down what its scroller holds the list `id` starts: under
+    /// who they are, on a profile.
+    fn list_top(&self, id: u64) -> f32 {
+        self.pages
+            .iter()
+            .find_map(|page| match page {
+                Page::Profile(profile) if profile.notes.id == id => Some(profile.notes_top.get()),
+                _ => None,
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// The row of the list `id` that is being read, to keep where it is
+    /// when notes go in above it (see [`row_being_read`]).
+    fn row_read_in(&self, id: u64) -> Option<Held<EventId>> {
+        let state = if self.following.id == id {
+            &self.following
+        } else {
+            self.pages.iter().find_map(|page| match page {
+                Page::Profile(profile) if profile.notes.id == id => Some(&profile.notes),
+                _ => None,
+            })?
+        };
+        let sizes = RowSizes::new(self.config.note_text_size());
+        let rows = state.feed.notes(self.config.feed_mode);
+        let starts = state.heights.starts(
+            rows,
+            |note: &Note| note.id,
+            |note, width| estimated_note_height(note, sizes, width, state.expanded.has(&note.id)),
+        );
+        let marked = state.marked.and_then(|marked| rows.iter().position(|note| note.id == marked));
+        let (at, under_the_top) =
+            row_being_read(&starts, marked, state.position.get(), self.list_top(id), self.popup_max_height())?;
+        Some(Held { key: rows.get(at)?.id, under_the_top })
+    }
+
+    /// What a page looked further back for brought the list `id` is in
+    /// it: look up the people its new notes are shown with and what was
+    /// made of them, and go on as `further` says.
+    fn after_older_page(&mut self, id: u64, taken: Taken, further: Further) -> Task<cosmic::Action<Message>> {
+        let looked_up = [self.look_up_people(taken.people), self.look_up_engagement(taken.notes)];
+        let further = match further {
+            Further::Nothing => Task::none(),
+            Further::Relays => self.fetch_feed(id, FeedPage::Older),
+            Further::Store => self.look_further_back(id),
+        };
+        Task::batch(looked_up.into_iter().chain([further]))
+    }
+
+    /// Look further back for the list `id`: what the store has before
+    /// its last note, which is there at once, and then the relays (see
+    /// [`Self::handle_older_cached`]). With nothing more in the store,
+    /// the relays at once.
+    fn look_further_back(&mut self, id: u64) -> Task<cosmic::Action<Message>> {
+        let (Some(service), Some(authors)) = (self.nostr.clone(), self.feed_authors(id)) else {
+            return Task::none();
+        };
+        let Some(state) = self.feed_mut(id) else {
+            return Task::none();
+        };
+        // One that is being read goes on to the relays when it is here.
+        if state.reading_store {
+            return Task::none();
+        }
+        let until = match state.feed.oldest() {
+            Some(until) if !state.store_ended => until,
+            _ => return self.fetch_feed(id, FeedPage::Older),
+        };
+        state.reading_store = true;
+        Task::perform(async move { service.cached_page(&authors, Some(until), FEED_PAGE).await }, move |result| {
+            cosmic::Action::App(Message::OlderCached { list: id, until, result })
+        })
+    }
+
+    /// The store was read for the page of the list `id` before `until`
+    /// (or could not be): what it has shows at once, and the relays are
+    /// asked for what they have that it had not.
+    pub fn handle_older_cached(
+        &mut self,
+        id: u64,
+        until: u64,
+        result: Result<FetchedPage, String>,
+    ) -> Task<cosmic::Action<Message>> {
+        let mode = self.config.feed_mode;
+        let held = self.row_read_in(id);
+        let Some(state) = self.feed_mut(id) else {
+            return Task::none();
+        };
+        let page = result.unwrap_or_else(|e| {
+            // As good as nothing there: the relays are asked.
+            tracing::warn!("list {id} could not be read from the event store for Older: {e}");
+            FetchedPage::default()
+        });
+        let received = page.notes.len();
+        let Some((taken, further)) = state.take_store_page(until, page, mode, held) else {
+            return Task::none();
+        };
+        tracing::info!(
+            "list {id}: {received} note(s) from the event store for Older, {} new, {} to show",
+            taken.added,
+            taken.shown
+        );
+        self.after_older_page(id, taken, further)
+    }
+
+    /// The page of the list `id` before `until`, which is how far back
+    /// the relays answered for it, arrived from them (or didn't).
     fn handle_older_fetched(
         &mut self,
         id: u64,
@@ -259,46 +576,25 @@ impl AppModel {
         result: Result<FetchedPage, FetchError>,
     ) -> Task<cosmic::Action<Message>> {
         let mode = self.config.feed_mode;
+        let held = self.row_read_in(id);
         let Some(state) = self.feed_mut(id) else {
             return Task::none();
         };
-        state.loading_older = false;
-        // The list started over since this was asked for: the page is from
-        // before where it now ends, and would leave a hole.
-        if state.feed.oldest() != until {
-            return Task::none();
-        }
-        let (before, shown_before) = (state.feed.len(), state.feed.notes(mode).len());
         match result {
-            Ok(FetchedPage { notes, reaches_back_to, .. }) => {
-                let received = notes.len();
-                let task = self.merge_notes(id, notes);
-                let Some(state) = self.feed_mut(id) else {
-                    return task;
+            Ok(page) => {
+                let received = page.notes.len();
+                let Some((taken, further)) = state.take_relay_page(until, page, mode, held) else {
+                    return Task::none();
                 };
-                let added = state.feed.len() - before;
-                let shown = state.feed.notes(mode).len() - shown_before;
-                tracing::info!("list {id}: {received} note(s) from the relays for Older, {added} new, {shown} to show");
-                // A page may reach further back than the notes it brought:
-                // what it was made of may all be reposts of notes the list
-                // has. The list then goes on from where the page ends, and
-                // has not come to its end.
-                let further_back = went_further_back(reaches_back_to, until);
-                state.feed.reach(reaches_back_to);
-                state.end_reached = added == 0 && !further_back;
-                // Nothing to show in the page: whoever scrolled here has
-                // nothing new under them to scroll to, so the list goes on
-                // by itself, for a while.
-                let further = if shown > 0 || state.end_reached {
-                    state.barren_pages = 0;
-                    Task::none()
-                } else {
-                    state.barren_pages = state.barren_pages.saturating_add(1);
-                    if state.paused() { Task::none() } else { self.fetch_feed(id, FeedPage::Older) }
-                };
-                Task::batch([task, further])
+                tracing::info!(
+                    "list {id}: {received} note(s) from the relays for Older, {} new, {} to show",
+                    taken.added,
+                    taken.shown
+                );
+                self.after_older_page(id, taken, further)
             }
             Err(e) => {
+                state.loading_older = false;
                 tracing::error!("list {id} could not be fetched for Older: {e:?}");
                 self.error_message = Some(fetch_error_text(e));
                 Task::none()
@@ -334,11 +630,17 @@ impl AppModel {
             state.feed = Feed::default();
             state.heights = RowHeights::default();
             state.end_reached = false;
+            state.store_ended = false;
             state.barren_pages = 0;
+            // The relays answer for the list that starts over as far
+            // back as these go: they gave them, without a hole.
+            state.feed.reach(notes.iter().map(Note::listed_at).min());
         }
         // Where it is read from when it next shows, if it isn't showing;
         // and the keyboard is at the first of them, not where it was.
+        // No row is held where it was: its reader asked for the top.
         state.position.set(0.0);
+        state.held.set(None);
         state.marked = None;
         let to_top = if self.list_on_show(id) { scroll_list_to(0.0) } else { Task::none() };
         Task::batch([self.merge_notes(id, notes), to_top, self.look_back_if_nothing_to_show(id)])
@@ -373,7 +675,7 @@ impl AppModel {
         if let Some(state) = self.feed_mut(id) {
             state.barren_pages = 0;
         }
-        self.fetch_feed(id, FeedPage::Older)
+        self.look_further_back(id)
     }
 
     /// Look further back for the list `id` if it has notes and none of
@@ -383,7 +685,7 @@ impl AppModel {
         let mode = self.config.feed_mode;
         match self.feed_mut(id) {
             Some(state) if state.feed.notes(mode).is_empty() && !state.feed.is_empty() && !state.paused() => {
-                self.fetch_feed(id, FeedPage::Older)
+                self.look_further_back(id)
             }
             _ => Task::none(),
         }
@@ -642,7 +944,262 @@ pub(crate) fn fetch_error_text(error: FetchError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::went_further_back;
+    use super::{Further, row_being_read, went_further_back};
+    use crate::nostr::content;
+    use crate::nostr::feed::{FeedMode, FetchedPage};
+    use crate::nostr::models::{Note, ReplyTo};
+    use crate::state::{BARREN_PAGES_MAX, FeedState};
+    use crate::views::components::Held;
+    use nostr_sdk::prelude::{EventId, Keys, Kind};
+
+    fn id(byte: u8) -> EventId {
+        EventId::from_byte_array([byte; 32])
+    }
+
+    /// The notes `ids`, each written at ten times its id.
+    fn notes(ids: impl IntoIterator<Item = u8>) -> Vec<Note> {
+        let author = Keys::generate().public_key();
+        ids.into_iter()
+            .map(|byte| Note {
+                id: id(byte),
+                kind: Kind::TextNote,
+                author,
+                created_at: u64::from(byte) * 10,
+                content: content::parse(&format!("note {byte}"), 100),
+                reply_to: None,
+                quoted: Vec::new(),
+                repost: None,
+                client: None,
+            })
+            .collect()
+    }
+
+    /// The same, as answers to something.
+    fn answers(ids: impl IntoIterator<Item = u8>) -> Vec<Note> {
+        let to = Some(ReplyTo { root: id(200), parent: id(200) });
+        notes(ids).into_iter().map(|note| Note { reply_to: to.clone(), ..note }).collect()
+    }
+
+    fn shown(state: &FeedState) -> Vec<u8> {
+        state.feed.notes(FeedMode::Notes).iter().map(|note| note.id.as_bytes()[0]).collect()
+    }
+
+    /// A list the relays gave the notes `ids` for, and answered for the
+    /// newest of: one that is its reader's.
+    fn list_of(ids: impl IntoIterator<Item = u8>) -> FeedState {
+        let mut state = FeedState::new(1);
+        let page = FetchedPage::of(notes(ids), true);
+        state.feed.reach(page.reaches_back_to);
+        state.feed.merge(page.notes);
+        state.settled = true;
+        state
+    }
+
+    const MODE: FeedMode = FeedMode::Notes;
+
+    #[test]
+    fn the_row_being_read_is_the_marked_one_in_view_or_the_one_at_the_top() {
+        // Rows 100 tall, in a view of 300.
+        let starts = [0.0, 100.0, 200.0, 300.0, 400.0, 500.0];
+        // At the top, nothing marked: the first row, where it is.
+        assert_eq!(row_being_read(&starts, None, 0.0, 0.0, 300.0), Some((0, 0.0)));
+        // Scrolled to 250: the third row is at the top, 50 of it gone by.
+        assert_eq!(row_being_read(&starts, None, 250.0, 0.0, 300.0), Some((2, -50.0)));
+        // A marked row in view is the one, wherever in view it is: all of
+        // it, its end only, or its start only.
+        assert_eq!(row_being_read(&starts, Some(4), 250.0, 0.0, 300.0), Some((4, 150.0)));
+        assert_eq!(row_being_read(&starts, Some(2), 250.0, 0.0, 300.0), Some((2, -50.0)));
+        assert_eq!(row_being_read(&starts, Some(5), 250.0, 0.0, 300.0), Some((5, 250.0)));
+        // One that is not in view is not: gone by, or not come to yet.
+        assert_eq!(row_being_read(&starts, Some(1), 250.0, 0.0, 300.0), Some((2, -50.0)));
+        assert_eq!(row_being_read(&starts, Some(5), 150.0, 0.0, 300.0), Some((1, -50.0)));
+        // Under something 80 tall, as on a profile: with that in view the
+        // first row is the one, as far down as it starts.
+        assert_eq!(row_being_read(&starts, None, 30.0, 80.0, 300.0), Some((0, 50.0)));
+        assert_eq!(row_being_read(&starts, None, 200.0, 80.0, 300.0), Some((1, -20.0)));
+        // A list with no rows has none.
+        assert_eq!(row_being_read(&[], None, 0.0, 0.0, 300.0), None);
+    }
+
+    #[test]
+    fn what_the_store_has_shows_at_once_and_the_relays_are_asked_for_the_rest() {
+        // The relays gave 9, 8 and 7, and answer for the list that far.
+        let mut state = list_of([9, 8, 7]);
+        assert_eq!((state.feed.vouched(), state.feed.oldest()), (Some(70), Some(70)));
+
+        // Scrolled near its end, the store is read first: it has 6 and 4,
+        // which show at once. The relays do not answer for them yet, and
+        // are asked from where they do.
+        let page = FetchedPage::of(notes([6, 4]), true);
+        let (taken, further) = state.take_store_page(70, page, MODE, None).unwrap();
+        assert_eq!((taken.added, taken.shown, further), (2, 2, Further::Relays));
+        assert_eq!(shown(&state), [9, 8, 7, 6, 4]);
+        assert!(state.feed.has_unvouched());
+        assert_eq!(state.ask_relays_from(|_| None), Some(70));
+        assert!(state.loading_older);
+        // Not twice at once.
+        assert_eq!(state.ask_relays_from(|_| None), None);
+
+        // They have 6 and 5: the one the store had not goes in where it
+        // belongs, above the row being read, which is held where it is.
+        // The list still goes further back than they answer for: they
+        // are asked again, at once.
+        let reading = Held { key: id(4), under_the_top: 120.0 };
+        let page = FetchedPage::of(notes([7, 6, 5]), true);
+        let (taken, further) = state.take_relay_page(Some(70), page, MODE, Some(reading)).unwrap();
+        assert_eq!((taken.added, taken.shown, taken.notes.as_slice(), further), (1, 1, &[id(5)][..], Further::Relays));
+        assert_eq!(shown(&state), [9, 8, 7, 6, 5, 4]);
+        assert_eq!(state.held.get(), Some(reading));
+        assert_eq!(state.feed.vouched(), Some(50));
+        assert_eq!(state.ask_relays_from(|_| None), Some(50));
+
+        // Their next page reaches the list's end and brings one more: now
+        // they answer for all of it, there is something new to read, and
+        // nothing is asked until the end is near again. The row that is
+        // held stays the one, whatever is read by now: it was not put
+        // back yet. Nothing went in above it this time.
+        let later = Held { key: id(9), under_the_top: 0.0 };
+        let page = FetchedPage::of(notes([5, 4, 3]), true);
+        let (taken, further) = state.take_relay_page(Some(50), page, MODE, Some(later)).unwrap();
+        assert_eq!((taken.added, further), (1, Further::Nothing));
+        assert_eq!(shown(&state), [9, 8, 7, 6, 5, 4, 3]);
+        assert_eq!(state.held.get(), Some(reading));
+        assert!(!state.feed.has_unvouched());
+        // The store may have more: it is read before the relays are asked.
+        assert_eq!(state.ask_relays_from(|_| None), None);
+        assert!(!state.loading_older);
+    }
+
+    #[test]
+    fn nothing_is_held_when_nothing_goes_in_above_what_is_read() {
+        let mut state = list_of([9, 8, 7]);
+        let reading = Held { key: id(8), under_the_top: 0.0 };
+        // Under it, or already there.
+        let (taken, _) = state.take_store_page(70, FetchedPage::of(notes([7, 6]), true), MODE, Some(reading)).unwrap();
+        assert_eq!(taken.added, 1);
+        assert_eq!(state.held.get(), None);
+        // Above it, but an answer, which a list read without them does
+        // not show: no row moved.
+        state.loading_older = true;
+        let page = FetchedPage { reaches_back_to: Some(60), ..FetchedPage::of(answers([85]), true) };
+        let (taken, _) = state.take_relay_page(Some(70), page, MODE, Some(reading)).unwrap();
+        assert_eq!((taken.added, taken.shown), (1, 0));
+        assert_eq!(state.held.get(), None);
+    }
+
+    #[test]
+    fn with_nothing_in_the_store_the_relays_are_asked_as_they_always_were() {
+        let mut state = list_of([9, 8, 7]);
+        // Vouched for to its end, and the store not read yet: it is first.
+        assert_eq!(state.ask_relays_from(|_| None), None);
+        let (taken, further) = state.take_store_page(70, FetchedPage::default(), MODE, None).unwrap();
+        assert_eq!((taken.added, further), (0, Further::Relays));
+        assert!(state.store_ended);
+        assert_eq!(state.ask_relays_from(|_| None), Some(70));
+
+        // A page with something to show: nothing more until the end is near.
+        let (_, further) = state.take_relay_page(Some(70), FetchedPage::of(notes([7, 6, 5]), true), MODE, None).unwrap();
+        assert_eq!(further, Further::Nothing);
+        assert_eq!(state.ask_relays_from(|_| None), Some(50));
+
+        // Pages of answers only, to a list read without them: it looks
+        // on by itself, the store first, for a while and no longer.
+        let barren = |ids: [u8; 2]| FetchedPage::of(answers(ids), true);
+        let (_, further) = state.take_relay_page(Some(50), barren([4, 3]), MODE, None).unwrap();
+        assert_eq!((further, state.barren_pages), (Further::Store, 1));
+        assert_eq!(state.ask_relays_from(|_| None), Some(30));
+        let (_, further) = state.take_relay_page(Some(30), barren([2, 1]), MODE, None).unwrap();
+        assert_eq!((further, state.barren_pages), (Further::Store, 2));
+        // And pages of nothing but reposts of what is there, each a
+        // second further back.
+        for from in (6..=9).rev() {
+            assert_eq!(state.ask_relays_from(|_| None), Some(from + 1));
+            let page = FetchedPage { reaches_back_to: Some(from), ..FetchedPage::default() };
+            let (_, further) = state.take_relay_page(Some(from + 1), page, MODE, None).unwrap();
+            assert_eq!(further == Further::Nothing, state.barren_pages >= BARREN_PAGES_MAX, "from {from}");
+        }
+        assert!(state.paused());
+
+        // A page that brings nothing and gets no further back is the end.
+        assert_eq!(state.ask_relays_from(|_| None), Some(6));
+        let (_, further) = state.take_relay_page(Some(6), FetchedPage::default(), MODE, None).unwrap();
+        assert_eq!(further, Further::Nothing);
+        assert!(state.end_reached && state.ended() && !state.paused());
+        assert_eq!(state.ask_relays_from(|_| None), None);
+    }
+
+    #[test]
+    fn the_relays_are_not_asked_for_what_the_store_is_known_to_have_all_of() {
+        // The store is known to have all there was from 70 back to 40.
+        let covered = |at: u64| (40..=70).contains(&at).then_some(40);
+        let mut state = list_of([9, 8, 7]);
+
+        // It gives 6 and 5: the relays answered for those before, and
+        // are not asked.
+        let (_, further) = state.take_store_page(70, FetchedPage::of(notes([6, 5]), true), MODE, None).unwrap();
+        assert_eq!(further, Further::Relays);
+        assert_eq!(state.ask_relays_from(covered), None);
+        assert_eq!((state.feed.vouched(), state.loading_older), (Some(50), false));
+        assert!(!state.feed.has_unvouched());
+
+        // Its next page goes past where that ends: the relays are asked
+        // from there, and not from where the list was answered for.
+        let (_, further) = state.take_store_page(50, FetchedPage::of(notes([4, 2]), true), MODE, None).unwrap();
+        assert_eq!(further, Further::Relays);
+        assert_eq!(state.ask_relays_from(covered), Some(40));
+
+        // With nothing more in the store, what it is known to have all
+        // of is skipped whole: the relays are asked from where it ends.
+        let mut state = list_of([9, 8, 7]);
+        state.take_store_page(70, FetchedPage::default(), MODE, None).unwrap();
+        assert_eq!(state.ask_relays_from(covered), Some(40));
+    }
+
+    #[test]
+    fn a_page_for_a_list_that_started_over_is_dropped() {
+        // Asked for the list of 5, 4 and 3, which has started over since
+        // with 9 and 8: neither page belongs under those.
+        let mut state = list_of([9, 8]);
+        (state.reading_store, state.loading_older) = (true, true);
+        assert_eq!(state.take_store_page(30, FetchedPage::of(notes([2]), true), MODE, None), None);
+        assert_eq!(state.take_relay_page(Some(30), FetchedPage::of(notes([2]), true), MODE, None), None);
+        assert!(!state.reading_store && !state.loading_older, "and another may be asked for");
+        assert_eq!(shown(&state), [9, 8]);
+        // One asked from where the list ends, or from further up, has
+        // only what belongs.
+        assert!(state.take_relay_page(Some(90), FetchedPage::of(notes([8, 7]), true), MODE, None).is_some());
+        assert_eq!(shown(&state), [9, 8, 7]);
+    }
+
+    #[test]
+    fn an_older_page_waits_for_the_relays_to_answer_for_the_newest() {
+        // What the store had, on show before the relays answered: asking
+        // them for what is before it would be asking for the same twice.
+        let mut state = FeedState::new(1);
+        state.feed.merge(notes([9, 8, 7]));
+        assert_eq!(state.ask_relays_from(|_| None), None);
+        assert!(state.older_wanted && !state.loading_older);
+        // They answered, with a page that left a hole and waits: all of
+        // what shows is still to be asked about, from its newest down.
+        state.settled = true;
+        assert_eq!(state.ask_relays_from(|_| None), Some(90));
+    }
+
+    #[test]
+    fn when_the_relays_have_no_more_the_store_is_read_to_its_end() {
+        let mut state = list_of([9, 8, 7]);
+        state.take_store_page(70, FetchedPage::of(notes([6]), true), MODE, None).unwrap();
+        assert_eq!(state.ask_relays_from(|_| None), Some(70));
+        // The relays have nothing before 70: that is their end, and not
+        // yet the list's, which the store may have more of.
+        let (_, further) = state.take_relay_page(Some(70), FetchedPage::default(), MODE, None).unwrap();
+        assert_eq!(further, Further::Store);
+        assert!(state.end_reached && !state.ended());
+        let (_, further) = state.take_store_page(60, FetchedPage::default(), MODE, None).unwrap();
+        assert_eq!(further, Further::Relays);
+        assert_eq!(state.ask_relays_from(|_| None), None);
+        assert!(state.ended());
+    }
 
     #[test]
     fn a_page_that_brought_nothing_is_the_end_only_if_it_got_no_further_back() {

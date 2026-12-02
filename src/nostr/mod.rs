@@ -58,6 +58,7 @@
 //! | [`client`] | The relay pools and the LMDB event store behind them |
 //! | [`compose`] | What someone wrote, made into an event ready to be signed |
 //! | [`contacts`] | A contact list, changed by one person |
+//! | [`coverage`] | Which stretches of a list the store has all of, and need not be asked of the relays again |
 //! | [`content`] | A note's text taken apart: links, mentions, hashtags, pictures, quotes |
 //! | [`engagement`] | What others made of a note: replies, reposts, likes and zaps |
 //! | [`feed`] | The notes of a feed, newest first, and the ones that wait beside it |
@@ -88,6 +89,7 @@ pub mod client;
 pub mod compose;
 pub mod contacts;
 pub mod content;
+pub mod coverage;
 pub mod engagement;
 pub mod feed;
 pub mod kept_drafts;

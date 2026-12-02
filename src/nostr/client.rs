@@ -83,6 +83,7 @@ use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
 use crate::nostr::compose::Target;
 use crate::nostr::contacts;
 use crate::nostr::content::QUOTE_DEPTH;
+use crate::nostr::coverage::Coverage;
 use crate::nostr::engagement::{self, Doer, Left, Standing};
 use crate::nostr::feed::{self, FetchedPage};
 use crate::nostr::kept_drafts::{self, DRAFT_KIND};
@@ -552,6 +553,13 @@ pub struct NostrService {
     opened_at: Instant,
     /// Which relays each note was seen on, since then.
     sightings: Arc<Mutex<Sightings>>,
+    /// Which stretches of each list the store has all of, and the file
+    /// that is kept in.
+    coverage: Arc<Mutex<Coverage>>,
+    coverage_path: PathBuf,
+    /// Held while that file is written, so that what is written last is
+    /// what was kept last.
+    covering: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl fmt::Debug for NostrService {
@@ -596,6 +604,9 @@ impl NostrService {
         // The relay of this machine, for what goes to no other.
         let private = PrivateRelay::over(client.database().clone());
 
+        let coverage_path = Coverage::path_in(&store_path);
+        let coverage = Coverage::load(&coverage_path).await;
+
         Ok(Self {
             client,
             others,
@@ -607,7 +618,41 @@ impl NostrService {
             joining: Arc::default(),
             opened_at: Instant::now(),
             sightings: Arc::default(),
+            coverage: Arc::new(Mutex::new(coverage)),
+            coverage_path,
+            covering: Arc::default(),
         })
+    }
+
+    /// Which stretches of each list the store has all of.
+    fn coverage(&self) -> MutexGuard<'_, Coverage> {
+        self.coverage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Change what is kept of which stretches the store has all of, and
+    /// write it down. Not being able to costs asking the relays again.
+    async fn cover(&self, change: impl FnOnce(&mut Coverage)) {
+        let _covering = self.covering.lock().await;
+        let kept = {
+            let mut coverage = self.coverage();
+            let before = coverage.clone();
+            change(&mut coverage);
+            (*coverage != before).then(|| coverage.clone())
+        };
+        if let Some(kept) = kept
+            && let Err(e) = kept.save(&self.coverage_path).await
+        {
+            tracing::warn!("{} could not be written: {e}", self.coverage_path.display());
+        }
+    }
+
+    /// How far back from the moment `at` the store has all the notes of
+    /// `authors` the relays had when they were asked: a list of theirs
+    /// can be read from the store that far, without asking again (see
+    /// [`crate::nostr::coverage`]). `None` if it has not all there is at
+    /// `at`.
+    pub fn covered_back_from(&self, authors: &[PublicKey], at: u64) -> Option<u64> {
+        self.coverage().back_from(authors, at)
     }
 
     /// The relays a request can be sent to now: those that are connected.
@@ -1247,6 +1292,9 @@ impl NostrService {
     /// and can be asked of the relays again (see [`sweep`]): not what
     /// `account` wrote or `bookmarked`. Returns how many events went.
     pub async fn sweep(&self, account: PublicKey, bookmarked: &HashSet<EventId>, before: Timestamp) -> Result<usize, String> {
+        // Before anything goes: nothing may be said to be all there that
+        // is on its way out.
+        self.cover(|coverage| coverage.forget(before.as_secs())).await;
         sweep::sweep(self.client.database().as_ref(), account, bookmarked, before).await
     }
 
@@ -1753,11 +1801,18 @@ impl NostrService {
 
     /// The newest notes of `authors` that are already in the store.
     pub async fn cached_feed(&self, authors: &[PublicKey], limit: usize) -> Result<Vec<Note>, String> {
+        Ok(self.cached_page(authors, None, limit).await?.notes)
+    }
+
+    /// One page of the notes of `authors` that are already in the store:
+    /// the `limit` newest written at `until` or before, or the newest
+    /// there are. As [`Self::fetch_feed`] gives it, of what the store has.
+    pub async fn cached_page(&self, authors: &[PublicKey], until: Option<u64>, limit: usize) -> Result<FetchedPage, String> {
         let mut events = Vec::new();
-        for filter in feed_filters(authors, None, limit) {
+        for filter in feed_filters(authors, until, limit) {
             events.extend(self.client.database().query(filter).await.map_err(|e| e.to_string())?);
         }
-        Ok(self.page_of(events, limit, Source::Store).await.notes)
+        Ok(self.page_of(events, limit, Source::Store).await)
     }
 
     /// The page of a list that `events` make, which is what was given for
@@ -1839,15 +1894,24 @@ impl NostrService {
         // the relays the authors write to, each about those who do.
         let theirs = self.ask_their_relays(authors, Listed::Write, false, |people| feed_filters(people, until, limit));
         let (own, theirs) = join(self.fetch(filters), theirs).await;
-        let events: Vec<Event> = match own {
-            Ok(own) => own.chain(theirs).collect(),
+        let (events, all_asked): (Vec<Event>, bool) = match own {
+            Ok(own) => (own.chain(theirs).collect(), true),
             Err(e) if theirs.is_empty() => return Err(e),
             Err(e) => {
                 tracing::warn!("the account's own relays could not be asked for notes: {e:?}");
-                theirs
+                (theirs, false)
             }
         };
-        Ok(self.page_of(events, limit, Source::Relays).await)
+        let page = self.page_of(events, limit, Source::Relays).await;
+        // From where it was asked, or from its newest note, down to
+        // where it reaches, the store now has what the relays had. Not
+        // if the account's own could not be asked: they may have more.
+        let from_the_top = until.or_else(|| page.notes.iter().map(Note::listed_at).max());
+        if let (true, Some(back_to), Some(top)) = (all_asked, page.reaches_back_to, from_the_top) {
+            let now = Timestamp::now().as_secs();
+            self.cover(|coverage| coverage.add(authors, back_to, top, now)).await;
+        }
+        Ok(page)
     }
 
     // =========================================================================
@@ -2592,7 +2656,7 @@ mod tests {
         Event, EventBuilder, EventId, Filter, FinalizeEvent, Keys, Kind, LocalRelay, MachineReadablePrefix, Nip19Event,
         PublicKey, QueryPolicy, QueryPolicyResult, RelayUrl, Tag, Timestamp, ToBech32, Url, WritePolicy, WritePolicyResult,
     };
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::future::Future;
     use std::net::SocketAddr;
     use std::pin::Pin;
@@ -3220,6 +3284,57 @@ mod tests {
             let without = service.fetch_feed(&[far.public_key()], None, 50).await.unwrap().notes;
             assert_eq!(ids(&without), [there.id, older.id]);
         });
+    }
+
+    #[test]
+    fn what_the_relays_gave_of_a_list_is_known_to_be_all_there() {
+        let path = std::env::temp_dir().join(format!("avestruz-test-{}-covered", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let relay = LocalRelay::builder().build();
+            relay.run().await.unwrap();
+            let (me, them) = (Keys::generate(), Keys::generate());
+            let notes: Vec<Event> = [500, 400, 300, 200, 100].map(|at| note_by(&them, &format!("at {at}"), at, vec![])).to_vec();
+            for note in &notes {
+                relay.add_event(note.clone()).await.unwrap();
+            }
+            let authors = [them.public_key()];
+            let service = NostrService::open(path.clone(), vec![relay.url().await.to_string()]).await.unwrap();
+            assert_eq!(service.covered_back_from(&authors, 500), None, "nothing was asked yet");
+
+            // The newest page: from its newest note down to where it
+            // reaches. And the page before it, from where that was asked.
+            let newest = service.fetch_feed(&authors, None, 2).await.unwrap();
+            assert_eq!(ids(&newest.notes), [notes[0].id, notes[1].id]);
+            assert_eq!(service.covered_back_from(&authors, 500), Some(400));
+            assert_eq!(service.covered_back_from(&authors, 399), None);
+            let older = service.fetch_feed(&authors, Some(400), 3).await.unwrap();
+            assert_eq!(ids(&older.notes), [notes[1].id, notes[2].id, notes[3].id]);
+            assert_eq!(service.covered_back_from(&authors, 500), Some(200));
+            // Of anybody else's notes nothing is known.
+            assert_eq!(service.covered_back_from(&[me.public_key()], 500), None);
+
+            // The store gives the same pages, without the relays.
+            relay.shutdown();
+            let cached = service.cached_page(&authors, Some(400), 3).await.unwrap();
+            assert_eq!(ids(&cached.notes), ids(&older.notes));
+            assert_eq!((cached.reaches_back_to, cached.full), (Some(200), true));
+            let end = service.cached_page(&authors, Some(199), 3).await.unwrap();
+            assert_eq!((ids(&end.notes), end.reaches_back_to, end.full), (vec![], None, false));
+
+            // It is known the next time, too.
+            drop(service);
+            let again = NostrService::open(path.clone(), Vec::new()).await.unwrap();
+            assert_eq!(again.covered_back_from(&authors, 450), Some(200));
+            // And not of what a sweep took out.
+            let swept = again.sweep(me.public_key(), &HashSet::new(), Timestamp::from_secs(300)).await.unwrap();
+            assert_eq!(swept, 2);
+            assert_eq!(again.covered_back_from(&authors, 450), Some(301));
+            assert_eq!(again.covered_back_from(&authors, 300), None);
+        });
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(&path);
     }
 
     /// A relay that says no to every question, in the words of `prefix`,

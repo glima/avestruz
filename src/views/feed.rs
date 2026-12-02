@@ -22,8 +22,8 @@ use crate::nostr::account::Account;
 use crate::nostr::models::{Note, display_name};
 use crate::state::{AppModel, FeedState};
 use crate::views::components::{
-    MENU_GAP, VirtualList, avatar, bell_icon, bookmark_icon, count_badge, estimated_note_height, list_scroller, marking, menu,
-    menu_height, note_row, opening_thread, status_line,
+    MENU_GAP, VirtualList, avatar, bell_icon, bookmark_icon, count_badge, estimated_note_height, list_scroller_holding, marking,
+    menu, menu_height, note_row, opening_thread, status_line,
 };
 
 /// How close to its end, in pixels, a list of notes is scrolled before the
@@ -262,7 +262,7 @@ impl AppModel {
     pub(crate) fn view_list_end(&self, state: &FeedState) -> Option<Element<'_, Message>> {
         if state.loading_older {
             Some(status_line(fl!("feed-loading-older")))
-        } else if state.end_reached {
+        } else if state.ended() {
             Some(status_line(fl!("feed-end")))
         } else if state.paused() {
             let further = button::text(fl!("feed-look-further")).on_press(Message::LoadOlderNotes(state.id));
@@ -291,7 +291,7 @@ impl AppModel {
             // end, the list's end says what there is to say. Otherwise
             // there is nothing, and `nothing` says so.
             return match self.view_list_end(state) {
-                Some(end) if !state.end_reached => end,
+                Some(end) if !state.ended() => end,
                 _ => status_line(nothing),
             };
         }
@@ -325,7 +325,7 @@ impl AppModel {
     /// Render the feed view.
     pub fn view_feed(&self) -> Element<'_, Message> {
         let state = &self.following;
-        let list = list_scroller(&state.position, self.view_notes(state, self.empty_feed_text()));
+        let list = list_scroller_holding(&state.position, Some(&state.held), self.view_notes(state, self.empty_feed_text()));
         let body = self.with_new_notes(list, state);
 
         let feed = widget::Column::new().push(self.view_feed_header()).push(widget::divider::horizontal::default()).push(body);
