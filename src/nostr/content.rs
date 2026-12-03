@@ -25,7 +25,7 @@
 use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBech32, Token, Url};
 
 use crate::http;
-use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
+use crate::nostr::article::ArticleLink;
 use crate::nostr::markdown::{self, Block, Run, Style};
 use crate::nostr::outbox::Whereabouts;
 use crate::youtube;
@@ -366,7 +366,7 @@ fn may_be_page(url: &Url) -> bool {
 }
 
 /// The first characters of a bech32 address, standing for all of it.
-fn short_reference(bech32: &str) -> String {
+pub(crate) fn short_reference(bech32: &str) -> String {
     let head: String = bech32.chars().take(REFERENCE_CHARS).collect();
     format!("{head}\u{2026}")
 }
@@ -399,15 +399,10 @@ fn named(uri: Nip21) -> Named {
         Nip21::Event(event) => Named::Quote(quote(event.event_id, event.author, event.relays.into_iter().next())),
         Nip21::Coordinate(coordinate) => {
             let label = coordinate.to_bech32().map_or_else(|_| "naddr1\u{2026}".to_string(), |naddr| short_reference(&naddr));
-            if coordinate.kind != ARTICLE_KIND {
-                return Named::Inline(Segment::Reference(label));
+            match ArticleLink::at(coordinate, label.clone()) {
+                Some(article) => Named::Article(article),
+                None => Named::Inline(Segment::Reference(label)),
             }
-            Named::Article(ArticleLink {
-                author: coordinate.public_key,
-                identifier: coordinate.identifier.clone(),
-                relay: coordinate.relays.into_iter().next(),
-                label,
-            })
         }
     }
 }

@@ -77,7 +77,7 @@ impl AppModel {
     }
 
     /// Search for what is typed on the search page `id`; or, if that is
-    /// the address of a person or a note, open it.
+    /// the address of a person, a note or an article, open it.
     pub fn handle_search(&mut self, id: u64) -> Task<cosmic::Action<Message>> {
         let Some(page) = self.search_page_mut(id) else {
             return Task::none();
@@ -92,6 +92,7 @@ impl AppModel {
             }
             Typed::Person(person) => self.handle_open_profile(person),
             Typed::Note(note, whereabouts) => self.handle_open_thread(note, whereabouts),
+            Typed::Article(article) => self.handle_open_article(article),
             Typed::Name(name) => {
                 page.naming = Some(name.clone());
                 let http = self.http.clone();

@@ -43,7 +43,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Your relays** — a page for the outbox, inbox, direct-message, search, indexer, trusted and blocked relays (NIP-65, NIP-51), with what each relay says of itself (NIP-11).
 - **Local store** — every event fetched from relays is kept in one local database, which is what lists are read from first; other people's notes are deleted from it after a month, or after the time you set.
 - **Built-in relay** — a relay inside Avestruz, over that same store, that nothing else can connect to; your drafts are saved through it, encrypted (NIP-37).
-- **Search** — people and notes, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
+- **Search** — people, notes and articles, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
 - **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing.
 - **Attaching** — pictures, videos and sounds, from the file chooser or the clipboard, sent to the account's media servers (Blossom).
 - **Metadata stripped** — location, date and camera details (EXIF, GPS, XMP) are removed from a picture before it is uploaded.

@@ -20,6 +20,8 @@ use std::collections::HashSet;
 
 use nostr_sdk::prelude::{Event, EventId, Filter, FromBech32, Kind, Nip19, PublicKey, RelayUrl};
 
+use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
+use crate::nostr::content::short_reference;
 use crate::nostr::models::{Note, Profile};
 use crate::nostr::nip05;
 use crate::nostr::outbox::Whereabouts;
@@ -70,6 +72,8 @@ pub enum Typed {
     /// The address of a note, and where it says the note is: a `note` or
     /// an `nevent`.
     Note(EventId, Whereabouts),
+    /// The address of an article: an `naddr` of one.
+    Article(ArticleLink),
     /// A name at a domain (NIP-05), in lower case: whose it is is for
     /// the domain to say.
     Name(String),
@@ -103,7 +107,12 @@ pub fn typed(typed: &str) -> Typed {
             Typed::Note(note.event_id, Whereabouts { author: note.author, relay: note.relays.into_iter().next() })
         }
         Ok(Nip19::Secret(_)) => Typed::Secret,
-        Ok(Nip19::Coordinate(_)) | Err(_) => named(words),
+        // The address of anything else that has one is words, as it was:
+        // there is nothing here to open it as.
+        Ok(Nip19::Coordinate(coordinate)) => {
+            ArticleLink::at(coordinate, short_reference(address)).map_or_else(|| named(words), Typed::Article)
+        }
+        Err(_) => named(words),
     }
 }
 
@@ -130,7 +139,8 @@ pub fn latest_notes() -> Filter {
 pub fn filter(words: &str, what: SearchFor) -> Filter {
     match what {
         SearchFor::People => Filter::new().kind(Kind::Metadata).search(words).limit(PEOPLE_LIMIT),
-        SearchFor::Notes => Filter::new().kinds([Kind::TextNote, Kind::Comment]).search(words).limit(NOTES_LIMIT),
+        // Articles are among the notes: each shows as its card.
+        SearchFor::Notes => Filter::new().kinds([Kind::TextNote, Kind::Comment, ARTICLE_KIND]).search(words).limit(NOTES_LIMIT),
     }
 }
 
@@ -169,7 +179,8 @@ mod tests {
     use super::{SearchFor, Typed, filter, followed_first, ranked, typed};
     use crate::nostr::outbox::Whereabouts;
     use nostr_sdk::prelude::{
-        Event, EventBuilder, EventId, FinalizeEvent, Keys, Kind, Nip19Event, Nip19Profile, RelayUrl, ToBech32,
+        Coordinate, Event, EventBuilder, EventId, FinalizeEvent, Keys, Kind, Nip19Coordinate, Nip19Event, Nip19Profile, RelayUrl,
+        ToBech32,
     };
     use std::collections::HashSet;
 
@@ -187,7 +198,20 @@ mod tests {
         assert_eq!(typed(&format!("nostr:{nprofile}")), Typed::Person(person));
         assert_eq!(typed(&note.to_bech32().unwrap()), Typed::Note(note, Whereabouts::default()));
         let nevent = Nip19Event::new(note).author(person).relays([relay.clone()]).to_bech32().unwrap();
-        assert_eq!(typed(&nevent), Typed::Note(note, Whereabouts { author: Some(person), relay: Some(relay) }));
+        assert_eq!(typed(&nevent), Typed::Note(note, Whereabouts { author: Some(person), relay: Some(relay.clone()) }));
+
+        // The address of an article is opened as well; that of anything
+        // else that has one is words.
+        let naddr = |kind: Kind| {
+            Nip19Coordinate::new(Coordinate::new(kind, person).identifier("on-birds"), [relay.clone()]).to_bech32().unwrap()
+        };
+        let Typed::Article(article) = typed(&format!("nostr:{}", naddr(Kind::LongFormTextNote))) else {
+            panic!("the address of an article is one");
+        };
+        assert_eq!((article.author, article.identifier.as_str(), article.relay.as_ref()), (person, "on-birds", Some(&relay)));
+        assert!(article.label.starts_with("naddr1"));
+        let list = naddr(Kind::Custom(30_000));
+        assert_eq!(typed(&list), Typed::Words(list.clone()));
 
         // A secret key, whole or mistyped, is not words to search for.
         let nsec = keys.secret_key().to_bech32().unwrap();
@@ -217,7 +241,8 @@ mod tests {
         assert_eq!(people.kinds.unwrap().into_iter().collect::<Vec<_>>(), [Kind::Metadata]);
         let notes = filter("tokens for friends", SearchFor::Notes);
         assert_eq!(notes.search.as_deref(), Some("tokens for friends"));
-        assert!(notes.kinds.unwrap().contains(&Kind::TextNote));
+        let kinds = notes.kinds.unwrap();
+        assert!(kinds.contains(&Kind::TextNote) && kinds.contains(&Kind::LongFormTextNote));
         assert_eq!(notes.limit, Some(50));
     }
 

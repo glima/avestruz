@@ -426,17 +426,19 @@
 //! # Search
 //!
 //! the magnifier above the feed opens a page to search on,
-//! for people by what their profile says and for notes by what they say
-//! (NIP-50). The relays asked are the account's search relays and no
+//! for people by what their profile says and for notes and articles by
+//! what they say (NIP-50). The relays asked are the account's search relays and no
 //! others: there are none built in, and with none set the page says where
 //! to set them. People and notes are searched for at once, and the page
 //! shows one or the other, best match first as the relays ranked them,
 //! the answers of several relays taken a rank at a time; among the people,
 //! those the account follows come first and are marked, since a name is
-//! anyone's to take. A person opens their profile, a note its thread, and
+//! anyone's to take. An article is among the notes, as its card. A person
+//! opens their profile, a note its thread, and
 //! Back returns to what was found, and each person has Follow or Unfollow
 //! beside them. An `npub`, `nprofile`, `note` or `nevent` typed there is
-//! opened rather than searched for, and no relay is told. A name at a
+//! opened rather than searched for, and no search relay is told; so is
+//! the `naddr` of an article, which is looked for where its address says. A name at a
 //! domain (`ana@example.com`, NIP-05) is asked of its domain, and the
 //! profile of whoever the domain says it is opens. The address of a relay
 //! said in full (`wss://…`) shows the notes that relay got last, under

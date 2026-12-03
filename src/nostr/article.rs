@@ -17,7 +17,7 @@
 //!
 //! [`Note::in_full`]: crate::nostr::models::Note::in_full
 
-use nostr_sdk::prelude::{Event, Kind, PublicKey, RelayUrl};
+use nostr_sdk::prelude::{Event, Kind, Nip19Coordinate, PublicKey, RelayUrl};
 use reqwest::Url;
 
 use crate::helpers::truncate_chars;
@@ -120,6 +120,17 @@ pub struct ArticleLink {
 }
 
 impl ArticleLink {
+    /// The article `address` is the address of, with `label` to stand for
+    /// it. `None` for the address of what is no article.
+    pub fn at(address: Nip19Coordinate, label: String) -> Option<Self> {
+        (address.kind == ARTICLE_KIND).then(|| Self {
+            author: address.public_key,
+            identifier: address.identifier.clone(),
+            relay: address.relays.into_iter().next(),
+            label,
+        })
+    }
+
     /// Whether this is the address of the article `article`, which
     /// `author` wrote.
     pub fn names(&self, author: &PublicKey, article: &Article) -> bool {

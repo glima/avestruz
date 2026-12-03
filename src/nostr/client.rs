@@ -3985,6 +3985,9 @@ mod tests {
             };
             let wanted = note_by(&author, "tokens for friends", 100, vec![]);
             relays[1].add_event(wanted.clone()).await.unwrap();
+            // An article is searched for with the notes.
+            let article = article_by(&author, "on-tokens", "All there is to say of tokens.", 150);
+            relays[1].add_event(article.clone()).await.unwrap();
             relays[1].add_event(note_by(&author, "something else", 200, vec![])).await.unwrap();
             relays[1].add_event(profile(&author, "Karnage")).await.unwrap();
             relays[1].add_event(profile(&other, "Somebody")).await.unwrap();
@@ -3995,7 +3998,8 @@ mod tests {
             let Found::Notes(notes) = service.search(&searched, "tokens", SearchFor::Notes).await.unwrap() else {
                 panic!("notes were searched for");
             };
-            assert_eq!(ids(&notes), [wanted.id]);
+            assert_eq!(sorted(ids(&notes)), sorted(vec![wanted.id, article.id]));
+            assert!(notes.iter().any(|note| note.id == article.id && note.article.is_some()), "as its card");
             assert_eq!(service.seen_on(&[wanted.id]).get(&wanted.id), Some(&vec![urls[1].clone()]));
             let Found::People(people) = service.search(&searched, "karnage", SearchFor::People).await.unwrap() else {
                 panic!("people were searched for");
@@ -4011,7 +4015,7 @@ mod tests {
             let Found::Notes(notes) = service.search(&both, "tokens", SearchFor::Notes).await.unwrap() else {
                 panic!("notes were searched for");
             };
-            assert_eq!(sorted(ids(&notes)), sorted(vec![wanted.id, at_home.id]));
+            assert_eq!(sorted(ids(&notes)), sorted(vec![wanted.id, article.id, at_home.id]));
             assert_eq!(service.others.relays().await.len(), 1);
 
             // Two searches at once, as a search page makes them, reach
