@@ -25,10 +25,12 @@
 //! to the top. Until then nothing is put in above what is being read, and
 //! nothing moves.
 //!
-//! A list is read with replies or without ([`FeedMode`]), by a choice made
-//! above it and kept in the config. Read without, a page may bring nothing
-//! to show: the list then looks further back on its own, a few pages at
-//! most, and after that when asked.
+//! A list is read with replies, without, or as articles alone
+//! ([`FeedMode`]), by a choice made above it and kept in the config. Read
+//! without replies, a page may bring nothing to show: the list then looks
+//! further back on its own, a few pages at most, and after that when
+//! asked. Articles are asked for by themselves ([`Listing`]): choosing
+//! them, or leaving them, starts every list over as a list of the other.
 //!
 //! Every list has an id of its own, and whatever is asked for it comes back
 //! with that id. An answer whose list is gone by then is dropped: a profile
@@ -50,7 +52,7 @@ use crate::handlers::navigation::scroll_list_to;
 use crate::handlers::relays::ALWAYS_READ;
 use crate::messages::Message;
 use crate::nostr::client::{FEED_PAGE, FetchError, NostrService, Source};
-use crate::nostr::feed::{Feed, FeedMode, FeedPage, FetchedPage};
+use crate::nostr::feed::{Feed, FeedMode, FeedPage, FetchedPage, Listing};
 use crate::nostr::models::{Note, Profile};
 use crate::state::{AppModel, FeedState, Page, Trust, ViewState};
 use crate::views::components::{Held, RowHeights, RowSizes, estimated_note_height};
@@ -324,7 +326,8 @@ impl AppModel {
         let (Some(service), Some(authors)) = (self.nostr.clone(), self.feed_authors(id)) else {
             return Task::none();
         };
-        let cached = Task::perform(async move { service.cached_feed(&authors, FEED_PAGE).await }, move |result| {
+        let listing = self.config.feed_mode.listing();
+        let cached = Task::perform(async move { service.cached_feed(listing, &authors, FEED_PAGE).await }, move |result| {
             cosmic::Action::App(Message::FeedCached(id, result))
         });
         Task::batch([cached, self.fetch_feed(id, FeedPage::Newest)])
@@ -337,6 +340,9 @@ impl AppModel {
         let (Some(service), Some(authors)) = (self.nostr.clone(), self.feed_authors(id)) else {
             return Task::none();
         };
+        // What every list is made of now: one made of anything else is
+        // gone, and its id with it (see [`Self::show_feed_mode`]).
+        let listing = self.config.feed_mode.listing();
         let Some(state) = self.feed_mut(id) else {
             return Task::none();
         };
@@ -350,7 +356,13 @@ impl AppModel {
             }
             FeedPage::Older => {
                 let answered_for = state.feed.vouched();
-                let Some(from) = state.ask_relays_from(|at| service.covered_back_from(&authors, at)) else {
+                // Of articles alone the store is not known to have all
+                // there is of any stretch: the relays are asked.
+                let covered = |at| match listing {
+                    Listing::Notes => service.covered_back_from(&authors, at),
+                    Listing::Articles => None,
+                };
+                let Some(from) = state.ask_relays_from(covered) else {
                     return Task::none();
                 };
                 if answered_for.is_some_and(|before| from < before) {
@@ -361,7 +373,7 @@ impl AppModel {
                 Some(from)
             }
         };
-        Task::perform(async move { service.fetch_feed(&authors, until, FEED_PAGE).await }, move |result| {
+        Task::perform(async move { service.fetch_feed(listing, &authors, until, FEED_PAGE).await }, move |result| {
             cosmic::Action::App(Message::FeedFetched { list: id, page, until, result })
         })
     }
@@ -531,7 +543,8 @@ impl AppModel {
             _ => return self.fetch_feed(id, FeedPage::Older),
         };
         state.reading_store = true;
-        Task::perform(async move { service.cached_page(&authors, Some(until), FEED_PAGE).await }, move |result| {
+        let listing = self.config.feed_mode.listing();
+        Task::perform(async move { service.cached_page(listing, &authors, Some(until), FEED_PAGE).await }, move |result| {
             cosmic::Action::App(Message::OlderCached { list: id, until, result })
         })
     }
@@ -698,23 +711,33 @@ impl AppModel {
             return Task::none();
         };
         self.feed_modes.activate(chosen);
-        if mode == self.config.feed_mode {
+        let was = self.config.feed_mode;
+        if mode == was {
             return Task::none();
         }
         self.config.feed_mode = mode;
         self.save_config("feed mode");
-        self.show_feed_mode()
+        self.show_feed_mode(was)
     }
 
     /// Show every list as [`crate::config::Config::feed_mode`] has it,
-    /// which just changed: the control says so, and each list starts
-    /// counting pages with nothing to show over again, looking back at
-    /// once if it has nothing. The feed, if it is on show, is read from
-    /// its top.
-    pub(crate) fn show_feed_mode(&mut self) -> Task<cosmic::Action<Message>> {
+    /// which just changed from `was`: the control says so, and each list
+    /// starts counting pages with nothing to show over again, looking
+    /// back at once if it has nothing. The feed, if it is on show, is
+    /// read from its top.
+    ///
+    /// Where the lists are now made of something else (articles, and no
+    /// longer what people posted, or the other way about), each starts
+    /// over as a new list of that, filled from the store and then from
+    /// the relays as any new list is. What was asked for the old ones
+    /// comes back to lists that are gone, and is dropped.
+    pub(crate) fn show_feed_mode(&mut self, was: FeedMode) -> Task<cosmic::Action<Message>> {
         let mode = self.config.feed_mode;
         if let Some(position) = FeedMode::ALL.iter().position(|offered| *offered == mode) {
             self.feed_modes.activate_position(position as u16);
+        }
+        if mode.listing() != was.listing() {
+            return self.start_lists_over();
         }
         let mut lists = vec![self.following.id];
         lists.extend(self.profiles_mut().map(|profile| profile.notes.id));
@@ -725,6 +748,28 @@ impl AppModel {
             }
             tasks.push(self.look_back_if_nothing_to_show(id));
         }
+        if self.view_state == ViewState::Feed {
+            tasks.push(self.read_from_the_top());
+        }
+        Task::batch(tasks)
+    }
+
+    /// Start every list over, as what the lists are now made of: the
+    /// feed, and the notes of every open profile. A profile stays where
+    /// it is scrolled to, as far as its new list is long: what is over
+    /// its notes is still there. The feed, if it is on show, is read
+    /// from its top.
+    fn start_lists_over(&mut self) -> Task<cosmic::Action<Message>> {
+        self.following = self.new_feed();
+        let mut lists = vec![self.following.id];
+        let open = self.profiles_mut().count();
+        let fresh: Vec<FeedState> = (0..open).map(|_| self.new_feed()).collect();
+        for (profile, list) in self.profiles_mut().zip(fresh) {
+            list.position.set(profile.notes.position.get());
+            lists.push(list.id);
+            profile.notes = list;
+        }
+        let mut tasks: Vec<_> = lists.into_iter().map(|id| self.load_feed(id)).collect();
         if self.view_state == ViewState::Feed {
             tasks.push(self.read_from_the_top());
         }

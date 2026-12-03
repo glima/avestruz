@@ -222,8 +222,11 @@
 //! starts the list over from them rather than leave a gap nobody could
 //! see: what is older comes back as the list is scrolled to its end.
 //!
-//! A list is read with replies or without
-//! ([`FeedMode`](crate::nostr::feed::FeedMode)). Read without, an older
+//! A list is read with replies, without, or as articles alone
+//! ([`FeedMode`](crate::nostr::feed::FeedMode)). Articles are another
+//! list ([`Listing`](crate::nostr::feed::Listing)), asked for by
+//! themselves: a list that is to show them, or to show them no longer,
+//! starts over. Read without replies, an older
 //! page may bring only replies, which is nothing to show: the list then
 //! looks further back on its own, up to
 //! [`BARREN_PAGES_MAX`](crate::state::BARREN_PAGES_MAX) pages, and after

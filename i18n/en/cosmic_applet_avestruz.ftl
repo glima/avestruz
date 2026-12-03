@@ -25,7 +25,8 @@ sign-in-error-invalid-bunker = That bunker address is not valid: it has to name 
 
 # The feed
 feed-mode-notes = Notes
-feed-mode-replies = Replies
+feed-mode-replies = + Replies
+feed-mode-articles = Articles
 feed-look-further = Look further back
 feed-new-note = Show 1 new note
 feed-new-notes = Show { $count } new notes
@@ -51,6 +52,7 @@ feed-profile = Your profile
 feed-loading = Loading notes…
 feed-loading-older = Loading older notes…
 feed-empty = No notes yet. Refresh to look again.
+feed-empty-articles = No articles yet. Refresh to look again.
 feed-end = That is everything the relays have.
 
 # A note's actions
@@ -121,6 +123,7 @@ profile-title = Profile
 profile-back = Back (h)
 profile-loading = Loading notes…
 profile-no-notes = No notes yet.
+profile-no-articles = No articles yet.
 profile-copy-npub = Copy npub
 profile-npub-copied = Copied
 profile-verified = This name is theirs: its domain says so

@@ -108,10 +108,14 @@
 //! scroller that only ever builds the notes on screen. What was seen
 //! before shows at once from the local event store; scrolling towards the
 //! end fetches older notes. At the top, **Notes** shows the notes that
-//! start a conversation, with the reposts and the highlights, and
-//! **Replies** shows those with the replies among them; the choice is
-//! kept, and holds for the notes on a profile too. Comments (kind 1111,
-//! NIP-22), which answer what is not a text note, count as replies.
+//! start a conversation, with the reposts and the highlights;
+//! **+ Replies** shows those with the replies among them; and
+//! **Articles** shows the articles alone (see **Articles**). The choice
+//! is kept, and holds for the notes on a profile too. Comments (kind
+//! 1111, NIP-22), which answer what is not a text note, count as replies.
+//! Articles are few among many notes, so they are asked for by
+//! themselves: choosing them, or leaving them, starts each list over from
+//! its top as a list of the other, from the event store first.
 //!
 //! Where: [`crate::nostr::feed`], [`crate::handlers::feed`], [`crate::views::components::virtual_list`].
 //!
@@ -670,7 +674,8 @@
 //!
 //! It can be answered (with a comment), reposted, quoted, reacted to and
 //! zapped as a note can; a quote and a share link name it by its address.
-//! Articles are not written here, and one that was changed is the
+//! **Articles**, above a list, shows the articles alone. Articles are not
+//! written here, and one that was changed is the
 //! version the event store has until its author's notes are listed again.
 //!
 //! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article),

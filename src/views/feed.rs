@@ -19,6 +19,7 @@ use nostr_sdk::prelude::PublicKey;
 use crate::fl;
 use crate::messages::Message;
 use crate::nostr::account::Account;
+use crate::nostr::feed::FeedMode;
 use crate::nostr::models::{Note, display_name};
 use crate::state::{AppModel, FeedState};
 use crate::views::components::{
@@ -32,7 +33,7 @@ use crate::views::components::{
 /// is there. A list shorter than this asks for its next page at once.
 pub(crate) const LOAD_OLDER_WITHIN: f32 = 5_000.0;
 
-/// How wide each choice of which notes to show is, at the least: the two
+/// How wide each choice of which notes to show is, at the least: they
 /// are as wide as each other, whatever their words.
 const FEED_MODE_WIDTH: u16 = 84;
 
@@ -84,9 +85,10 @@ impl AppModel {
         widget::tooltip(to_profile, text(fl!("feed-profile")), widget::tooltip::Position::Bottom).into()
     }
 
-    /// The choice between the notes that start a conversation and those
-    /// with the replies among them, for above a list of notes. A segmented
-    /// control: two choices, one of them always made, and seen at a glance.
+    /// The choice between the notes that start a conversation, those
+    /// with the replies among them, and the articles, for above a list
+    /// of notes. A segmented control: a few choices, one of them always
+    /// made, and seen at a glance.
     pub(crate) fn view_feed_modes(&self) -> Element<'_, Message> {
         widget::segmented_control::horizontal(&self.feed_modes)
             .on_activate(Message::SelectFeedMode)
@@ -319,6 +321,7 @@ impl AppModel {
             None => fl!("feed-following-unknown"),
             Some(follows) if follows.is_empty() => fl!("feed-following-nobody"),
             _ if self.following.refreshing => fl!("feed-loading"),
+            _ if self.config.feed_mode == FeedMode::Articles => fl!("feed-empty-articles"),
             _ => fl!("feed-empty"),
         }
     }

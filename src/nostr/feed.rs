@@ -2,9 +2,12 @@
 
 //! A list of notes, newest first: the feed, and the notes on a profile.
 //!
-//! A list is read in one of two ways, [`FeedMode`]: the notes that start a
-//! conversation, or those and the replies among them. Both are kept in
-//! order, so that changing the way is showing the other.
+//! A list is read in one of three ways, [`FeedMode`]: the notes that start
+//! a conversation, those and the replies among them, or the articles.
+//! The first two are of one list, and both are kept in order, so that
+//! changing between them is showing the other. Articles are another list
+//! ([`Listing`]): few among many notes, they are asked for by themselves,
+//! and a list that is to show them starts over as one of them.
 //!
 //! What somebody reposted is listed with what they wrote, where they
 //! reposted it (see [`Note::listed_at`]), as a note of its own whatever it
@@ -65,11 +68,33 @@ pub enum FeedMode {
     Notes,
     /// Those, and the replies among them: everything.
     Replies,
+    /// The articles (NIP-23), and nothing else.
+    Articles,
 }
 
 impl FeedMode {
-    /// Both ways, in the order they are offered.
-    pub const ALL: [Self; 2] = [Self::Notes, Self::Replies];
+    /// Every way, in the order they are offered.
+    pub const ALL: [Self; 3] = [Self::Notes, Self::Replies, Self::Articles];
+
+    /// What a list read this way is made of.
+    pub fn listing(self) -> Listing {
+        match self {
+            Self::Notes | Self::Replies => Listing::Notes,
+            Self::Articles => Listing::Articles,
+        }
+    }
+}
+
+/// What a list is made of: what the store and the relays are asked for
+/// to fill it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Listing {
+    /// What people posted: notes, replies, highlights, articles, and
+    /// what they reposted.
+    #[default]
+    Notes,
+    /// Their articles alone.
+    Articles,
 }
 
 /// Which page of a feed was asked of the relays.
@@ -170,7 +195,8 @@ impl Feed {
     pub fn notes(&self, mode: FeedMode) -> &[Note] {
         match mode {
             FeedMode::Notes => &self.starters,
-            FeedMode::Replies => &self.notes,
+            // A list of articles has nothing else in it.
+            FeedMode::Replies | FeedMode::Articles => &self.notes,
         }
     }
 
@@ -393,7 +419,7 @@ impl Pending {
 
 #[cfg(test)]
 mod tests {
-    use super::{Feed, FeedMode, FetchedPage, PENDING_MAX, Pending, newest};
+    use super::{Feed, FeedMode, FetchedPage, Listing, PENDING_MAX, Pending, newest};
     use crate::nostr::content;
     use crate::nostr::models::{Note, ReplyTo};
     use nostr_sdk::prelude::{EventId, Keys, Kind, PublicKey, ToBech32};
@@ -523,6 +549,9 @@ mod tests {
 
         assert_eq!(ids(feed.notes(FeedMode::Replies)), [3, 2, 1, 4, 5], "everything, in order");
         assert_eq!(ids(feed.notes(FeedMode::Notes)), [3, 1, 5], "what starts a conversation, in order");
+        // A list of articles is made of nothing else, and shows all it has.
+        assert_eq!(ids(feed.notes(FeedMode::Articles)), [3, 2, 1, 4, 5]);
+        assert_eq!(FeedMode::ALL.map(FeedMode::listing), [Listing::Notes, Listing::Notes, Listing::Articles]);
         assert_eq!(ids(feed.all()), [3, 2, 1, 4, 5]);
         assert_eq!((feed.len(), feed.oldest()), (5, Some(40)));
 

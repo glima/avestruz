@@ -146,7 +146,7 @@ impl cosmic::Application for AppModel {
 
         let draft_path = drafts::default_draft_path();
 
-        // The two ways a list of notes is read, for the control that
+        // The ways a list of notes is read, for the control that
         // chooses between them, with the one kept from last time chosen.
         let feed_modes = FeedMode::ALL
             .into_iter()
@@ -154,6 +154,7 @@ impl cosmic::Application for AppModel {
                 let label = match mode {
                     FeedMode::Notes => fl!("feed-mode-notes"),
                     FeedMode::Replies => fl!("feed-mode-replies"),
+                    FeedMode::Articles => fl!("feed-mode-articles"),
                 };
                 modes.insert(|choice| {
                     let choice = choice.text(label).data(mode);

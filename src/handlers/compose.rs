@@ -84,6 +84,7 @@ use crate::nostr::account::Signer;
 use crate::nostr::blossom;
 use crate::nostr::client::{NostrService, PublishError};
 use crate::nostr::compose::{self, Target};
+use crate::nostr::feed::Listing;
 use crate::nostr::models::Note;
 use crate::state::{AppModel, Composer, Preview, ViewState};
 use crate::views::compose::COMPOSE_EDITOR_ID;
@@ -648,10 +649,14 @@ impl AppModel {
     /// open.
     fn show_published(&mut self, target: Target, note: Note) -> Task<cosmic::Action<Message>> {
         let mut people = Vec::new();
-        for state in self.profiles_mut().filter(|state| state.public_key == note.author) {
+        // Lists of articles are of nothing else: what was written here
+        // is no article.
+        let listed = self.config.feed_mode.listing() == Listing::Notes;
+        for state in self.profiles_mut().filter(|state| listed && state.public_key == note.author) {
             people.extend(state.notes.feed.merge([note.clone()]));
         }
         match target {
+            Target::Note | Target::Quote(_) if !listed => self.look_up_people(people),
             // With whatever waited to be shown, at the top of the feed:
             // nothing that waits is older than what the feed shows.
             Target::Note | Target::Quote(_) => {

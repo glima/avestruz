@@ -14,6 +14,7 @@ use cosmic::widget::{self, button, container, text};
 use crate::fl;
 use crate::images::{ImageShape, ImageState, ImageStore, LARGEST_AVATAR, STRIP_ASPECT};
 use crate::messages::Message;
+use crate::nostr::feed::FeedMode;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::nip05;
 use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
@@ -195,7 +196,11 @@ impl AppModel {
 
     /// Render the profile view, of the profile `state`.
     pub fn view_profile<'a>(&'a self, state: &'a ProfileState) -> Element<'a, Message> {
-        let nothing = if state.notes.refreshing { fl!("profile-loading") } else { fl!("profile-no-notes") };
+        let nothing = match self.config.feed_mode {
+            _ if state.notes.refreshing => fl!("profile-loading"),
+            FeedMode::Articles => fl!("profile-no-articles"),
+            FeedMode::Notes | FeedMode::Replies => fl!("profile-no-notes"),
+        };
         // Which of their notes show is chosen above them, as above the
         // feed: it is one choice, for every list.
         let modes = container(self.view_feed_modes()).width(Length::Fill).align_x(Alignment::Center).padding([8, 0]);

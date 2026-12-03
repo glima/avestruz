@@ -92,7 +92,8 @@ pub struct Config {
     /// How large the text of notes is set. Read through
     /// [`Config::note_text_size`]: the file is anyone's to edit.
     pub note_text_size: u16,
-    /// Which notes the feed and the profiles show: with replies, or not.
+    /// Which notes the feed and the profiles show: with replies, without,
+    /// or the articles alone.
     pub feed_mode: FeedMode,
     /// For how many days the event store keeps other people's notes and
     /// what was made of them (see [`crate::nostr::sweep`]). `0` keeps them

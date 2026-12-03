@@ -148,7 +148,8 @@ impl AppModel {
             logging::set_console_level(config.log_level);
         }
         let resized = config.note_text_size() != self.config.note_text_size();
-        let read_another_way = config.feed_mode != self.config.feed_mode;
+        let read_before = self.config.feed_mode;
+        let read_another_way = config.feed_mode != read_before;
         let kept_another_while = config.keep_days != self.config.keep_days;
         let checks_another_way = config.check_for_updates != self.config.check_for_updates;
         self.config = config;
@@ -156,7 +157,7 @@ impl AppModel {
         if resized {
             self.forget_row_heights();
         }
-        let shown = if read_another_way { self.show_feed_mode() } else { Task::none() };
+        let shown = if read_another_way { self.show_feed_mode(read_before) } else { Task::none() };
         let swept = if kept_another_while {
             self.swept_at = None;
             self.sweep_store()

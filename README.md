@@ -30,7 +30,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 
 - **Panel applet** — a button in the panel opens a popup that holds the whole client, as tall as the screen has room; Escape or a click outside closes it, and drafts and your place are kept. A setting keeps it open over other windows until you dismiss it.
 - **Signing in** — with an `nsec`, an `npub` (read-only) or a `bunker://` remote signer (NIP-46); secrets are stored only in the system keyring.
-- **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes** or with **Replies**; older ones load as you scroll, at once where they were read before.
+- **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes**, with **+ Replies**, or only their **Articles**; older ones load as you scroll, at once where they were read before.
 - **From the keyboard** — every list is read and acted on with single keys (`j`/`k`, Enter, `r`, `R`, `z`, `b`, `c`, `s`, `n`, `p`…); `?` shows them all.
 - **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a desktop shortcut to open and close the popup from anywhere. With the popup kept open, the shortcut first brings the keyboard back to it.
 - **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, the note you are reading stays put when others turn up around it, and the popup reopens where you left it.
@@ -55,7 +55,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Reposting and quoting** — from the two arrows under a note (NIP-18).
 - **Reposts in the feed** — reposts by people you follow, each note shown once, at the time it was reposted; a repost is only trusted if the original author's signature checks out.
 - **Highlights** — passages highlighted by people you follow (NIP-84), with their source.
-- **Articles** — long-form writing (NIP-23) by people you follow, and articles a note links to, shown as a card with picture, title and summary; opened, the whole article with its comments under it.
+- **Articles** — long-form writing (NIP-23) by people you follow, in the feed and in a list of its own, and articles a note links to, shown as a card with picture, title and summary; opened, the whole article with its comments under it.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
 - **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …". Where the client also says where it describes itself, a click on that shows its name, picture, website and what it is.
 - **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button. Notes from people outside your network (see Threads) are folded there too, and don't count as new.
