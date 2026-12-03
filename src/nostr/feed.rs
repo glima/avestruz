@@ -419,6 +419,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            article: None,
         }
     }
 

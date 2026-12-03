@@ -8,7 +8,7 @@ use cosmic::prelude::*;
 use nostr_sdk::prelude::EventId;
 
 use crate::messages::Message;
-use crate::nostr::share::share_link;
+use crate::nostr::share::{article_share_link, share_link};
 use crate::state::AppModel;
 
 impl AppModel {
@@ -18,7 +18,10 @@ impl AppModel {
     fn share_link_to(&self, id: EventId) -> Option<String> {
         let note = self.note_at_hand(id)?;
         let seen_on = self.seen_on.get(&id).map(Vec::as_slice).unwrap_or_default();
-        Some(share_link(note.id, note.author, note.kind, seen_on))
+        Some(match &note.article {
+            Some(article) => article_share_link(note.author, &article.identifier, seen_on),
+            None => share_link(note.id, note.author, note.kind, seen_on),
+        })
     }
 
     /// Open the link to the note `id` in the browser: the one a press of

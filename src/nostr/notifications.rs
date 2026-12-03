@@ -199,6 +199,10 @@ pub fn about(event: &Event) -> Option<EventId> {
 /// The start of what `note` says, on one line: what stands for it where
 /// there is no room for it.
 fn preview(note: &Note) -> String {
+    // An article is stood for by what it is called.
+    if let Some(title) = note.title() {
+        return truncate_chars(title, PREVIEW_MAX_CHARS).into_owned();
+    }
     let said: String = note.content.segments.iter().map(|segment| segment.words(&|_| "@\u{2026}".to_string())).collect();
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&said, PREVIEW_MAX_CHARS).into_owned()
@@ -656,6 +660,7 @@ mod tests {
                 quoted: Vec::new(),
                 repost: None,
                 client: None,
+                article: None,
             }),
             ..told(byte, at, What::Reply)
         };

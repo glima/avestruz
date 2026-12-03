@@ -42,9 +42,11 @@
 use std::collections::HashSet;
 
 use nostr_sdk::prelude::{
-    CommentTarget, Event, EventBuilder, EventId, Kind, Nip18Tag, Nip19Event, PublicKey, Tag, ToBech32, nip22,
+    CommentTarget, Coordinate, Event, EventBuilder, EventId, Kind, Nip18Tag, Nip19Coordinate, Nip19Event, PublicKey, Tag,
+    ToBech32, nip22,
 };
 
+use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
 use crate::nostr::content::{self, Quote, Segment};
 use crate::nostr::models::{Note, reply_to};
 
@@ -65,9 +67,17 @@ pub enum Target {
 /// that it can be found by those who don't have it. With nothing written,
 /// the address is all there is.
 pub fn quote(text: &str, quoted: &Note) -> String {
-    let address = Nip19Event::new(quoted.id).author(quoted.author).kind(quoted.kind).to_bech32().unwrap_or_else(|_| {
-        let Ok(address) = quoted.id.to_bech32();
-        address
+    // An article is named by its address, which is the article however
+    // often it is changed: the id is of one version of it.
+    let of_article = quoted.article.as_ref().and_then(|article| {
+        let named = Coordinate::new(quoted.kind, quoted.author).identifier(article.identifier.as_str());
+        Nip19Coordinate::new(named, []).to_bech32().ok()
+    });
+    let address = of_article.unwrap_or_else(|| {
+        Nip19Event::new(quoted.id).author(quoted.author).kind(quoted.kind).to_bech32().unwrap_or_else(|_| {
+            let Ok(address) = quoted.id.to_bech32();
+            address
+        })
     });
     match text {
         "" => format!("nostr:{address}"),
@@ -96,6 +106,15 @@ fn content_tags(text: &str, author: PublicKey) -> Vec<Tag> {
     for Quote { id, author: quoted, relay, .. } in said.quotes {
         tags.push(Nip18Tag::Quote { id, relay_hint: relay, public_key: quoted }.into());
         if let Some(quoted) = quoted.filter(|quoted| *quoted != author && seen_people.insert(*quoted)) {
+            tags.push(Tag::public_key(quoted));
+        }
+    }
+    // An article is quoted by its address (NIP-18), which says who wrote
+    // it.
+    for ArticleLink { author: quoted, identifier, relay, .. } in said.articles {
+        let coordinate = Coordinate::new(ARTICLE_KIND, quoted).identifier(identifier);
+        tags.push(Nip18Tag::QuoteAddress { coordinate, relay_hint: relay }.into());
+        if quoted != author && seen_people.insert(quoted) {
             tags.push(Tag::public_key(quoted));
         }
     }
@@ -391,6 +410,24 @@ mod tests {
         let (me, them) = (Keys::generate(), Keys::generate());
         let note = signed(build("gm", None, them.public_key()), &them);
         assert_eq!(signed(build("gm!", Some(&note), me.public_key()), &me).kind, Kind::TextNote);
+    }
+
+    #[test]
+    fn a_quote_of_an_article_names_it_by_its_address() {
+        let (me, them) = (Keys::generate(), Keys::generate());
+        let article = EventBuilder::new(Kind::LongFormTextNote, "They run.").tags([Tag::identifier("on-birds")]);
+        let quoted = Note::from(signed(article, &them));
+
+        let text = quote("worth reading", &quoted);
+        assert!(text.starts_with("worth reading\nnostr:naddr1"), "{text}");
+        let published = signed(build(&text, None, me.public_key()), &me);
+        let their_key = them.public_key().to_hex();
+        let address = format!("30023:{their_key}:on-birds");
+        assert_eq!(tags(&published), [vec!["q", address.as_str()], vec!["p", their_key.as_str()]]);
+        // Read back, it is the article that is named.
+        let named = content::parse(&text, usize::MAX).articles;
+        assert_eq!(named.len(), 1);
+        assert!(quoted.is_article_at(&named[0]));
     }
 
     #[test]

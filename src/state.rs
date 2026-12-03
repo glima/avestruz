@@ -1270,6 +1270,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            article: None,
         };
         let shown = |state: &ThreadState| -> Vec<(u8, Option<usize>)> {
             state.shown.iter().map(|row| (row.id.as_bytes()[0], row.folded)).collect()

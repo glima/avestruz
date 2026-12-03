@@ -10,6 +10,7 @@ use nostr_sdk::prelude::{
 };
 
 use crate::helpers::truncate_chars;
+use crate::nostr::article::{Article, ArticleLink};
 use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, imeta, link_label};
 
 /// How much of what someone says about themselves is kept. It is theirs to
@@ -196,6 +197,11 @@ pub struct Note {
     /// What it says it was written with, if it says: what its `client`
     /// tag names (NIP-89, see [`client_of`]).
     pub client: Option<Client>,
+    /// What it says of itself, if it is an article (NIP-23). What such a
+    /// one says is then in [`content`](Self::content) only where
+    /// [all of it](Article::whole) is; elsewhere it shows as a card, and
+    /// says nothing.
+    pub article: Option<Article>,
 }
 
 /// A repost: who passed a note on as it is, and when.
@@ -227,6 +233,9 @@ impl Note {
                 let tags: Vec<&[String]> = event.tags.iter().map(Tag::as_slice).collect();
                 content::parse_highlight(&event.content, &tags, max_chars, &attached)
             }
+            // An article shows as a card where it is not opened: its
+            // title and what sums it up, and none of what it says.
+            Kind::LongFormTextNote => Content::default(),
             _ => content::parse_attached(&event.content, max_chars, &attached),
         };
         Self {
@@ -239,6 +248,7 @@ impl Note {
             quoted: Vec::new(),
             repost: None,
             client: client_of(event.tags.iter().map(Tag::as_slice)),
+            article: Article::of(event),
         }
     }
 
@@ -287,9 +297,54 @@ impl Note {
         self.quoted.iter().map(|quoted| 1 + quoted.quoted_count()).sum()
     }
 
-    /// A note with all it says: how the note a thread was opened for shows.
+    /// A note with all it says: how the note a thread was opened for
+    /// shows. An article is then all the article, read as one is (see
+    /// [`content::parse_article`]).
     pub fn in_full(event: &Event) -> Self {
-        Self::new(event, usize::MAX)
+        let mut note = Self::new(event, usize::MAX);
+        if let Some(article) = &mut note.article {
+            let attached: Vec<_> = event.tags.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
+            note.content = content::parse_article(&event.content, &attached);
+            article.whole = true;
+        }
+        note
+    }
+
+    /// What an article is called, if this is one that says: what stands
+    /// for it where a note is stood for by the start of what it says.
+    pub fn title(&self) -> Option<&str> {
+        self.article.as_ref().map(|article| article.title.as_str()).filter(|title| !title.is_empty())
+    }
+
+    /// The articles it names that its row shows, by their addresses: the
+    /// first few.
+    pub fn articles_shown(&self) -> impl Iterator<Item = &ArticleLink> + '_ {
+        self.content.articles.iter().take(MAX_NOTE_QUOTES)
+    }
+
+    /// This, with those of the articles its row shows it naming that are
+    /// among `found`, beside the notes it quotes.
+    #[must_use]
+    pub fn with_articles(mut self, found: &[Note]) -> Self {
+        let named: Vec<Note> = self
+            .articles_shown()
+            .filter(|link| self.article_named(link).is_none())
+            .filter_map(|link| found.iter().find(|note| note.is_article_at(link)))
+            .cloned()
+            .collect();
+        self.quoted.extend(named);
+        self
+    }
+
+    /// Whether this is the article `link` is the address of.
+    pub fn is_article_at(&self, link: &ArticleLink) -> bool {
+        self.article.as_ref().is_some_and(|article| link.names(&self.author, article))
+    }
+
+    /// The article `link` names, if it is one this names and it was at
+    /// hand.
+    pub fn article_named(&self, link: &ArticleLink) -> Option<&Note> {
+        self.quoted.iter().find(|quoted| quoted.is_article_at(link))
     }
 
     /// What `author` is writing, as a row would show it in full if it went
@@ -308,6 +363,7 @@ impl Note {
             quoted: Vec::new(),
             repost: None,
             client: client_of(said.iter().map(Tag::as_slice)),
+            article: None,
         }
     }
 
@@ -433,7 +489,8 @@ mod tests {
         ABOUT_MAX_CHARS, CLIENT_NAME_MAX_CHARS, Client, HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo, client_of,
         display_name, note_reply_to, reply_to, short_npub,
     };
-    use crate::nostr::content::FEED_NOTE_MAX_CHARS;
+    use crate::nostr::article::ArticleLink;
+    use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS};
     use nostr_sdk::prelude::{EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Tags, ToBech32};
     use std::collections::HashMap;
 
@@ -763,5 +820,40 @@ mod tests {
     fn a_short_npub_keeps_both_ends() {
         let key = PublicKey::parse("npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6").unwrap();
         assert_eq!(short_npub(&key), "npub180cv…h6w6");
+    }
+
+    #[test]
+    fn an_article_is_a_card_where_it_is_listed_and_all_it_says_where_it_is_opened() {
+        let keys = Keys::generate();
+        let body = "A paragraph on\ntwo lines.\n\n![a bird](https://example.com/bird.png)";
+        let event = EventBuilder::new(Kind::LongFormTextNote, body)
+            .tags([Tag::identifier("on-birds"), Tag::custom("title", ["On birds"])])
+            .finalize(&keys)
+            .unwrap();
+
+        let listed = Note::from(event.clone());
+        let article = listed.article.as_ref().unwrap();
+        assert_eq!((article.title.as_str(), article.identifier.as_str(), article.whole), ("On birds", "on-birds", false));
+        assert_eq!(listed.content, Content::default(), "none of what it says");
+        assert_eq!(listed.reply_to, None);
+
+        let opened = Note::in_full(&event);
+        assert!(opened.article.as_ref().is_some_and(|article| article.whole));
+        assert_eq!(opened.content, content::parse_article(body, &[]));
+        assert_eq!(opened.content.segments.len(), 2, "its text, and its picture where it is");
+
+        // A note that names it is shown with it, once, when it is at hand.
+        let link =
+            ArticleLink { author: keys.public_key(), identifier: "on-birds".to_string(), relay: None, label: String::new() };
+        assert!(listed.is_article_at(&link));
+        assert!(!listed.is_article_at(&ArticleLink { identifier: "another".to_string(), ..link.clone() }));
+        let mut naming = Note::from(EventBuilder::new(Kind::TextNote, "see").finalize(&keys).unwrap());
+        naming.content.articles = vec![link.clone()];
+        assert_eq!(naming.article_named(&link), None);
+        let naming = naming.with_articles(std::slice::from_ref(&listed)).with_articles(std::slice::from_ref(&listed));
+        assert_eq!(naming.quoted, [listed.clone()]);
+        assert_eq!(naming.article_named(&link), Some(&listed));
+        // Whoever wrote it is among those the row needs to know.
+        assert!(naming.people().any(|person| person == keys.public_key()));
     }
 }

@@ -44,6 +44,9 @@ use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
 use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ViaMenu, WHO_SHOWN, WhoMenu};
 use crate::video::Videos;
+use crate::views::components::article::{
+    article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
+};
 use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADDING_Y, TABLE_LINE, TableGrid, column_widths};
 use crate::views::components::{
     MENU_GAP, MENU_WIDTH, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon,
@@ -381,18 +384,14 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
         .iter()
         .filter_map(|segment| match segment {
             Segment::Block(block) => Some(block_height(block, sizes, width)),
+            Segment::Picture(image) => Some(image_height(image, width)),
             _ => None,
         })
         .sum();
     let between = parts(segments).count().saturating_sub(1) as f32 * spacing;
     let text = if segments.is_empty() { 0.0 } else { spacing + lines as f32 * line_height(sizes.text()) + apart + between };
     let fold = if note.content.whole.is_some() && reading != Reading::Quoted { spacing + fold_height(sizes) } else { 0.0 };
-    let images: f32 = note
-        .content
-        .images
-        .iter()
-        .map(|image| spacing + image.size.map_or(NOTE_IMAGE_FALLBACK_HEIGHT, |size| shown_size(size, width).height))
-        .sum();
+    let images: f32 = note.content.images.iter().map(|image| spacing + image_height(image, width)).sum();
     let played = |video: &NoteVideo| if video.sound { sound_height() } else { video_height(video.size, width) };
     let videos: f32 = note.content.videos.iter().map(|video| spacing + played(video)).sum();
     let quotes: f32 = note
@@ -401,9 +400,30 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             spacing + note.quoted(quote.id).map_or(line_height(sizes.text()), |quoted| quoted_note_height(quoted, sizes, width))
         })
         .sum();
+    // The articles it names: each as its card, or as its link.
+    let named: f32 = note
+        .articles_shown()
+        .map(|link| spacing + note.article_named(link).map_or(line_height(sizes.text()), |_| article_card_height(sizes)))
+        .sum();
+    // An article itself: its card, where it is listed; and where it is
+    // opened, what stands over what it says and under it.
+    let article = note.article.as_ref().map_or(0.0, |article| match article.whole {
+        false => spacing + article_card_height(sizes),
+        true => {
+            let topics = article_topics_height(article, sizes);
+            spacing + article_head_height(article, sizes, width) + if topics > 0.0 { spacing + topics } else { 0.0 }
+        }
+    });
     let preview = note.content.preview.as_ref().map_or(0.0, |_| spacing + link_preview_height(sizes));
     let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
-    text + fold + highlight + images + videos + quotes + preview
+    article + text + fold + highlight + images + videos + quotes + named + preview
+}
+
+/// How tall the picture `image` is shown in room `width` wide: as tall as
+/// it is for as wide, if what links to it says its size, and as tall as
+/// the room one is kept otherwise.
+fn image_height(image: &NoteImage, width: f32) -> f32 {
+    image.size.map_or(NOTE_IMAGE_FALLBACK_HEIGHT, |size| shown_size(size, width).height)
 }
 
 /// How tall what stands apart from a note's text will be, near enough:
@@ -527,7 +547,12 @@ impl NoteLink {
         match segment {
             Segment::Link { url, .. } => Some(Self::Web(url.clone())),
             Segment::Mention(public_key) => Some(Self::Profile(*public_key)),
-            Segment::Text(_) | Segment::Styled { .. } | Segment::Hashtag(_) | Segment::Reference(_) | Segment::Block(_) => None,
+            Segment::Text(_)
+            | Segment::Styled { .. }
+            | Segment::Hashtag(_)
+            | Segment::Reference(_)
+            | Segment::Picture(_)
+            | Segment::Block(_) => None,
         }
     }
 
@@ -593,7 +618,7 @@ impl Faces {
 
 /// Whether `segment` stands apart from the text.
 fn stands_apart(segment: &Segment) -> bool {
-    matches!(segment, Segment::Block(_))
+    matches!(segment, Segment::Block(_) | Segment::Picture(_))
 }
 
 /// The parts what a note says is shown in, one under the other: each
@@ -628,7 +653,7 @@ fn spans<'a>(
                 Segment::Hashtag(tag) => span(format!("#{tag}")).color(accent),
                 Segment::Reference(reference) => span(reference.as_str()).color(accent),
                 // What stands apart is no part of a line of text.
-                Segment::Block(_) => span(""),
+                Segment::Block(_) | Segment::Picture(_) => span(""),
             };
             match NoteLink::of(segment) {
                 Some(link) => shown.link(link),
@@ -706,6 +731,7 @@ fn note_text<'a>(segments: &'a [Segment], context: &RowContext<'a>) -> Element<'
     for part in parts(segments) {
         column = column.push(match part {
             [Segment::Block(apart)] => block(apart, context, &faces),
+            [Segment::Picture(image)] => note_image(image, context),
             text => rich(spans(text, context, &faces, false), sizes, Length::Fill),
         });
     }
@@ -1192,6 +1218,15 @@ pub(super) fn said<'a>(
     reading: Reading,
 ) -> widget::Column<'a, Message, cosmic::Theme> {
     let in_full = reading == Reading::Whole;
+    // An article is its card where it is listed, and has what it says of
+    // itself over what it says where it is opened.
+    if let Some(article) = &note.article {
+        column = column.push(match article.whole {
+            // In a row of its own a click on it is a click on the row.
+            false => article_card(note, article, reading == Reading::Quoted, context),
+            true => article_head(note, article, context),
+        });
+    }
     let (segments, _) = note.content.text(in_full);
     if !segments.is_empty() {
         column = column.push(note_text(segments, context));
@@ -1225,6 +1260,12 @@ pub(super) fn said<'a>(
             None => quote_link(quote, context),
         });
     }
+    for link in note.articles_shown() {
+        column = column.push(match note.article_named(link).and_then(|named| Some((named, named.article.as_ref()?))) {
+            Some((named, article)) => article_card(named, article, true, context),
+            None => article_link(link, context),
+        });
+    }
     if let Some(page) = &note.content.preview {
         column = column.push_maybe(if context.videos.opened.contains(page) {
             let label = reqwest::Url::parse(page).map_or_else(|_| page.clone(), |url| link_label(&url));
@@ -1233,7 +1274,8 @@ pub(super) fn said<'a>(
             link_preview(page, context)
         });
     }
-    column
+    // What an opened article is about, under all of it.
+    column.push_maybe(note.article.as_ref().filter(|article| article.whole).and_then(|article| article_topics(article, context)))
 }
 
 /// One row: the author's picture, and beside it who they are and how long
@@ -1414,6 +1456,7 @@ mod tests {
     use crate::previews::{LinkPreview, Linked, PreviewStore};
     use crate::state::{EmojiPicker, Expanded, HandlerSaid, ReactionMenu, RepostMenu, ViaMenu, WhoMenu};
     use crate::video::{Playback, Videos};
+    use crate::views::components::article::article_card_height;
     use crate::views::components::{LIST_MAX_WIDTH, link_preview_height, shown_size, sound_height, video_height};
     use cosmic::iced::core::widget::Tree;
     use cosmic::iced::core::{clipboard, layout};
@@ -1421,7 +1464,9 @@ mod tests {
     use cosmic::iced::widget::text::Wrapping;
     use cosmic::iced::{Color, Event, Length, Point, Rectangle, Size, Vector, mouse};
     use cosmic::widget::image::Handle;
-    use nostr_sdk::prelude::{EventId, Keys, Kind, Nip19Event, RelayUrl, ToBech32};
+    use nostr_sdk::prelude::{
+        Event as Signed, EventBuilder, EventId, FinalizeEvent, Keys, Kind, Nip19Coordinate, Nip19Event, RelayUrl, Tag, ToBech32,
+    };
     use std::collections::HashMap;
 
     #[test]
@@ -1456,6 +1501,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            article: None,
         }
     }
 
@@ -3142,6 +3188,85 @@ mod tests {
             }
         }
     }
+
+    /// An article of somebody's, titled and summed up or not, that says
+    /// `body`.
+    fn article_event(summary: Option<&str>, picture: bool, body: &str) -> Signed {
+        let mut tags = vec![Tag::identifier("on-birds"), Tag::custom("title", ["On birds that gave up flying, and why"])];
+        tags.extend(summary.map(|summary| Tag::custom("summary", [summary])));
+        tags.extend(picture.then(|| Tag::custom("image", ["https://example.com/bird.jpg"])));
+        tags.extend(["birds", "running"].map(Tag::hashtag));
+        EventBuilder::new(Kind::LongFormTextNote, body).tags(tags).finalize(&Keys::generate()).unwrap()
+    }
+
+    /// What an article may say: paragraphs of lines that are joined, a
+    /// heading, a picture among them, a list and a table.
+    const ARTICLE_BODY: &str = "# Why they run\n\nA first paragraph, written on\nseveral lines that are one \
+        paragraph when it is read, and long enough to be wrapped where the row ends.\n\n\
+        ![a bird](https://example.com/running.png)\n\n## What follows\n\n- one thing\n- another\n\n\
+        | Bird | Runs |\n|---|---|\n| Ostrich | Yes |\n\nAnd a last paragraph, which ends it.";
+
+    #[test]
+    fn an_article_is_a_card_in_its_row_whatever_it_says_of_itself() {
+        let full = Note::from(article_event(Some(&"What sums it up, at length. ".repeat(20)), true, ARTICLE_BODY));
+        let bare = Note::from(article_event(None, false, ""));
+        assert!(full.content.segments.is_empty(), "none of what it says is in its row");
+        // As tall with a picture and a long summary as without either.
+        for (size, width) in [(10, 394.0), (13, 614.0), (24, 614.0)] {
+            let measured = measured_height_with(&full, &no_images(), size, width);
+            assert_eq!(measured, measured_height_with(&bare, &no_images(), size, width));
+            let estimated = estimated_note_height(&full, RowSizes::new(size), width, false);
+            assert!((estimated - measured).abs() <= measured * 0.1, "estimated {estimated}, measured {measured} at {size}");
+        }
+        // A click on it is one on the row, which opens the article.
+        let came = pressed_down(&full, None, mouse::Button::Left, 300.0);
+        assert!(came.iter().all(|message| matches!(message, Message::OpenThread(id, _) if *id == full.id)), "{came:?}");
+        assert!(!came.is_empty());
+    }
+
+    #[test]
+    fn an_opened_article_is_all_it_says_under_what_it_says_of_itself() {
+        let event = article_event(Some("What sums it up."), true, ARTICLE_BODY);
+        let (card, whole) = (Note::from(event.clone()), Note::in_full(&event));
+        assert!(whole.article.as_ref().is_some_and(|article| article.whole));
+        for (size, width) in [(10, 394.0), (13, 394.0), (13, 614.0), (18, 614.0), (24, 614.0)] {
+            let measured = measured_height_with(&whole, &no_images(), size, width);
+            assert!(measured > 2.0 * measured_height_with(&card, &no_images(), size, width), "{measured}");
+            let estimated = estimated_note_height(&whole, RowSizes::new(size), width, false);
+            assert!(
+                (estimated - measured).abs() <= measured * 0.3,
+                "estimated {estimated}, measured {measured} at size {size}, width {width}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_article_a_note_names_is_its_card_when_it_is_at_hand_and_a_link_when_not() {
+        let event = article_event(Some("What sums it up."), false, ARTICLE_BODY);
+        let named = Nip19Coordinate::new(event.coordinate().unwrap(), []).to_bech32().unwrap();
+        let naming = note(&format!("worth reading\nnostr:{named}"));
+        assert_eq!(naming.content.articles.len(), 1);
+        let at_hand = naming.clone().with_articles(&[Note::from(event.clone())]);
+        assert_eq!(at_hand.quoted.len(), 1);
+
+        let plain = measured_height(&note("worth reading"));
+        let line = text_height("naddr1…", SIZE, WIDTH);
+        let spacing = f32::from(NOTE_SPACING);
+        assert_eq!(measured_height(&naming), plain + spacing + line);
+        assert_eq!(measured_height(&at_hand), plain + spacing + article_card_height(RowSizes::new(SIZE)));
+        for note in [&naming, &at_hand] {
+            let (estimated, measured) = (estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false), measured_height(note));
+            assert!((estimated - measured).abs() <= measured * 0.3, "estimated {estimated}, measured {measured}");
+        }
+
+        // The card opens the article; the link looks for it first.
+        let came = pressed_down(&at_hand, None, mouse::Button::Left, 300.0);
+        assert!(came.iter().any(|message| matches!(message, Message::OpenThread(id, _) if *id == event.id)), "{came:?}");
+        let came = pressed_down(&naming, None, mouse::Button::Left, 20.0);
+        let link = &naming.content.articles[0];
+        assert!(came.iter().any(|message| matches!(message, Message::OpenArticle(sought) if sought == link)), "{came:?}");
+    }
+
     #[test]
     fn a_link_in_a_cell_of_a_table_can_be_clicked() {
         let table = note("| Where |\n|---|\n| https://example.com/a |");

@@ -309,6 +309,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            article: None,
         };
         Notification { id: note.id, who: note.author, what: What::Reply, note: Some(note), ..told(What::Repost, None) }
     }

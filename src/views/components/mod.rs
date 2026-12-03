@@ -47,6 +47,7 @@
 //! | [`video_box`](mod@video_box) | A video a note links to, where it plays, and the bar it is played by |
 //! | [`virtual_list`](mod@virtual_list) | A virtual list of rows of any height: what the feed, threads and profiles scroll in |
 
+pub mod article;
 pub mod avatar;
 pub mod badge;
 pub mod card;

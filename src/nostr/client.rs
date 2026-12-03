@@ -78,6 +78,7 @@ use nostr_sdk::prelude::{
 };
 
 use crate::nostr::account::{SignError, Signer};
+use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
 use crate::nostr::blossom;
 use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
 use crate::nostr::compose::Target;
@@ -87,7 +88,7 @@ use crate::nostr::coverage::Coverage;
 use crate::nostr::engagement::{self, Doer, Left, Standing};
 use crate::nostr::feed::{self, FetchedPage};
 use crate::nostr::kept_drafts::{self, DRAFT_KIND};
-use crate::nostr::models::{HandlerAddress, Note, Profile, Repost, reply_to};
+use crate::nostr::models::{HandlerAddress, Note, Profile, ReplyTo, Repost, reply_to};
 use crate::nostr::notifications::{self, NOTIFICATIONS_PAGE, Notification};
 use crate::nostr::outbox::{self, Listed, Whereabouts};
 use crate::nostr::private_relay::PrivateRelay;
@@ -420,9 +421,10 @@ pub fn default_store_path() -> PathBuf {
 const AUTHORS_PER_FILTER: usize = 250;
 
 /// The kinds of event a row shows as a note: text notes; comments
-/// (NIP-22), which are replies to what is not a text note; and highlights
-/// (NIP-84), each a passage somebody marked in something they read.
-const NOTE_KINDS: [Kind; 3] = [Kind::TextNote, Kind::Comment, Kind::Highlight];
+/// (NIP-22), which are replies to what is not a text note; highlights
+/// (NIP-84), each a passage somebody marked in something they read; and
+/// articles (NIP-23), each of which a row shows the card of.
+const NOTE_KINDS: [Kind; 4] = [Kind::TextNote, Kind::Comment, Kind::Highlight, ARTICLE_KIND];
 
 /// The kinds of event that answer another: what a conversation is made
 /// of, under the note that started it.
@@ -431,7 +433,7 @@ const REPLY_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
 /// The kinds of event a list of what people posted is asked for: what a
 /// row shows as a note, and the reposts of such (NIP-18), each of which
 /// lists the note it passes on.
-const LISTED_KINDS: [Kind; 5] = [Kind::TextNote, Kind::Comment, Kind::Highlight, Kind::Repost, Kind::GenericRepost];
+const LISTED_KINDS: [Kind; 6] = [Kind::TextNote, Kind::Comment, Kind::Highlight, ARTICLE_KIND, Kind::Repost, Kind::GenericRepost];
 
 /// The filters that ask for one page of the notes of `authors`: text notes
 /// and comments, the `limit` newest written at or before `until`. One filter for every
@@ -444,6 +446,16 @@ const LISTED_KINDS: [Kind; 5] = [Kind::TextNote, Kind::Comment, Kind::Highlight,
 /// [`IDS_PER_FILTER`] of them.
 fn filters_by_id(ids: &[EventId]) -> Vec<Filter> {
     ids.chunks(IDS_PER_FILTER).map(|chunk| Filter::new().ids(chunk.iter().copied())).collect()
+}
+
+/// The filters that ask for the articles `links` are the addresses of:
+/// one for each of those who wrote them, naming what they called theirs.
+fn filters_by_address(links: &[ArticleLink]) -> Vec<Filter> {
+    let mut theirs: BTreeMap<PublicKey, Vec<&str>> = BTreeMap::new();
+    for link in links {
+        theirs.entry(link.author).or_default().push(link.identifier.as_str());
+    }
+    theirs.into_iter().map(|(author, called)| Filter::new().kind(ARTICLE_KIND).author(author).identifiers(called)).collect()
 }
 
 fn feed_filters(authors: &[PublicKey], until: Option<u64>, limit: usize) -> Vec<Filter> {
@@ -1015,31 +1027,32 @@ impl NostrService {
         planned.into_iter().zip(connected).filter(|(_, connected)| *connected).map(|(planned, _)| planned).collect()
     }
 
-    /// What the relays `said` to have notes send of them: each relay is
-    /// asked for the notes it is said to have. A relay that may not be
+    /// What the relays `said` to have something send of it: each relay is
+    /// asked, with the filters `asking` makes of them, for what it is
+    /// said to have. A relay that may not be
     /// connected to, or is being left alone, is not asked, and neither is
     /// one of the account's own, which were asked; if there are more than
     /// may be reached for, the ones said to have the most are. Nothing,
     /// and never an error, when none is reached: this is on top of what
     /// was had.
-    async fn ask_where_said(&self, said: &[(EventId, RelayUrl)]) -> Vec<Event> {
+    async fn ask_where_said<T: Clone>(&self, said: &[(T, RelayUrl)], asking: impl Fn(&[T]) -> Vec<Filter>) -> Vec<Event> {
         if said.is_empty() || self.reach.cap == 0 {
             return Vec::new();
         }
         let home: HashSet<RelayUrl> = self.in_use().into_iter().collect();
         let left_alone = self.left_alone();
         // Ordered, so that the same relays are asked every time.
-        let mut having: BTreeMap<&RelayUrl, Vec<EventId>> = BTreeMap::new();
+        let mut having: BTreeMap<&RelayUrl, Vec<T>> = BTreeMap::new();
         for (note, relay) in said {
             if (self.reach.accepts)(relay) && !home.contains(relay) && !left_alone.contains(relay) {
-                having.entry(relay).or_default().push(*note);
+                having.entry(relay).or_default().push(note.clone());
             }
         }
-        let mut having: Vec<(RelayUrl, Vec<EventId>)> = having.into_iter().map(|(relay, notes)| (relay.clone(), notes)).collect();
+        let mut having: Vec<(RelayUrl, Vec<T>)> = having.into_iter().map(|(relay, notes)| (relay.clone(), notes)).collect();
         having.sort_by_key(|(_, notes)| std::cmp::Reverse(notes.len()));
         having.truncate(self.reach.cap);
         let asks: Vec<(RelayUrl, Vec<Filter>)> =
-            self.connected(having).await.into_iter().map(|(relay, notes)| (relay, filters_by_id(&notes))).collect();
+            self.connected(having).await.into_iter().map(|(relay, notes)| (relay, asking(&notes))).collect();
         if asks.is_empty() {
             return Vec::new();
         }
@@ -1652,7 +1665,7 @@ impl NostrService {
             return Vec::new();
         }
         let theirs = self.ask_their_relays(&people, Listed::Write, true, |people| filters_by_id(&written_by(people)));
-        match tokio::time::timeout(wait, join(theirs, self.ask_where_said(&said))).await {
+        match tokio::time::timeout(wait, join(theirs, self.ask_where_said(&said, filters_by_id))).await {
             Ok((theirs, said)) => theirs.into_iter().chain(said).collect(),
             Err(_) => {
                 tracing::debug!("the relays {} event(s) may be on took too long to ask", sought.len());
@@ -1661,9 +1674,71 @@ impl NostrService {
         }
     }
 
+    /// The articles `links` are the addresses of, the newest version of
+    /// each, as far as `source` has them: the store, and for the relays'
+    /// turn the relays as well, for those the store doesn't have, which
+    /// get `wait` to send them: the account's own, and then the relays
+    /// their authors write to and the relay each is said to be on. One
+    /// that isn't found is left out.
+    ///
+    /// What the store has is not asked for again: an article that was
+    /// changed since is the one the store has, until a list of what its
+    /// author posted brings the newer one.
+    async fn articles_at(&self, links: &[ArticleLink], source: Source, wait: Duration) -> Vec<Event> {
+        if links.is_empty() {
+            return Vec::new();
+        }
+        let is_at = |event: &Event, link: &ArticleLink| {
+            event.kind == ARTICLE_KIND
+                && event.pubkey == link.author
+                && event.tags.identifier().unwrap_or_default() == link.identifier
+        };
+        let mut found = self.events(Source::Store, filters_by_address(links)).await.unwrap_or_default();
+        let missing = |found: &[Event]| -> Vec<ArticleLink> {
+            links.iter().filter(|link| !found.iter().any(|event| is_at(event, link))).cloned().collect()
+        };
+        let wanted = missing(&found);
+        if source == Source::Relays && !wanted.is_empty() {
+            match self.fetch_within(filters_by_address(&wanted), wait).await {
+                Ok(fetched) => found.extend(fetched),
+                Err(e) => tracing::warn!("{} article(s) could not be asked for by address: {e:?}", wanted.len()),
+            }
+            let wanted = missing(&found);
+            if !wanted.is_empty() {
+                let people: Vec<PublicKey> = {
+                    let mut seen = HashSet::new();
+                    wanted.iter().map(|link| link.author).filter(|author| seen.insert(*author)).collect()
+                };
+                let written_by = |people: &[PublicKey]| -> Vec<ArticleLink> {
+                    wanted.iter().filter(|link| people.contains(&link.author)).cloned().collect()
+                };
+                let said: Vec<(ArticleLink, RelayUrl)> =
+                    wanted.iter().filter_map(|link| link.relay.clone().map(|relay| (link.clone(), relay))).collect();
+                let theirs =
+                    self.ask_their_relays(&people, Listed::Write, true, |people| filters_by_address(&written_by(people)));
+                match tokio::time::timeout(wait, join(theirs, self.ask_where_said(&said, filters_by_address))).await {
+                    Ok((theirs, said)) => found.extend(theirs.into_iter().chain(said)),
+                    Err(_) => tracing::debug!("the relays {} article(s) may be on took too long to ask", wanted.len()),
+                }
+            }
+        }
+        // The newest version of each, and nothing that was not asked for.
+        found.sort_by_key(|event| std::cmp::Reverse(event.created_at));
+        links.iter().filter_map(|link| found.iter().find(|event| is_at(event, link)).cloned()).collect()
+    }
+
+    /// The article `link` is the address of, as the event it is now: the
+    /// newest version there is of it, on the relays or else in the store.
+    /// What opens an article that was not at hand where it was named.
+    pub async fn article(&self, link: ArticleLink) -> Option<Event> {
+        self.articles_at(std::slice::from_ref(&link), Source::Relays, FETCH_TIMEOUT).await.into_iter().next()
+    }
+
     /// `notes`, each with the notes its row shows it quoting, and those
     /// with the notes they quote in turn, [`QUOTE_DEPTH`] notes deep and no
-    /// deeper, as far as `source` has them (see [`Self::notes_by_id`]).
+    /// deeper, as far as `source` has them (see [`Self::notes_by_id`]);
+    /// and each, quoted ones too, with the articles its row shows it
+    /// naming (see [`Self::articles_at`]).
     async fn with_quotes(&self, notes: Vec<Note>, source: Source) -> Vec<Note> {
         // With where each is, as far as the address that names it says.
         let quoted_by = |notes: &mut dyn Iterator<Item = &Note>| -> HashMap<EventId, Whereabouts> {
@@ -1677,13 +1752,23 @@ impl NostrService {
             wanted = quoted_by(&mut found.values());
             levels.push(found);
         }
+        // The articles any of them names, each asked for once.
+        let mut links: Vec<ArticleLink> = Vec::new();
+        for note in notes.iter().chain(levels.iter().flat_map(HashMap::values)) {
+            for link in note.articles_shown() {
+                if !links.contains(link) {
+                    links.push(link.clone());
+                }
+            }
+        }
+        let articles: Vec<Note> = self.articles_at(&links, source, QUOTES_WAIT).await.into_iter().map(Note::from).collect();
         // And put together from the deepest up: each note with the notes
         // it quotes, which have theirs already.
         let mut quoted: HashMap<EventId, Note> = HashMap::new();
         for level in levels.into_iter().rev() {
-            quoted = level.into_iter().map(|(id, note)| (id, note.with_quoted(&quoted))).collect();
+            quoted = level.into_iter().map(|(id, note)| (id, note.with_quoted(&quoted).with_articles(&articles))).collect();
         }
-        notes.into_iter().map(|note| note.with_quoted(&quoted)).collect()
+        notes.into_iter().map(|note| note.with_quoted(&quoted).with_articles(&articles)).collect()
     }
 
     /// The notes `listed` names, in its order, each as a row shows it,
@@ -1765,6 +1850,24 @@ impl NostrService {
         if root != focused {
             filters.push(Filter::new().id(root));
         }
+        // What answers an article names it by its address, which stays
+        // when the article is changed: the id it had when it was
+        // answered may be of a version that is gone.
+        let address = found.get(&focused).filter(|note| note.kind == ARTICLE_KIND).and_then(Event::coordinate);
+        if let Some(address) = &address {
+            filters.push(Filter::new().kinds(REPLY_KINDS).coordinate(address).limit(THREAD_LIMIT));
+        }
+        // Naming an article is not answering it either: a tag marked
+        // `mention` only cites it.
+        let named = address.as_ref().map(ToString::to_string);
+        let answers_article = |event: &Event| {
+            let names = |tag: &[String]| {
+                tag.first().is_some_and(|name| name == "a")
+                    && tag.get(1) == named.as_ref()
+                    && tag.get(3).is_none_or(|marker| marker != "mention")
+            };
+            named.is_some() && event.id != focused && event.tags.iter().any(|tag| names(tag.as_slice()))
+        };
         // The account's own relays, and the relays of those whose
         // conversation it is: what they wrote is where they write, and
         // what was written to them is where they read.
@@ -1803,13 +1906,31 @@ impl NostrService {
                 || event.id == root
                 || ancestors.contains(&event.id)
                 || reply_to(event).is_some_and(|reply| reply.root == root || found.contains_key(&reply.parent))
+                || answers_article(event)
         };
         let strangers: Vec<EventId> = found.values().filter(|event| !belongs(event)).map(|event| event.id).collect();
         for id in strangers {
             found.remove(&id);
         }
 
-        let notes = found.into_values().map(|event| if event.id == focused { Note::in_full(&event) } else { Note::from(event) });
+        // What answers the article and names nothing else that is here
+        // answers the article as it is now.
+        let to_article: HashSet<EventId> = found
+            .values()
+            .filter(|event| answers_article(event) && !reply_to(event).is_some_and(|reply| found.contains_key(&reply.parent)))
+            .map(|event| event.id)
+            .collect();
+        let notes = found.into_values().map(|event| {
+            if event.id == focused {
+                return Note::in_full(&event);
+            }
+            let answers = to_article.contains(&event.id);
+            let mut note = Note::from(event);
+            if answers {
+                note.reply_to = Some(ReplyTo { root: focused, parent: focused });
+            }
+            note
+        });
         Ok(self.with_quotes(notes.collect(), source).await)
     }
 
@@ -2790,6 +2911,7 @@ mod tests {
     };
     use crate::nostr::account::testing::{Approves, with_remote_signer_for};
     use crate::nostr::account::{SignError, Signer};
+    use crate::nostr::article::ARTICLE_KIND;
     use crate::nostr::blossom;
     use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
     use crate::nostr::compose;
@@ -2797,14 +2919,15 @@ mod tests {
     use crate::nostr::content::FEED_NOTE_MAX_CHARS;
     use crate::nostr::engagement::{self, Engagement, Reaction};
     use crate::nostr::kept_drafts::DRAFT_KIND;
-    use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Note, Profile};
+    use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo};
     use crate::nostr::outbox::Whereabouts;
     use crate::nostr::relay_lists::{Kept, RelayLists, Section};
     use crate::nostr::search::{Found, SearchFor};
     use nostr_connect::prelude::{Nip04, Nip44};
     use nostr_sdk::prelude::{
-        Event, EventBuilder, EventId, Filter, FinalizeEvent, Keys, Kind, LocalRelay, MachineReadablePrefix, Nip19Event,
-        PublicKey, QueryPolicy, QueryPolicyResult, RelayUrl, Tag, Timestamp, ToBech32, Url, WritePolicy, WritePolicyResult,
+        Event, EventBuilder, EventId, Filter, FinalizeEvent, Keys, Kind, LocalRelay, MachineReadablePrefix, Nip19Coordinate,
+        Nip19Event, PublicKey, QueryPolicy, QueryPolicyResult, RelayUrl, Tag, Timestamp, ToBech32, Url, WritePolicy,
+        WritePolicyResult,
     };
     use std::collections::{HashMap, HashSet};
     use std::future::Future;
@@ -4007,6 +4130,120 @@ mod tests {
         });
     }
 
+    /// An article of `keys`, called `identifier` and titled so, written
+    /// at `at`.
+    fn article_by(keys: &Keys, identifier: &str, body: &str, at: u64) -> Event {
+        EventBuilder::new(ARTICLE_KIND, body)
+            .tags([Tag::identifier(identifier), Tag::custom("title", [identifier])])
+            .custom_created_at(Timestamp::from_secs(at))
+            .finalize(keys)
+            .unwrap()
+    }
+
+    /// What names the article `article` in a note: its address.
+    fn naddr(article: &Event, relays: &[&RelayUrl]) -> String {
+        let named = Nip19Coordinate::new(article.coordinate().unwrap(), relays.iter().map(|relay| (*relay).clone()));
+        format!("nostr:{}", named.to_bech32().unwrap())
+    }
+
+    #[test]
+    fn an_article_is_listed_as_its_card_and_shown_under_a_note_that_names_it() {
+        with_relays("articles", 3, 20, async |service, relays, urls| {
+            let (me, writer, far) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let mine = article_by(&me, "mine", "# A heading\n\nAnd a paragraph\nof two lines.", 100);
+            // One is on the account's own relay; one where its author
+            // writes; and one only where the address that names it says.
+            let near = article_by(&writer, "near", "near", 90);
+            let theirs = article_by(&writer, "theirs", "theirs", 80);
+            let hinted = article_by(&far, "hinted", "hinted", 70);
+            let lost = article_by(&far, "lost", "nobody kept it", 60);
+            let text = format!(
+                "read these {} {} {} {}",
+                naddr(&near, &[]),
+                naddr(&theirs, &[]),
+                naddr(&hinted, &[&urls[2]]),
+                naddr(&lost, &[])
+            );
+            // No more than so many are shown: the fourth is a link.
+            let naming = note_by(&me, &text, 200, vec![]);
+            relays[0].add_event(relay_list(&writer, &[&urls[1]], &[])).await.unwrap();
+            for event in [mine.clone(), near.clone(), naming.clone()] {
+                relays[0].add_event(event).await.unwrap();
+            }
+            relays[1].add_event(theirs.clone()).await.unwrap();
+            relays[2].add_event(hinted.clone()).await.unwrap();
+
+            let page = service.fetch_feed(&[me.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&page), [naming.id, mine.id]);
+            // The article of a row is its card: it says nothing itself.
+            let card = page[1].article.as_ref().unwrap();
+            assert_eq!((card.title.as_str(), card.whole), ("mine", false));
+            assert!(page[1].content.segments.is_empty());
+            // The note is shown with the articles it names that were
+            // found, wherever they were.
+            assert_eq!(page[0].content.articles.len(), 4);
+            assert_eq!(ids(&page[0].quoted), [near.id, theirs.id, hinted.id]);
+            let links = &page[0].content.articles;
+            assert_eq!(page[0].article_named(&links[1]).map(|named| named.id), Some(theirs.id));
+
+            // Opened, it is all it says; and one that was not at hand is
+            // found by its address, or not at all.
+            let thread = service.thread(Source::Store, mine.id, &Whereabouts::default()).await.unwrap();
+            assert!(thread[0].article.as_ref().is_some_and(|article| article.whole));
+            assert!(!thread[0].content.segments.is_empty());
+            assert_eq!(service.article(links[2].clone()).await.map(|event| event.id), Some(hinted.id));
+            assert_eq!(service.article(links[3].clone()).await.map(|event| event.id), None);
+        });
+    }
+
+    #[test]
+    fn what_answers_an_article_is_found_by_its_address() {
+        with_relays("article-answers", 1, 20, async |service, relays, _| {
+            let (writer, reader) = (Keys::generate(), Keys::generate());
+            let article = article_by(&writer, "on-birds", "They run.", 100);
+            let address = article.coordinate().unwrap().to_string();
+            let old = EventId::from_byte_array([9; 32]).to_hex();
+            // A comment on a version that is gone, which names the
+            // article and the id it had then; an answer to that comment;
+            // a reply written as a note, which names the address alone;
+            // and a note that only cites the article.
+            let comment = EventBuilder::new(Kind::Comment, "on what it was")
+                .tags([
+                    Tag::parse(["A", &address, ""]).unwrap(),
+                    Tag::parse(["K", "30023"]).unwrap(),
+                    Tag::parse(["a", &address, ""]).unwrap(),
+                    Tag::parse(["e", &old, ""]).unwrap(),
+                    Tag::parse(["k", "30023"]).unwrap(),
+                ])
+                .custom_created_at(Timestamp::from_secs(200))
+                .finalize(&reader)
+                .unwrap();
+            let answer = EventBuilder::new(Kind::Comment, "on the comment")
+                .tags([
+                    Tag::parse(["A", &address, ""]).unwrap(),
+                    Tag::parse(["K", "30023"]).unwrap(),
+                    Tag::parse(["e", &comment.id.to_hex(), ""]).unwrap(),
+                    Tag::parse(["k", "1111"]).unwrap(),
+                ])
+                .custom_created_at(Timestamp::from_secs(300))
+                .finalize(&writer)
+                .unwrap();
+            let reply = note_by(&reader, "as a note", 400, vec![Tag::parse(["a", &address, ""]).unwrap()]);
+            let citing = note_by(&reader, "see this", 500, vec![Tag::parse(["a", &address, "", "mention"]).unwrap()]);
+            for event in [article.clone(), comment.clone(), answer.clone(), reply.clone(), citing] {
+                relays[0].add_event(event).await.unwrap();
+            }
+
+            let thread = service.thread(Source::Relays, article.id, &Whereabouts::default()).await.unwrap();
+            assert_eq!(sorted(ids(&thread)), sorted(vec![article.id, comment.id, answer.id, reply.id]));
+            let answers = |id: EventId| thread.iter().find(|note| note.id == id).and_then(|note| note.reply_to);
+            let to_article = Some(ReplyTo { root: article.id, parent: article.id });
+            assert_eq!(answers(comment.id), to_article, "as the article is now");
+            assert_eq!(answers(reply.id), to_article);
+            assert_eq!(answers(answer.id).map(|reply| reply.parent), Some(comment.id));
+        });
+    }
+
     #[test]
     fn the_configs_relays_stand_down_once_the_account_says_where_it_writes() {
         // The config's relay counts as one on the open internet here: one
@@ -4646,7 +4883,7 @@ mod tests {
         assert_eq!(filter.until, Some(Timestamp::from_secs(1_000)));
         assert_eq!(
             filter.kinds.as_ref().map(|kinds| kinds.iter().copied().collect::<Vec<_>>()),
-            Some(vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost, Kind::Comment, Kind::Highlight])
+            Some(vec![Kind::TextNote, Kind::Repost, Kind::GenericRepost, Kind::Comment, Kind::Highlight, ARTICLE_KIND])
         );
         let named = filter.authors.as_ref().unwrap();
         assert!(authors.iter().all(|author| named.contains(author)) && named.len() == 2);

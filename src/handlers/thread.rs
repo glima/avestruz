@@ -25,9 +25,11 @@ use std::sync::Arc;
 use cosmic::prelude::*;
 use nostr_sdk::prelude::{EventId, PublicKey};
 
+use crate::fl;
 use crate::handlers::feed::fetch_error_text;
 use crate::handlers::navigation::scroll_list_to;
 use crate::messages::Message;
+use crate::nostr::article::ArticleLink;
 use crate::nostr::client::{FetchError, Source};
 use crate::nostr::models::Note;
 use crate::nostr::outbox::Whereabouts;
@@ -97,6 +99,31 @@ impl AppModel {
             })
         };
         Task::batch([opened, ask(Source::Store), ask(Source::Relays)])
+    }
+
+    /// A note names an article that was not at hand when its row was put
+    /// together, and the link that stands for it was pressed: look for
+    /// it where its address says it may be, and show it once it is found.
+    pub fn handle_open_article(&mut self, link: ArticleLink) -> Task<cosmic::Action<Message>> {
+        let Some(service) = self.nostr.clone() else {
+            return Task::none();
+        };
+        Task::perform(async move { service.article(link).await.map(|event| event.id) }, |found| {
+            cosmic::Action::App(Message::ArticleFound(found))
+        })
+    }
+
+    /// The article that was looked for was found, as the event `found`,
+    /// which the store has now: show it, as the note a thread is for. Or
+    /// it was not, which is said.
+    pub fn handle_article_found(&mut self, found: Option<EventId>) -> Task<cosmic::Action<Message>> {
+        match found {
+            Some(id) => self.handle_open_thread(id, Whereabouts::default()),
+            None => {
+                self.error_message = Some(fl!("article-not-found"));
+                Task::none()
+            }
+        }
     }
 
     /// The conversation around a thread's note came from the store or from

@@ -85,6 +85,7 @@
 //! [`crate::guide::relays`].
 
 pub mod account;
+pub mod article;
 pub mod beside_store;
 pub mod blossom;
 pub mod bookmarks;

@@ -783,6 +783,8 @@ impl AppModel {
 
             // Thread handlers
             Message::OpenThread(id, whereabouts) => self.handle_open_thread(id, whereabouts),
+            Message::OpenArticle(link) => self.handle_open_article(link),
+            Message::ArticleFound(found) => self.handle_article_found(found),
             Message::ThreadLoaded { focused, source, result, ranks } => self.handle_thread_loaded(focused, source, result, ranks),
             Message::ShowReply(id) => {
                 self.handle_show_reply(id);

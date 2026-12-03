@@ -759,6 +759,48 @@ fn line(line: &str, listed: bool, runs: &mut Runs) {
 /// code, the links it labels, and what stands apart from its text. Of a
 /// note that marks nothing, one run of text that is the note.
 pub fn runs(content: &str) -> Vec<Run> {
+    read(content, false)
+}
+
+/// As [`runs`], of what is Markdown proper (an article, NIP-23): a line
+/// break in a paragraph is a space there, and not the end of a line. One
+/// stays a line break after a line that ends in two spaces or in a `\`,
+/// which is how such a text asks for one, and on either side of a
+/// heading, a quote, an item of a list, and an empty line.
+pub fn runs_of_prose(content: &str) -> Vec<Run> {
+    read(content, true)
+}
+
+/// Whether `line` is a line of a paragraph: text, and none of what
+/// starts a line of its own.
+fn of_a_paragraph(line: &str) -> bool {
+    !line.trim().is_empty()
+        && heading(line).is_none()
+        && quoted(line).is_none()
+        && item(line).is_none()
+        && numbered(line).is_none()
+        && !is_rule(line)
+        && !underlines(line)
+        && fence(line, true).is_none()
+}
+
+/// Whether `line` is written as an item of a numbered list: a number, a
+/// `.` or a `)`, and a space.
+fn numbered(line: &str) -> Option<()> {
+    let said = line.trim_start_matches(' ');
+    let rest = said.trim_start_matches(|c: char| c.is_ascii_digit());
+    (rest.len() < said.len() && (rest.starts_with(". ") || rest.starts_with(") "))).then_some(())
+}
+
+/// Whether `line` asks for a line break after it: it ends in two spaces
+/// or in a `\`.
+fn breaks(line: &str) -> bool {
+    line.ends_with("  ") || line.ends_with('\\')
+}
+
+/// What `content` says, as runs. `prose`, its paragraphs are joined (see
+/// [`runs_of_prose`]).
+fn read(content: &str, prose: bool) -> Vec<Run> {
     let lines: Vec<&str> = content.split('\n').collect();
     let unbroken = |at: usize| lines.get(at).map(|line| line.strip_suffix('\r').unwrap_or(line));
     let mut runs = Runs::default();
@@ -804,7 +846,10 @@ pub fn runs(content: &str) -> Vec<Run> {
             continue;
         }
         if after_text {
-            runs.text("\n", Style::default());
+            // In prose, a line of a paragraph goes on from the one before.
+            let before = at.checked_sub(1).and_then(unbroken).unwrap_or_default();
+            let joined = prose && of_a_paragraph(before) && of_a_paragraph(said) && !breaks(before);
+            runs.text(if joined { " " } else { "\n" }, Style::default());
         }
         after_text = true;
         // A line of text with `===` under it is a heading.
@@ -817,7 +862,10 @@ pub fn runs(content: &str) -> Vec<Run> {
         // An item of a list has another on the line before it or after.
         let is_item = |at: Option<usize>| at.and_then(unbroken).is_some_and(|line| item(line).is_some());
         let listed = is_item(at.checked_sub(1)) || is_item(Some(at + 1));
-        line(lines.get(at).copied().unwrap_or_default(), listed, &mut runs);
+        let written = lines.get(at).copied().unwrap_or_default();
+        // What asked for a line break is no part of what the line says.
+        let written = if prose && breaks(said) { said.trim_end_matches('\\').trim_end() } else { written };
+        line(written, listed, &mut runs);
         at += 1;
     }
     runs.0
@@ -825,7 +873,7 @@ pub fn runs(content: &str) -> Vec<Run> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Align, Block, Run, Style, Table, runs};
+    use super::{Align, Block, Run, Style, Table, runs, runs_of_prose};
 
     const PLAIN: Style = Style { bold: false, italic: false, strike: false, code: false, quiet: false, heading: 0 };
     const BOLD: Style = Style { bold: true, ..PLAIN };
@@ -1185,5 +1233,33 @@ mod tests {
             })
             .collect();
         assert!(said.contains("deep") && said.contains('*'), "{said}");
+    }
+
+    #[test]
+    fn the_lines_of_a_paragraph_are_joined_in_prose() {
+        let written = "One line\nand the next.\n\nAnother paragraph\nof two lines.";
+        assert_eq!(runs_of_prose(written), [text("One line and the next.\n\nAnother paragraph of two lines.", PLAIN)]);
+        // A note is as it was written.
+        assert_eq!(runs(written), [text(written, PLAIN)]);
+    }
+
+    #[test]
+    fn prose_breaks_a_line_where_it_asks_to() {
+        assert_eq!(
+            runs_of_prose("Roses are red  \nviolets are blue\\\nand so on"),
+            [text("Roses are red\nviolets are blue\nand so on", PLAIN)]
+        );
+    }
+
+    #[test]
+    fn what_starts_a_line_of_its_own_is_not_joined_in_prose() {
+        let said: String = runs_of_prose("Shopping\n- eggs\n- milk\n1. first\n2. second\nand then\n# Next\nmore")
+            .into_iter()
+            .map(|run| match run {
+                Run::Text { text, .. } => text,
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(said, "Shopping\n\u{2022} eggs\n\u{2022} milk\n1. first\n2. second\nand then\nNext\nmore");
     }
 }

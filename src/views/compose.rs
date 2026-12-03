@@ -67,8 +67,12 @@ const QUOTE_MAX_CHARS: usize = 140;
 const QUOTE_AVATAR_SIZE: f32 = 24.0;
 
 /// What a note says as one line of plain text: links by their label, people
-/// by name, and line breaks as spaces.
+/// by name, and line breaks as spaces. Of an article, its title.
 fn plain_text(note: &Note, profiles: &HashMap<PublicKey, Profile>) -> String {
+    // An article is stood for by what it is called.
+    if let Some(title) = note.title() {
+        return title.to_string();
+    }
     let text: String = note
         .content
         .segments
@@ -395,6 +399,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            article: None,
         };
         let profiles = HashMap::from([(friend, Profile { name: Some("fiatjaf".into()), ..Profile::default() })]);
 

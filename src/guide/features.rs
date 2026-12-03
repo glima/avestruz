@@ -643,6 +643,37 @@
 //!
 //! Where: [`crate::nostr::content::parse_highlight`].
 //!
+//! # Articles
+//!
+//! a piece of long-form writing (NIP-23, kind 30023) by one of the people
+//! followed is listed with their notes, in the feed and on their profile,
+//! as a card: its picture at the left end, and beside it how long it
+//! takes to read, its title, and the first lines of what sums it up. The
+//! card is the one a linked page is previewed with, and as tall whatever
+//! the article says of itself, so its row is as tall as it was taken to
+//! be. An article a note names by its address (`nostr:naddr1…`) shows
+//! under the note as the same card, with who wrote it, found as a quoted
+//! note is; one that was not found is a link, which looks for it again
+//! when it is clicked.
+//!
+//! A click on the card opens the article, as the note a thread is for:
+//! its title, how long it takes to read and when it was last changed,
+//! what sums it up, its picture as a strip across, all it says, and its
+//! topics. What it says is read as Markdown proper: a line break in a
+//! paragraph is a space, as it is not in a note, and its pictures stand
+//! where they are linked. Under it are its comments (NIP-22) and the
+//! notes that answer it, found by its address as well as by its id: an
+//! article is written again under the same address when it is changed,
+//! and what answered an older version answers the one shown.
+//!
+//! It can be answered (with a comment), reposted, quoted, reacted to and
+//! zapped as a note can; a quote and a share link name it by its address.
+//! Articles are not written here, and one that was changed is the
+//! version the event store has until its author's notes are listed again.
+//!
+//! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article),
+//! [`crate::nostr::content::parse_article`].
+//!
 //! # Quoted notes
 //!
 //! a note another note names (NIP-18, NIP-21) shows

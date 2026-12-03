@@ -44,6 +44,7 @@ use crate::handlers::media::Pasted;
 use crate::images::{ImageRequest, LoadedImage};
 use crate::media::MediaError;
 use crate::nostr::account::{Account, SignError, SignInError};
+use crate::nostr::article::ArticleLink;
 use crate::nostr::blossom::{Attachment, UploadError};
 use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::client::{FetchError, FollowError, ListError, NostrService, Notified, PublishError, RelayUse, Source};
@@ -223,6 +224,10 @@ pub enum Message {
     /// Show the thread of this note, which may be where the second says
     /// if it is not at hand
     OpenThread(EventId, Whereabouts),
+    /// Look for the article at this address, which a note names and which was not at hand, and show it
+    OpenArticle(ArticleLink),
+    /// The article that was looked for is this event, or is nowhere to be found
+    ArticleFound(Option<EventId>),
     /// The conversation around a thread's note, as far as one source knows it, and what the account's provider of trust
     /// scores says of those who wrote in it
     ThreadLoaded { focused: EventId, source: Source, result: Result<Vec<Note>, FetchError>, ranks: Ranks },

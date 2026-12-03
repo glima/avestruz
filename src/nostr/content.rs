@@ -25,6 +25,7 @@
 use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBech32, Token, Url};
 
 use crate::http;
+use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
 use crate::nostr::markdown::{self, Block, Run, Style};
 use crate::nostr::outbox::Whereabouts;
 use crate::youtube;
@@ -48,6 +49,10 @@ const MAX_NOTE_VIDEOS: usize = 4;
 
 /// How many of the notes a note quotes are shown under it.
 pub const MAX_NOTE_QUOTES: usize = 3;
+
+/// How many of an article's pictures are shown where they are linked:
+/// each is fetched when the article is opened.
+const MAX_ARTICLE_IMAGES: usize = 40;
 
 /// How many notes deep quoting is shown: a note in a note in the note of a
 /// row, and no further. A note quoted deeper than that shows as a link:
@@ -93,9 +98,13 @@ pub enum Segment {
     Mention(PublicKey),
     /// A hashtag, without its `#`.
     Hashtag(String),
-    /// An article or another addressable event (`naddr1…`), as the short
-    /// form of its address. Not something this client opens yet.
+    /// An addressable event that is no article (`naddr1…`), as the short
+    /// form of its address. Not something this client opens.
     Reference(String),
+    /// A picture that stands where it was linked, between what is before
+    /// it and what is after: one of an article's (see [`parse_article`]).
+    /// A note's are set aside, and show under its text.
+    Picture(NoteImage),
     /// What stands apart from the text, between what is before it and
     /// what is after: lines of code, a rule, a table, whose cells are
     /// pieces like these (see [`markdown`]).
@@ -112,7 +121,7 @@ impl Segment {
             Self::Mention(person) => named(person),
             Self::Hashtag(tag) => format!("#{tag}"),
             Self::Block(Block::Code(code)) => format!(" {code} "),
-            Self::Block(Block::Rule) => " ".to_string(),
+            Self::Block(Block::Rule) | Self::Picture(_) => " ".to_string(),
             Self::Block(Block::Table(table)) => {
                 let cells =
                     table.rows.iter().flatten().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
@@ -233,6 +242,9 @@ pub struct Content {
     /// The notes it quotes, in the order they were named, each once. Their
     /// addresses are not in `segments` either.
     pub quotes: Vec<Quote>,
+    /// The articles it names by their addresses (`nostr:naddr1…`),
+    /// likewise.
+    pub articles: Vec<ArticleLink>,
     /// How many characters each line of the shown text has, links and
     /// mentions counted as shown. What a row's height is estimated from
     /// before it has been laid out.
@@ -374,6 +386,8 @@ enum Named {
     Inline(Segment),
     /// Another note, which shows under the text.
     Quote(Quote),
+    /// An article, which shows under the text as well.
+    Article(ArticleLink),
 }
 
 /// What the `nostr:` URI `uri` stands for.
@@ -383,9 +397,18 @@ fn named(uri: Nip21) -> Named {
         Nip21::Profile(profile) => Named::Inline(Segment::Mention(profile.public_key)),
         Nip21::EventId(id) => Named::Quote(quote(id, None, None)),
         Nip21::Event(event) => Named::Quote(quote(event.event_id, event.author, event.relays.into_iter().next())),
-        Nip21::Coordinate(coordinate) => Named::Inline(Segment::Reference(
-            coordinate.to_bech32().map_or_else(|_| "naddr1\u{2026}".to_string(), |naddr| short_reference(&naddr)),
-        )),
+        Nip21::Coordinate(coordinate) => {
+            let label = coordinate.to_bech32().map_or_else(|_| "naddr1\u{2026}".to_string(), |naddr| short_reference(&naddr));
+            if coordinate.kind != ARTICLE_KIND {
+                return Named::Inline(Segment::Reference(label));
+            }
+            Named::Article(ArticleLink {
+                author: coordinate.public_key,
+                identifier: coordinate.identifier.clone(),
+                relay: coordinate.relays.into_iter().next(),
+                label,
+            })
+        }
     }
 }
 
@@ -401,6 +424,12 @@ struct Builder<'a> {
     /// Something was just set aside. The blank space after it closes the
     /// gap it left, rather than adding to the blank space before it.
     gap: bool,
+    /// It is an article that is read (see [`parse_article`]): its
+    /// pictures stand where they are, and no page it links to is
+    /// previewed.
+    prose: bool,
+    /// A cell of a table is being read: nothing stands apart in one.
+    in_cell: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -411,6 +440,8 @@ impl<'a> Builder<'a> {
             room: max_chars,
             full: false,
             gap: false,
+            prose: false,
+            in_cell: false,
         }
     }
 
@@ -420,7 +451,7 @@ impl<'a> Builder<'a> {
     fn repeats(&self, space: char) -> bool {
         match self.content.segments.last() {
             Some(Segment::Text(before) | Segment::Styled { text: before, .. }) => before.ends_with(space),
-            Some(Segment::Block(_)) | None => true,
+            Some(Segment::Block(_) | Segment::Picture(_)) | None => true,
             Some(_) => false,
         }
     }
@@ -431,11 +462,18 @@ impl<'a> Builder<'a> {
     }
 
     /// Set an image aside. Images take none of the room text does, so a
-    /// picture at the end of a long note is still shown.
+    /// picture at the end of a long note is still shown. One of an
+    /// article's stands where it is, unless that is in a table.
     fn image(&mut self, url: &Url) {
-        if self.content.images.len() < MAX_NOTE_IMAGES {
-            let size = self.said_of(url).and_then(|said| said.size);
-            self.content.images.push(NoteImage { url: url.to_string(), label: link_label(url), size });
+        let size = self.said_of(url).and_then(|said| said.size);
+        let image = NoteImage { url: url.to_string(), label: link_label(url), size };
+        if self.prose && !self.in_cell {
+            let shown = self.content.segments.iter().filter(|segment| matches!(segment, Segment::Picture(_))).count();
+            if shown < MAX_ARTICLE_IMAGES {
+                self.stand_apart(Segment::Picture(image));
+            }
+        } else if self.content.images.len() < MAX_NOTE_IMAGES {
+            self.content.images.push(image);
         }
     }
 
@@ -468,6 +506,14 @@ impl<'a> Builder<'a> {
     fn quote(&mut self, quote: Quote) {
         if !self.content.quotes.iter().any(|known| known.id == quote.id) {
             self.content.quotes.push(quote);
+        }
+    }
+
+    /// Set an article aside, as a quoted note is.
+    fn article(&mut self, article: ArticleLink) {
+        let same = |known: &ArticleLink| known.author == article.author && known.identifier == article.identifier;
+        if !self.content.articles.iter().any(same) {
+            self.content.articles.push(article);
         }
     }
 
@@ -515,7 +561,7 @@ impl<'a> Builder<'a> {
             last.truncate(last.trim_end().len());
         }
         // Under a block, it is a line of its own.
-        if matches!(self.content.segments.last(), Some(Segment::Block(_))) {
+        if matches!(self.content.segments.last(), Some(Segment::Block(_) | Segment::Picture(_))) {
             self.count(1);
         }
         self.append("\u{2026}", Style::default());
@@ -550,13 +596,13 @@ impl<'a> Builder<'a> {
                 .sum()
         };
         match block {
-            Block::Rule if !self.full => self.stand_apart(Block::Rule),
+            Block::Rule if !self.full => self.stand_apart(Segment::Block(Block::Rule)),
             Block::Code(code) if !self.full => {
                 let wanted = code.chars().count();
                 let fits: String = code.chars().take(self.room).collect();
                 let fits = fits.trim_end();
                 if !fits.is_empty() {
-                    self.stand_apart(Block::Code(fits.to_string()));
+                    self.stand_apart(Segment::Block(Block::Code(fits.to_string())));
                 }
                 if wanted > self.room {
                     self.cut();
@@ -577,7 +623,7 @@ impl<'a> Builder<'a> {
                 let block = Block::Table(table).map(|cell| self.cell(cell));
                 self.room = room.saturating_sub(usize::MAX - self.room);
                 if fits {
-                    self.stand_apart(block);
+                    self.stand_apart(Segment::Block(block));
                 }
             }
         }
@@ -589,9 +635,11 @@ impl<'a> Builder<'a> {
         let text = std::mem::take(&mut self.content.segments);
         let lines = std::mem::replace(&mut self.content.line_chars, vec![0]);
         self.gap = false;
+        let was_in_cell = std::mem::replace(&mut self.in_cell, true);
         for run in runs {
             self.run(run);
         }
+        self.in_cell = was_in_cell;
         self.gap = false;
         self.content.line_chars = lines;
         let mut cell = std::mem::replace(&mut self.content.segments, text);
@@ -605,10 +653,10 @@ impl<'a> Builder<'a> {
         cell
     }
 
-    /// Set `block` down after the text so far, which ends where it
-    /// starts: the blank space before it is left out, and what follows it
-    /// starts a line of its own.
-    fn stand_apart(&mut self, block: Block<Vec<Segment>>) {
+    /// Set `apart`, which stands apart from the text, down after the text
+    /// so far, which ends where it starts: the blank space before it is
+    /// left out, and what follows it starts a line of its own.
+    fn stand_apart(&mut self, apart: Segment) {
         while let Some(Segment::Text(last) | Segment::Styled { text: last, .. }) = self.content.segments.last_mut() {
             last.truncate(last.trim_end().len());
             if !last.is_empty() {
@@ -619,7 +667,7 @@ impl<'a> Builder<'a> {
         while self.content.line_chars.len() > 1 && self.content.line_chars.last() == Some(&0) {
             self.content.line_chars.pop();
         }
-        self.content.segments.push(Segment::Block(block));
+        self.content.segments.push(apart);
         if self.content.line_chars.last().is_some_and(|chars| *chars > 0) {
             self.content.line_chars.push(0);
         }
@@ -668,6 +716,10 @@ impl<'a> Builder<'a> {
                         self.quote(quote);
                         self.gap = true;
                     }
+                    Named::Article(article) => {
+                        self.article(article);
+                        self.gap = true;
+                    }
                     // Past the cut, only what is set aside is still looked
                     // for: images, videos, quoted notes, and the page to
                     // preview.
@@ -705,7 +757,7 @@ impl<'a> Builder<'a> {
         let video = sound || is_video(&url, self.said_of(&url));
         // The last page linked to is the one previewed, wherever in the
         // note it is.
-        if !video && may_be_page(&url) {
+        if !video && !self.prose && may_be_page(&url) {
             self.content.preview = Some(url.to_string());
         }
         // The first link is the first of all of the note, past where its
@@ -759,6 +811,21 @@ pub fn parse_attached(content: &str, max_chars: usize, attached: &[Attachment]) 
         cut.whole = Some(Whole { segments: whole.segments, line_chars: whole.line_chars });
     }
     cut
+}
+
+/// What an article (NIP-23) says, all of it: `body` read as Markdown
+/// proper, in which a line break in a paragraph is a space (see
+/// [`markdown::runs_of_prose`]). Its pictures stand where they are
+/// linked, between the paragraphs, and not under the text as a note's
+/// do; and no page it links to is previewed under it: an article links
+/// to many, and none of them is what it is about.
+pub fn parse_article(body: &str, attached: &[Attachment]) -> Content {
+    let mut builder = Builder::new(usize::MAX, attached);
+    builder.prose = true;
+    for run in markdown::runs_of_prose(body.trim()) {
+        builder.run(run);
+    }
+    builder.finish()
 }
 
 /// What a highlight (NIP-84) shows: `passage` is what it marks, and
@@ -904,11 +971,13 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attachment, Content, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, imeta, parse,
-        parse_attached, parse_highlight,
+        Attachment, Content, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, imeta, link_label,
+        parse, parse_article, parse_attached, parse_highlight,
     };
     use crate::nostr::markdown::{Block, Style};
-    use nostr_sdk::prelude::{EventId, Keys, Nip19Event, Nip19Profile, RelayUrl, ToBech32};
+    use nostr_sdk::prelude::{
+        Coordinate, EventId, Keys, Kind, Nip19Coordinate, Nip19Event, Nip19Profile, RelayUrl, ToBech32, Url,
+    };
 
     fn text(text: &str) -> Segment {
         Segment::Text(text.to_string())
@@ -1635,5 +1704,57 @@ mod tests {
         assert!(
             highlight("a line", &[&[], &["e"], &["e", "not an id"], &["a", "30023"], &["r"], &["comment"]]).highlight.is_some()
         );
+    }
+
+    #[test]
+    fn an_article_a_note_names_is_set_aside_and_another_address_is_not() {
+        let author = Keys::generate().public_key();
+        let relay = RelayUrl::parse("wss://relay.example.com").unwrap();
+        let naddr = |kind: Kind, relays: Vec<RelayUrl>| {
+            Nip19Coordinate::new(Coordinate::new(kind, author).identifier("on-birds"), relays).to_bech32().unwrap()
+        };
+        let article = naddr(Kind::LongFormTextNote, vec![relay.clone()]);
+        let content = parse(&format!("read this nostr:{article} and again nostr:{article}"), 10_000);
+        // Once, with where its address says it is; and its place in the
+        // text is closed.
+        assert_eq!(content.articles.len(), 1);
+        let named = &content.articles[0];
+        assert_eq!((named.author, named.identifier.as_str(), named.relay.as_ref()), (author, "on-birds", Some(&relay)));
+        assert!(named.label.starts_with("naddr1") && named.label.ends_with('\u{2026}'));
+        assert_eq!(content.segments, [Segment::Text("read this and again".to_string())]);
+
+        // What is no article stands in the text, as the short form of
+        // its address.
+        let list = naddr(Kind::Custom(30_000), Vec::new());
+        let content = parse(&format!("a list nostr:{list}"), 10_000);
+        assert!(content.articles.is_empty());
+        assert!(matches!(content.segments.last(), Some(Segment::Reference(label)) if label.starts_with("naddr1")));
+    }
+
+    #[test]
+    fn an_article_is_read_as_prose_with_its_pictures_where_they_are() {
+        let body = "A paragraph on\ntwo lines.\n\n![a bird](https://example.com/bird.png)\n\nAnd more, \
+            see https://example.com/a/page for it.\n\n| Bird |\n|---|\n| ![one](https://example.com/in-a-table.png) |";
+        let article = parse_article(body, &[]);
+        let picture = |url: &str| NoteImage { url: url.to_string(), label: link_label(&Url::parse(url).unwrap()), size: None };
+        assert_eq!(article.segments.first(), Some(&Segment::Text("A paragraph on two lines.".to_string())));
+        assert_eq!(article.segments.get(1), Some(&Segment::Picture(picture("https://example.com/bird.png"))));
+        assert!(
+            matches!(article.segments.get(2), Some(Segment::Text(text)) if text == "And more, see "),
+            "{:?}",
+            article.segments
+        );
+        // One in a table is under the text: nothing stands apart in a cell.
+        assert_eq!(article.images, [picture("https://example.com/in-a-table.png")]);
+        // Nothing it links to is previewed under it, and none of it is cut.
+        assert_eq!(article.preview, None);
+        assert_eq!(article.whole, None);
+
+        // A note with the same text is a note: its lines as written, its
+        // picture under it, the page it links to previewed.
+        let note = parse(body, 10_000);
+        assert_eq!(note.segments.first(), Some(&Segment::Text("A paragraph on\ntwo lines.\n\nAnd more, see ".to_string())));
+        assert_eq!(note.images.len(), 2);
+        assert_eq!(note.preview.as_deref(), Some("https://example.com/a/page"));
     }
 }
