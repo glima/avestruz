@@ -840,6 +840,11 @@
 //! came: a list of them scrolls at the screen's pace, and they take a
 //! fraction of the memory.
 //! A click on a picture opens the note, as a click on its text does.
+//! A picture that can't be had shows as the link it came as. Where that
+//! is because nobody answered for it (no network, a server that failed),
+//! it is asked for again when the popup next opens or Refresh is
+//! pressed; where the answer was no, or what came is no picture, it is
+//! not asked for again.
 //!
 //! Where: [`crate::nostr::content`], [`crate::views::components::note_row`](mod@crate::views::components::note_row), [`crate::views::components::picture`].
 //!

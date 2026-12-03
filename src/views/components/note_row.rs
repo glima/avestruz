@@ -1446,6 +1446,7 @@ mod tests {
         fold_height, note_being_written, note_row, opening_thread, relay_name, seen_on_width,
     };
     use crate::emoji::Group;
+    use crate::http::Unfetched;
     use crate::images::{ImageRequest, ImageShape, ImageStore, LoadedImage};
     use crate::messages::Message;
     use crate::nostr::bookmarks::Bookmarks;
@@ -2044,7 +2045,7 @@ mod tests {
             Ok(LoadedImage { handle: Handle::from_rgba(160, 90, vec![0; 160 * 90 * 4]), width: 160, height: 90 }),
         );
         failed.begin(&request);
-        failed.finish(request, Err("404".into()));
+        failed.finish(request, Err(Unfetched::for_good("404")));
         assert_eq!(height(&arrived, &previews), waiting);
         assert_eq!(height(&failed, &previews), waiting);
     }
@@ -2312,7 +2313,7 @@ mod tests {
         let mut only_small = images_with(small, (320, 180));
         let gone = ImageRequest { url: large.clone(), shape: ImageShape::Original };
         only_small.begin(&gone);
-        only_small.finish(gone, Err("404".into()));
+        only_small.finish(gone, Err(Unfetched::for_good("404")));
         assert_eq!(height(&only_small, &titled, &Videos::default()), unknown);
 
         // On its way, while what there is to play of it is looked for;
@@ -3112,7 +3113,7 @@ mod tests {
         let mut images = no_images();
         let request = ImageRequest { url: url.to_string(), shape: ImageShape::Original };
         images.begin(&request);
-        images.finish(request, Err("404".into()));
+        images.finish(request, Err(Unfetched::for_good("404")));
 
         let failed = measured_height_with(&with_picture, &images, SIZE, WIDTH);
         assert!(failed < measured_height(&note("a cat")) + 40.0, "one line of link, not a picture's room: {failed}");

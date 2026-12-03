@@ -28,11 +28,54 @@ pub fn client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// Why something could not be fetched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfetched {
+    /// What went wrong, for the journal.
+    pub reason: String,
+    /// Whether it may be there for the asking later: nobody answered, or
+    /// whoever did could not just then. Not where the answer was no, or
+    /// was more than is kept, or the address is none that is fetched.
+    pub passing: bool,
+}
+
+impl Unfetched {
+    /// What was there is of no use, and will be none the next time: too
+    /// much of it, or not what it was asked for as.
+    pub fn for_good(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into(), passing: false }
+    }
+}
+
+/// Whether a server that answers `status` may answer otherwise later: it
+/// failed (5xx), or it asks to be asked again (408, 425, 429). Any other
+/// refusal is its answer.
+fn status_passes(status: reqwest::StatusCode) -> bool {
+    status.is_server_error() || matches!(status.as_u16(), 408 | 425 | 429)
+}
+
+/// Why `error` kept something from being fetched, and whether that may
+/// pass: an address that is not fetched, or a chain of redirects without
+/// end, will be the same the next time; a server that was not reached,
+/// or an answer that broke off, may not be.
+fn unfetched(error: &reqwest::Error) -> Unfetched {
+    let passing = match error.status() {
+        Some(status) => status_passes(status),
+        None => !error.is_builder() && !error.is_redirect(),
+    };
+    Unfetched { reason: error.to_string(), passing }
+}
+
 /// What is at `url`, if it answers with success and is no more than
 /// `max_bytes` long.
 pub async fn get(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let response = http.get(url).send().await.map_err(|e| e.to_string())?;
-    read(response, max_bytes).await
+    get_or_why(http, url, max_bytes).await.map_err(|why| why.reason)
+}
+
+/// As [`get`], saying of what could not be fetched whether that may pass.
+pub async fn get_or_why(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<Vec<u8>, Unfetched> {
+    let response = http.get(url).send().await.map_err(|e| unfetched(&e))?;
+    read_or_why(response, max_bytes).await
 }
 
 /// As [`get`], of an address that has to answer for itself: what came from
@@ -48,17 +91,22 @@ pub async fn get_in_place(http: &reqwest::Client, url: &str, max_bytes: usize) -
 /// What `response` carries, if it is a success and no more than `max_bytes`
 /// long.
 async fn read(response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut response = response.error_for_status().map_err(|e| e.to_string())?;
+    read_or_why(response, max_bytes).await.map_err(|why| why.reason)
+}
+
+/// As [`read`], saying of what could not be read whether that may pass.
+async fn read_or_why(response: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, Unfetched> {
+    let mut response = response.error_for_status().map_err(|e| unfetched(&e))?;
     if response.content_length().is_some_and(|length| length > max_bytes as u64) {
-        return Err(format!("larger than {max_bytes} bytes"));
+        return Err(Unfetched::for_good(format!("larger than {max_bytes} bytes")));
     }
 
     // A server may not say how much it will send, or may say less than it
     // does: count what arrives.
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+    while let Some(chunk) = response.chunk().await.map_err(|e| unfetched(&e))? {
         if bytes.len() + chunk.len() > max_bytes {
-            return Err(format!("larger than {max_bytes} bytes"));
+            return Err(Unfetched::for_good(format!("larger than {max_bytes} bytes")));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -162,7 +210,33 @@ pub async fn get_page_head(http: &reqwest::Client, url: &str, max_bytes: usize) 
 
 #[cfg(test)]
 mod tests {
-    use super::{head_end, is_audio, is_html, is_video};
+    use super::{client, get_or_why, head_end, is_audio, is_html, is_video, status_passes};
+    use reqwest::StatusCode;
+
+    #[test]
+    fn what_nobody_answered_for_may_be_there_later_and_what_is_not_fetched_will_not() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let http = client();
+            // Nothing listens there: nobody answered.
+            let unreached = get_or_why(&http, "https://127.0.0.1:9/picture.jpg", 1_000).await.unwrap_err();
+            assert!(unreached.passing, "{}", unreached.reason);
+            // Not `https`: not fetched, now or later.
+            let refused = get_or_why(&http, "http://127.0.0.1:9/picture.jpg", 1_000).await.unwrap_err();
+            assert!(!refused.passing, "{}", refused.reason);
+        });
+    }
+
+    #[test]
+    fn a_server_that_failed_may_answer_later_and_one_that_said_no_has_answered() {
+        for failed in [500, 502, 503, 504, 408, 425, 429] {
+            assert!(status_passes(StatusCode::from_u16(failed).unwrap()), "{failed}");
+        }
+        for said_no in [400, 401, 403, 404, 410, 451] {
+            assert!(!status_passes(StatusCode::from_u16(said_no).unwrap()), "{said_no}");
+        }
+    }
 
     #[test]
     fn a_web_page_is_what_the_server_calls_one() {

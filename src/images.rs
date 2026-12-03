@@ -62,18 +62,23 @@
 //! | All pictures, as kept | 256 MiB | [`DEFAULT_BUDGET_BYTES`] |
 //! | Fetches at once | 8 | [`MAX_IN_FLIGHT`] |
 //!
-//! A picture that failed is remembered as failed for the run, and is not
-//! asked for again.
+//! A picture that failed is remembered as failed, and is not asked for
+//! again: dead links are ordinary, and so are files that are no picture.
+//! One that failed in a way that may pass (nobody answered, or a server
+//! that could not just then: see [`Unfetched`]) is asked for again when
+//! its reader takes a new look: the popup opens, or Refresh is pressed
+//! (see [`ImageStore::try_again`]). Not by itself, on a timer: a row
+//! whose picture turns up is a row that grows, under whoever is reading.
 
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Cursor;
 
 use cosmic::widget::image::Handle;
 use tokio::sync::mpsc;
 
-use crate::http;
+use crate::http::{self, Unfetched};
 use crate::requests::Requests;
 use crate::views::components::{LIST_MAX_WIDTH, POPUP_MAX_WIDTH};
 
@@ -314,10 +319,14 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
 
 /// Fetch and decode the picture `request` asks for, for a screen of `scale`
 /// pixels to the point.
-pub async fn fetch(http: reqwest::Client, request: ImageRequest, scale: f32) -> Result<LoadedImage, String> {
+///
+/// What could not be fetched may be there later; what was fetched and is
+/// no picture that can be shown will not be one then either.
+pub async fn fetch(http: reqwest::Client, request: ImageRequest, scale: f32) -> Result<LoadedImage, Unfetched> {
     let ImageRequest { url, shape } = request;
-    let bytes = http::get(&http, &url, MAX_DOWNLOAD_BYTES).await?;
-    tokio::task::spawn_blocking(move || decode(&bytes, shape, MAX_DECODED_BYTES, scale)).await.map_err(|e| e.to_string())?
+    let bytes = http::get_or_why(&http, &url, MAX_DOWNLOAD_BYTES).await?;
+    let decoded = tokio::task::spawn_blocking(move || decode(&bytes, shape, MAX_DECODED_BYTES, scale)).await;
+    decoded.map_err(|e| e.to_string()).and_then(|decoded| decoded).map_err(Unfetched::for_good)
 }
 
 /// `picture` as a PNG, written quickly rather than small: it is on its
@@ -388,7 +397,9 @@ struct Entry {
 /// The pictures loaded so far, by address and form. See the [module docs](self).
 pub struct ImageStore {
     loaded: HashMap<ImageRequest, Entry>,
-    failed: HashSet<ImageRequest>,
+    /// Those that could not be had, and whether that may pass (see
+    /// [`Unfetched::passing`]).
+    failed: HashMap<ImageRequest, bool>,
     /// The asking for those that are neither.
     requests: Requests<ImageRequest>,
     /// Ticks each time a picture is shown.
@@ -403,7 +414,7 @@ impl ImageStore {
     /// receiving end of its requests.
     pub fn new(budget: usize) -> (Self, mpsc::Receiver<ImageRequest>) {
         let (requests, receiver) = Requests::new(REQUEST_QUEUE, MAX_IN_FLIGHT);
-        let store = Self { loaded: HashMap::new(), failed: HashSet::new(), requests, clock: Cell::new(0), bytes: 0, budget };
+        let store = Self { loaded: HashMap::new(), failed: HashMap::new(), requests, clock: Cell::new(0), bytes: 0, budget };
         (store, receiver)
     }
 
@@ -417,7 +428,7 @@ impl ImageStore {
             entry.shown.set(now);
             return ImageState::Ready(&entry.image);
         }
-        if self.failed.contains(&request) {
+        if self.failed.contains_key(&request) {
             return ImageState::Failed;
         }
         self.requests.ask(&request);
@@ -429,14 +440,14 @@ impl ImageStore {
     /// while [`MAX_IN_FLIGHT`] others are. A request turned away for that
     /// last reason is simply asked again by the next view that needs it.
     pub fn begin(&mut self, request: &ImageRequest) -> bool {
-        let wanted = !self.loaded.contains_key(request) && !self.failed.contains(request);
+        let wanted = !self.loaded.contains_key(request) && !self.failed.contains_key(request);
         self.requests.begin(request, wanted)
     }
 
     /// The load `request` started ended. A picture is kept, dropping the
     /// ones least recently shown if the budget is exceeded; a failure is
     /// remembered.
-    pub fn finish(&mut self, request: ImageRequest, result: Result<LoadedImage, String>) {
+    pub fn finish(&mut self, request: ImageRequest, result: Result<LoadedImage, Unfetched>) {
         self.requests.end(&request);
         match result {
             Ok(image) => {
@@ -448,10 +459,20 @@ impl ImageStore {
                 }
                 self.evict(&request);
             }
-            Err(_) => {
-                self.failed.insert(request);
+            Err(why) => {
+                self.failed.insert(request, why.passing);
             }
         }
+    }
+
+    /// Have the pictures that failed in a way that may pass asked for
+    /// again, by the next view that needs them. Returns how many there
+    /// were. For when their reader takes a new look, and not otherwise:
+    /// a picture that turns up makes its row taller.
+    pub fn try_again(&mut self) -> usize {
+        let before = self.failed.len();
+        self.failed.retain(|_, passing| !*passing);
+        before - self.failed.len()
     }
 
     /// Drop the pictures least recently shown until the budget is met,
@@ -480,6 +501,7 @@ mod tests {
         ImageRequest, ImageShape, ImageState, ImageStore, LARGEST_AVATAR, LoadedImage, MAX_IN_FLIGHT, STRIP_ASPECT,
         THUMBNAIL_ASPECT, as_png, circle, decode, middle, shown_as_png, sized,
     };
+    use crate::http::Unfetched;
     use crate::views::components::LIST_MAX_WIDTH;
     use cosmic::widget::image::Handle;
 
@@ -551,11 +573,37 @@ mod tests {
     fn a_picture_that_failed_is_not_tried_again() {
         let (mut store, mut requests) = ImageStore::new(1_000);
         assert!(store.begin(&original("https://broken")));
-        store.finish(original("https://broken"), Err("404".into()));
+        store.finish(original("https://broken"), Err(Unfetched::for_good("404")));
 
         assert!(matches!(store.get("https://broken", ImageShape::Original), ImageState::Failed));
         assert!(requests.try_recv().is_err());
         assert!(!store.begin(&original("https://broken")));
+        // Not when its reader takes a new look either: the answer was no.
+        assert_eq!(store.try_again(), 0);
+        assert!(matches!(store.get("https://broken", ImageShape::Original), ImageState::Failed));
+    }
+
+    #[test]
+    fn a_picture_nobody_answered_for_is_asked_for_again_at_a_new_look() {
+        let (mut store, mut requests) = ImageStore::new(1_000);
+        let unreached = || Err(Unfetched { reason: "timed out".into(), passing: true });
+        assert!(store.begin(&original("https://slow")));
+        store.finish(original("https://slow"), unreached());
+
+        // Until then it is a picture that failed, and stays one: nothing
+        // changes under whoever is reading.
+        assert!(matches!(store.get("https://slow", ImageShape::Original), ImageState::Failed));
+        assert!(requests.try_recv().is_err());
+        assert!(!store.begin(&original("https://slow")));
+
+        // A new look: the next view that needs it asks, and it is fetched.
+        assert_eq!(store.try_again(), 1);
+        assert!(is_loading(&store, "https://slow"));
+        assert_eq!(requests.try_recv().ok(), Some(original("https://slow")));
+        assert!(store.begin(&original("https://slow")));
+        store.finish(original("https://slow"), Ok(picture(10)));
+        assert!(is_ready(&store, "https://slow"));
+        assert_eq!(store.try_again(), 0);
     }
 
     #[test]

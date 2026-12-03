@@ -41,6 +41,7 @@ use nostr_sdk::prelude::{Event, EventId, PublicKey, RelayUrl, Tag, Url};
 use crate::config::{Config, LogLevel};
 use crate::emoji::Group;
 use crate::handlers::media::Pasted;
+use crate::http::Unfetched;
 use crate::images::{ImageRequest, LoadedImage};
 use crate::media::MediaError;
 use crate::nostr::account::{Account, SignError, SignInError};
@@ -479,7 +480,7 @@ pub enum Message {
     /// A picture was clicked with the right button: put the picture at this address on the clipboard
     CopyPicture(String),
     /// The picture arrived, or why it didn't
-    ImageLoaded(ImageRequest, Result<LoadedImage, String>),
+    ImageLoaded(ImageRequest, Result<LoadedImage, Unfetched>),
 
     // Link previews
     /// A view needs what the web page at this address says of itself

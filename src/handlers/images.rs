@@ -40,6 +40,7 @@ use cosmic::iced::clipboard;
 use cosmic::iced::clipboard::mime::AsMimeTypes;
 use cosmic::prelude::*;
 
+use crate::http::Unfetched;
 use crate::images::{self, ImageRequest, ImageShape, ImageState, LoadedImage};
 use crate::messages::Message;
 use crate::state::AppModel;
@@ -159,10 +160,17 @@ impl AppModel {
 
     /// A picture arrived, or didn't. Either way the views that wanted it
     /// are built again, and the ones still waiting ask again.
-    pub fn handle_image_loaded(&mut self, request: ImageRequest, result: Result<LoadedImage, String>) {
-        if let Err(e) = &result {
+    ///
+    /// One that nobody answered for is said in the journal, and asked for
+    /// again when the popup next opens or Refresh is pressed (see
+    /// [`crate::images`]).
+    pub fn handle_image_loaded(&mut self, request: ImageRequest, result: Result<LoadedImage, Unfetched>) {
+        match &result {
+            Ok(_) => {}
+            // Why a picture that is there does not show is worth knowing.
+            Err(why) if why.passing => tracing::info!("picture not shown for now ({}): {}", why.reason, request.url),
             // Dead links are ordinary on Nostr: not worth a banner.
-            tracing::debug!("picture not shown ({e}): {}", request.url);
+            Err(why) => tracing::debug!("picture not shown ({}): {}", why.reason, request.url),
         }
         self.images.finish(request, result);
     }

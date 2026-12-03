@@ -783,6 +783,9 @@ impl AppModel {
         if self.follows.is_none() {
             return self.load_contacts();
         }
+        // A new look: the pictures nobody answered for are asked for
+        // again, by whatever shows them.
+        self.images.try_again();
         self.following.show_when_fetched = true;
         self.feed_checked_at = Some(Instant::now());
         // One may be on its way already, asked for in passing: it will do.
