@@ -31,6 +31,16 @@
 //! account with no such address, no zap is told of. See
 //! [`Notifications::set_zapper`].
 //!
+//! A reply, a mention or a quote from somebody outside the account's
+//! network (see [`crate::nostr::trust`]) is told of *folded*: one line
+//! that says who wrote it, and nothing of what it says, until it is
+//! asked for. It does not count as new, either: what is as often as not
+//! somebody selling something lights no dot on the panel. While it is
+//! not known whether who wrote one is in the network, it is kept back,
+//! and shows one way or the other once it is ([`Notifications::judge`]).
+//! What was only done about a note (a reaction, a repost, a zap) is one
+//! line as it is, and shows whoever did it.
+//!
 //! Which of them are new is one moment, kept for the account on this
 //! machine: what was written after the notifications were last looked at
 //! (see [`Notifications::unread`]).
@@ -255,12 +265,30 @@ pub fn read(event: &Event, account: PublicKey, at_hand: &HashMap<EventId, Note>)
     Some(Notification { id: event.id, at: event.created_at.as_secs(), who, what, note, about, preview: target.map(preview) })
 }
 
+/// How something the account is told of that is a note shows, going by
+/// who wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// As the note it is.
+    Open,
+    /// As one line that says who wrote it: they are outside the
+    /// account's network.
+    Folded,
+    /// Not yet: whether they are in the network is being found out.
+    Held,
+}
+
 /// What the account is told of, newest first, and which of it each tab
 /// shows.
 #[derive(Debug, Default)]
 pub struct Notifications {
     all: Vec<Notification>,
     ids: HashSet<EventId>,
+    /// The notes among them that show folded, kept back, and in full:
+    /// see [`Self::judge`]. One that showed in full stays so.
+    folded: HashSet<EventId>,
+    held: HashSet<EventId>,
+    opened: HashSet<EventId>,
     /// Where in `all` the ones each tab shows are.
     listed: Listed,
     /// The key the account's wallet service signs zap receipts with, once
@@ -271,12 +299,65 @@ pub struct Notifications {
 impl Notifications {
     /// Whether `notification` is shown: all are, but a zap whose receipt
     /// was not signed by the account's wallet service, as far as that is
-    /// known.
+    /// known, and a note that is kept back (see [`Self::judge`]).
     fn shown(&self, notification: &Notification) -> bool {
         match &notification.what {
             What::Zap { issuer, .. } => self.zapper == Some(*issuer),
-            _ => true,
+            _ => !self.held.contains(&notification.id),
         }
+    }
+
+    /// Say how each note among these shows, going by who wrote it:
+    /// `verdict` says so of a person. One that showed in full, or that
+    /// its reader unfolded, stays in full whatever is said later: a row
+    /// does not get smaller under its reader. Returns the notes that
+    /// were folded and show in full from now on, whose rows are another
+    /// height.
+    ///
+    /// To be called whenever notes were added, or something changed
+    /// that a verdict goes by.
+    pub fn judge(&mut self, verdict: impl Fn(&PublicKey) -> Verdict) -> Vec<EventId> {
+        let (mut folded, mut held, mut unfolded) = (HashSet::new(), HashSet::new(), Vec::new());
+        for notification in self.all.iter().filter(|notification| notification.note.is_some()) {
+            if self.opened.contains(&notification.id) {
+                continue;
+            }
+            match verdict(&notification.who) {
+                Verdict::Open => {
+                    if self.folded.contains(&notification.id) {
+                        unfolded.push(notification.id);
+                    }
+                    self.opened.insert(notification.id);
+                }
+                Verdict::Folded => drop(folded.insert(notification.id)),
+                Verdict::Held => drop(held.insert(notification.id)),
+            }
+        }
+        (self.folded, self.held) = (folded, held);
+        self.arrange();
+        unfolded
+    }
+
+    /// Show the folded note `id` in full, at its reader's asking.
+    /// Returns whether it was folded.
+    pub fn unfold(&mut self, id: EventId) -> bool {
+        let was = self.folded.remove(&id);
+        if was {
+            self.opened.insert(id);
+        }
+        was
+    }
+
+    /// Whether the note `id` shows folded.
+    pub fn is_folded(&self, id: &EventId) -> bool {
+        self.folded.contains(id)
+    }
+
+    /// Who wrote the notes that are kept back, each once.
+    pub fn held_people(&self) -> Vec<PublicKey> {
+        let mut seen = HashSet::new();
+        let held = self.all.iter().filter(|notification| self.held.contains(&notification.id));
+        held.map(|notification| notification.who).filter(|who| seen.insert(*who)).collect()
     }
 
     /// Work out again which notifications each tab shows.
@@ -306,6 +387,9 @@ impl Notifications {
     pub fn forget_before(&mut self, oldest: u64) {
         self.all.retain(|notification| notification.at >= oldest);
         self.ids = self.all.iter().map(|notification| notification.id).collect();
+        for kept in [&mut self.folded, &mut self.held, &mut self.opened] {
+            kept.retain(|id| self.ids.contains(id));
+        }
         self.arrange();
     }
 
@@ -343,16 +427,19 @@ impl Notifications {
         notification.at > seen_at
     }
 
-    /// How many of those shown were written after `seen_at`.
+    /// How many of those shown were written after `seen_at`, less the
+    /// notes that show folded: what somebody outside the network wrote
+    /// is there to be read, and is no news.
     pub fn unread(&self, seen_at: u64) -> usize {
         // Newest first: the new ones are the first so many.
-        self.listed(Tab::All).iter().take_while(|place| self.get(**place).is_some_and(|n| Self::is_new(n, seen_at))).count()
+        let new = self.listed(Tab::All).iter().map_while(|place| self.get(*place).filter(|n| Self::is_new(n, seen_at)));
+        new.filter(|notification| !self.folded.contains(&notification.id)).count()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Notification, Notifications, Tab, What, about, filter, read};
+    use super::{Notification, Notifications, Tab, Verdict, What, about, filter, read};
     use crate::nostr::engagement::Reaction;
     use crate::nostr::models::Note;
     use nostr_sdk::prelude::{Event, EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Timestamp, ToBech32};
@@ -550,6 +637,83 @@ mod tests {
         assert_eq!(ids(&notifications, Tab::All), [4, 2, 3]);
         assert_eq!(ids(&notifications, Tab::Mentions), [4]);
         assert_eq!(notifications.merge(vec![told(1, 10, What::Reply)]).len(), 1);
+    }
+
+    #[test]
+    fn a_note_from_outside_the_network_is_folded_and_one_not_known_of_is_kept_back() {
+        use crate::nostr::content;
+
+        // A reply by `who`, written at `at`.
+        let reply = |byte: u8, at: u64, who: PublicKey| Notification {
+            who,
+            note: Some(Note {
+                id: EventId::from_byte_array([byte; 32]),
+                kind: Kind::TextNote,
+                author: who,
+                created_at: at,
+                content: content::parse("said", 100),
+                reply_to: None,
+                quoted: Vec::new(),
+                repost: None,
+                client: None,
+            }),
+            ..told(byte, at, What::Reply)
+        };
+        let [friend, spammer, stranger] = [(); 3].map(|()| Keys::generate().public_key());
+        let ids = |notifications: &Notifications| -> Vec<u8> {
+            notifications.listed(Tab::All).iter().filter_map(|at| notifications.get(*at)).map(|n| n.id.as_bytes()[0]).collect()
+        };
+        let folded = |notifications: &Notifications| -> Vec<u8> {
+            (1..=9).filter(|byte| notifications.is_folded(&EventId::from_byte_array([*byte; 32]))).collect()
+        };
+        let mut notifications = Notifications::default();
+        // A reaction by the spammer too: one line, which is not judged.
+        let like = Notification { who: spammer, ..told(4, 40, What::Reaction(Reaction::Like)) };
+        notifications.merge(vec![reply(1, 10, friend), reply(2, 20, spammer), reply(3, 30, stranger), like]);
+        assert_eq!(ids(&notifications), [4, 3, 2, 1], "until it is said otherwise, all show");
+
+        // The friend is in the network and the spammer outside it; of
+        // the stranger nothing is known yet.
+        let first = |who: &PublicKey| match who {
+            who if *who == friend => Verdict::Open,
+            who if *who == spammer => Verdict::Folded,
+            _ => Verdict::Held,
+        };
+        assert!(notifications.judge(first).is_empty());
+        assert_eq!((ids(&notifications), folded(&notifications)), (vec![4, 2, 1], vec![2]));
+        assert_eq!(notifications.held_people(), [stranger]);
+        // What is folded is no news, and what is kept back is not there
+        // to be: the reaction and the friend's reply are.
+        assert_eq!(notifications.unread(0), 2);
+        assert_eq!(ids(&notifications).len(), notifications.listed(Tab::Mentions).len() + 1);
+
+        // The stranger turns out to be outside too: their note shows, folded.
+        let second = |who: &PublicKey| if *who == friend { Verdict::Open } else { Verdict::Folded };
+        assert!(notifications.judge(second).is_empty());
+        assert_eq!((ids(&notifications), folded(&notifications)), (vec![4, 3, 2, 1], vec![2, 3]));
+        assert!(notifications.held_people().is_empty());
+
+        // Unfolded by its reader, a note is in full, and news as any other.
+        let spam = EventId::from_byte_array([2; 32]);
+        assert!(notifications.unfold(spam) && !notifications.unfold(spam));
+        assert_eq!((folded(&notifications), notifications.unread(0)), (vec![3], 3));
+        // What showed in full stays so, whatever is said later; and a
+        // folded one whose writer is in the network after all is said
+        // to be another height.
+        assert!(notifications.judge(|_| Verdict::Folded).is_empty());
+        assert_eq!(folded(&notifications), [3]);
+        assert_eq!(notifications.judge(|_| Verdict::Open), [EventId::from_byte_array([3; 32])]);
+        assert!(folded(&notifications).is_empty());
+        assert!(notifications.judge(|_| Verdict::Held).is_empty());
+        assert_eq!(ids(&notifications), [4, 3, 2, 1]);
+
+        // Notes that come later are judged when they are asked to be.
+        notifications.merge(vec![reply(5, 50, spammer)]);
+        notifications.judge(second);
+        assert_eq!(folded(&notifications), [5]);
+        // And what is let go of is let go of here too.
+        notifications.forget_before(45);
+        assert_eq!((ids(&notifications), folded(&notifications)), (vec![5], vec![5]));
     }
 
     #[test]

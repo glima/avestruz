@@ -91,7 +91,7 @@ pub use note_row::{
     Bookmarking, Reacting, RowContext, RowSizes, estimated_note_height, link_line, marking, note_being_written, note_row,
     opening_thread,
 };
-pub use notification_row::{estimated_notification_height, notification_row};
+pub use notification_row::{Showing, estimated_notification_height, notification_row};
 pub use picture::Picture;
 pub use qr_code::qr_code;
 pub use quoted_note::{quote_link, quoted_note, quoted_note_height};

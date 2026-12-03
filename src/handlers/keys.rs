@@ -101,7 +101,7 @@ use crate::nostr::search::SearchFor;
 use crate::nostr::thread::ShownRow;
 use crate::previews::PreviewState;
 use crate::state::{AppModel, Expanded, FeedState, Page, Passing, RepostMenu, Step, ViewState};
-use crate::views::components::{RowHeights, RowSizes, estimated_note_height, estimated_notification_height};
+use crate::views::components::{RowHeights, RowSizes, Showing, estimated_note_height, estimated_notification_height};
 use crate::views::search::search_input_id;
 use crate::views::thread::estimated_row_height;
 
@@ -123,7 +123,8 @@ enum Leads {
     Thread(EventId),
     /// The profile of this person.
     Profile(PublicKey),
-    /// This answer in full, which is folded where it is.
+    /// This note in full, which is folded where it is: an answer in a
+    /// thread, or something the account is told of.
     Reply(EventId),
 }
 
@@ -357,11 +358,17 @@ impl AppModel {
                         },
                         |place, width| {
                             told.get(*place).map_or(0.0, |notification| {
-                                estimated_notification_height(notification, sizes, width, page.expanded.has(&notification.id))
+                                let showing = Showing::of(told.is_folded(&notification.id), page.expanded.has(&notification.id));
+                                estimated_notification_height(notification, sizes, width, showing)
                             })
                         },
                     );
                     let rows = listed.iter().zip(starts).map(|(place, start)| match told.get(*place) {
+                        // A folded note shows no note to act on, and
+                        // opening it is unfolding it.
+                        Some(notification) if told.is_folded(&notification.id) => {
+                            Row { key: Some(notification.id), start, leads: Some(Leads::Reply(notification.id)), note: None }
+                        }
                         // As a click on it leads: to the note it is
                         // about, or to whose doing it is.
                         Some(notification) => Row {

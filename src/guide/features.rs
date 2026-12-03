@@ -689,6 +689,11 @@
 //! can't be asked, no zap shows. Follows are not notifications here: who
 //! follows whom can't be told from a relay without asking for everyone's
 //! contact list.
+//! A reply, a mention or a quote from somebody outside your network (see
+//! Threads) shows folded here as there: one line with who wrote it and
+//! when, which a click, or `l` or Enter, shows in full. It is not counted
+//! as new, and lights no dot. A reaction, a repost or a zap is one line
+//! already, and shows whoever it is from.
 //!
 //! Where: [`crate::nostr::notifications`], [`crate::handlers::notifications`].
 //!

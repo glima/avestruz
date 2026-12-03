@@ -36,7 +36,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, the note you are reading stays put when others turn up around it, and the popup reopens where you left it.
 - **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
 - **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
-- **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to. If your account names a trust provider (NIP-85), replies from people outside your network start folded to one line, to be clicked open.
+- **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to. If your account names a trust provider (NIP-85), replies from people outside your network start folded to one line, to be clicked open, there and among your notifications.
 - **Profiles** — picture, banner, bio, website, Lightning address, a verified NIP-05 name, and their notes.
 - **Following** — Follow and Unfollow, on a profile and among the people a search found; your contact list is never overwritten if it could not be loaded first.
 - **Settings** — the size of notes' text, whether the popup stays open when you click elsewhere, whether your notes say they were written with Avestruz (a `client` tag, NIP-89; off by default), how long other people's notes are kept, whether to check for a newer release (once per start, asking GitHub; on by default), how much is logged, and signing out; with the version that is running and a link to the source.
@@ -57,7 +57,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Highlights** — passages highlighted by people you follow (NIP-84), with their source.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
 - **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …". Where the client also says where it describes itself, a click on that shows its name, picture, website and what it is.
-- **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button.
+- **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button. Notes from people outside your network (see Threads) are folded there too, and don't count as new.
 - **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
 - **Copying a picture** — a right click on a picture in a note puts it on the clipboard.
 - **Share links** — a link to a note that anyone can open in a browser: a click copies it, a right click opens it.

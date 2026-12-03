@@ -112,7 +112,8 @@ impl AppModel {
     ) -> Task<cosmic::Action<Message>> {
         let on_show = self.thread_on_show(focused);
         let row_before = self.thread_on_top().and_then(ThreadState::focused_shown);
-        if !ranks.is_empty() {
+        let learned = !ranks.is_empty();
+        if learned {
             tracing::info!(
                 "thread: {} of those who wrote in it asked about ({source:?}), {} of them outside the network",
                 ranks.len(),
@@ -156,7 +157,10 @@ impl AppModel {
             }
             _ => Task::none(),
         };
-        Task::batch([looked_up, anchored])
+        // What was learned of who wrote here goes for what the account
+        // is told of, too.
+        let judged = if learned { self.judge_notifications() } else { Task::none() };
+        Task::batch([looked_up, anchored, judged])
     }
 
     /// Every open thread, to be changed as the account's network has it
@@ -177,12 +181,18 @@ impl AppModel {
         }
     }
 
-    /// The folded answer `id` was clicked, in the thread on show, or
-    /// opened from the keyboard: show it in full. Nothing is scrolled:
-    /// its row grows down from where it is, with the answers to it
-    /// under it.
+    /// The folded note `id` was clicked, in the thread or among the
+    /// notifications on show, or opened from the keyboard: show it in
+    /// full. Nothing is scrolled: its row grows down from where it is,
+    /// in a thread with the answers to it under it.
     pub fn handle_show_reply(&mut self, id: EventId) {
         if self.view_state != ViewState::Page {
+            return;
+        }
+        if matches!(self.pages.last(), Some(Page::Notifications(_))) {
+            if self.notifications.list.unfold(id) {
+                self.measure_notifications_anew(&[id]);
+            }
             return;
         }
         self.with_threads(|state, network, on_top| {
@@ -212,15 +222,16 @@ impl AppModel {
     /// What another provider said is another's word, and let go of.
     ///
     /// Threads that are open stay as they are: what they show changes
-    /// when they do.
+    /// when they do. What the account is told of is shown by it from
+    /// now on (see [`Self::judge_notifications`]).
     pub fn handle_trust_provider_loaded(
         &mut self,
         account: PublicKey,
         source: Source,
         result: Result<Option<Provider>, FetchError>,
-    ) {
+    ) -> Task<cosmic::Action<Message>> {
         if self.account.as_ref().is_none_or(|signed_in| signed_in.public_key != account) {
-            return;
+            return Task::none();
         }
         match result {
             Ok(provider) => {
@@ -229,10 +240,16 @@ impl AppModel {
                         Some(Provider { relay, .. }) => tracing::info!("trust scores are asked of {relay} ({source:?})"),
                         None => tracing::info!("the account names no provider of trust scores ({source:?})"),
                     }
-                    self.trust = Trust { provider, ranks: Ranks::default() };
+                    self.trust = Trust { known: true, provider, ranks: Ranks::default() };
+                    // What another provider was asked is not this one's answer.
+                    self.notifications.asking.clear();
+                    self.notifications.answered.clear();
                 }
             }
             Err(e) => tracing::warn!("the account's provider of trust scores could not be asked for: {e:?}"),
         }
+        // Known, one way or the other: nothing waits for it any longer.
+        self.trust.known = true;
+        self.judge_notifications()
     }
 }

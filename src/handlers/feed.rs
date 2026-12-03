@@ -931,7 +931,8 @@ impl AppModel {
         tracing::info!("following {} account(s)", follows.len());
         self.following = self.new_feed();
         self.follows = Some(follows);
-        self.load_feed(self.following.id)
+        // Who is followed is in the account's network, whoever else is.
+        Task::batch([self.load_feed(self.following.id), self.judge_notifications()])
     }
 }
 

@@ -19,7 +19,7 @@ use crate::messages::Message;
 use crate::nostr::notifications::{Notifications, Tab};
 use crate::state::{AppModel, NotificationsPage};
 use crate::views::components::{
-    VirtualList, estimated_notification_height, list_scroller, marking, notification_row, status_line,
+    Showing, VirtualList, estimated_notification_height, list_scroller, marking, notification_row, status_line,
 };
 use crate::views::feed::LOAD_OLDER_WITHIN;
 
@@ -84,15 +84,15 @@ impl AppModel {
             move |place: &usize| told.get(*place).map_or(EventId::from_byte_array([0; 32]), |notification| notification.id),
             move |place, width| {
                 told.get(*place).map_or(0.0, |notification| {
-                    estimated_notification_height(notification, sizes, width, context.expanded.has(&notification.id))
+                    let showing = Showing::of(told.is_folded(&notification.id), context.expanded.has(&notification.id));
+                    estimated_notification_height(notification, sizes, width, showing)
                 })
             },
             move |_index, place| match told.get(*place) {
-                Some(notification) => marking(
-                    notification_row(notification, &context, Notifications::is_new(notification, seen_before)),
-                    notification.id,
-                    &context,
-                ),
+                Some(notification) => {
+                    let (is_new, folded) = (Notifications::is_new(notification, seen_before), told.is_folded(&notification.id));
+                    marking(notification_row(notification, &context, is_new, folded), notification.id, &context)
+                }
                 None => widget::Space::new().into(),
             },
         )

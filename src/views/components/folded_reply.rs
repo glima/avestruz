@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! The row of an answer that is folded: one from outside the account's
-//! network, in a thread (see [`crate::nostr::thread`]).
+//! The row of a note that is folded: one from outside the account's
+//! network, in a thread (see [`crate::nostr::thread`]) or among what the
+//! account is told of (see [`crate::nostr::notifications`]).
 //!
-//! It says who wrote the answer and why it is folded, how many answers
-//! are out of sight under it, and nothing of what it says: an answer
+//! It says who wrote the note and why it is folded, and nothing of what
+//! it says: an answer
 //! from outside the network is, as often as not, somebody selling
 //! something. A click anywhere on it shows it in full.
 //!
@@ -43,11 +44,12 @@ pub fn folded_reply_height(sizes: RowSizes) -> f32 {
     f32::from(NOTE_PADDING_TOP) + said_height(sizes) + f32::from(NOTE_SPACING) + NOTE_DIVIDER_HEIGHT
 }
 
-/// The row of `note`, an answer from outside the account's network, with
-/// `hidden` answers out of sight under it: who wrote it, that it is from
-/// outside the network, and how many answers there are to it. A click
-/// shows it in full, but not while a menu is open over the list.
-pub fn folded_reply<'a>(note: &'a Note, hidden: usize, context: &RowContext<'a>) -> Element<'a, Message> {
+/// The row of `note`, which somebody outside the account's network
+/// wrote: who wrote it, that it is from outside the network, and at its
+/// end `beside`, in small print: in a thread, how many answers are out
+/// of sight under it; among the notifications, when it was written. A
+/// click shows it in full, but not while a menu is open over the list.
+pub fn folded_reply<'a>(note: &'a Note, beside: String, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { profiles, images, sizes, .. } = *context;
     let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let quiet = Color { a: NOTE_ACTION_DIM, ..on_background };
@@ -70,7 +72,7 @@ pub fn folded_reply<'a>(note: &'a Note, hidden: usize, context: &RowContext<'a>)
         // The name takes the room the rest leaves, and is cut rather
         // than wrapped when it doesn't fit.
         .push(container(who).width(Length::Fill).clip(true))
-        .push(small(fl!("thread-folded-replies", count = hidden)))
+        .push(small(beside))
         .push(quietly(icon::from_name("pan-down-symbolic").handle()))
         .spacing(NOTE_AVATAR_GAP)
         .align_y(Alignment::Center);

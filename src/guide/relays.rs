@@ -270,8 +270,9 @@
 //! One more relay is the account's to name, in a list of another kind:
 //! the one its provider of trust scores keeps its cards on (kind 10040,
 //! NIP-85; see [`crate::nostr::trust`]). It is asked one thing, when a
-//! thread opens: what the provider says of those who wrote in it and
-//! are not followed, each of them once while the applet runs. With no
+//! thread opens and when the account is told of a note: what the
+//! provider says of those who wrote and are not followed, each of them
+//! once while the applet runs. With no
 //! such list, no relay is asked, and nothing is folded.
 //!
 //! Where: [`crate::nostr::relay_lists`], [`crate::handlers::relays`],

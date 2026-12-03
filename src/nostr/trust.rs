@@ -17,7 +17,8 @@
 //! notes, is the account's to say.
 //!
 //! A card is asked for when there is a use for it, about the people a
-//! conversation on show is among, and kept in the event store with
+//! conversation on show is among and those who wrote to the account,
+//! and kept in the event store with
 //! everything else the relays sent. A person asked about once is not
 //! asked about again while Avestruz runs.
 //!
@@ -42,8 +43,10 @@
 //!     card -->|"no"| outside["Outside the network"]
 //! ```
 //!
-//! What is made of it is in [`crate::nostr::thread`]: an answer from
-//! outside the network starts folded.
+//! What is made of it is in [`crate::nostr::thread`] and in
+//! [`crate::nostr::notifications`]: a note from outside the network
+//! starts folded, in a conversation and among what the account is told
+//! of.
 //!
 //! Only what the list says in the open is read. A provider the list
 //! names in its encrypted part is not looked for: reading it would ask

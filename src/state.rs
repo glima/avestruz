@@ -322,6 +322,9 @@ impl ThreadState {
 /// What is known of the account's network (see [`crate::nostr::trust`]).
 #[derive(Debug, Default)]
 pub struct Trust {
+    /// Whether it was found out who works out ranks for the account, if
+    /// anybody: the store said, or the relays did.
+    pub known: bool,
     /// Who works out ranks for the account, if its list of providers
     /// names somebody. `None` until that is known, and if it names
     /// nobody: there is then no network, and nothing is made of it.
@@ -1012,6 +1015,12 @@ pub struct NotificationsState {
     /// When they were last looked at before the visit under way: what was
     /// written after is picked out for as long as the visit lasts.
     pub seen_before: u64,
+    /// The people the account's provider of trust scores is being asked
+    /// about, for the notes among these, and those its relay was asked
+    /// about, whatever came of it: nobody is asked about twice, and a
+    /// note is not kept back for an answer that is not coming.
+    pub asking: HashSet<PublicKey>,
+    pub answered: HashSet<PublicKey>,
 }
 
 /// The page that shows what the account is told of: what its list keeps

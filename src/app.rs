@@ -784,8 +784,10 @@ impl AppModel {
                 Task::none()
             }
             Message::TrustProviderLoaded { account, source, result } => {
-                self.handle_trust_provider_loaded(account, source, result);
-                Task::none()
+                self.handle_trust_provider_loaded(account, source, result)
+            }
+            Message::NotificationRanksLoaded { provider, source, people, ranks } => {
+                self.handle_notification_ranks_loaded(&provider, source, people, ranks)
             }
 
             // Profile handlers

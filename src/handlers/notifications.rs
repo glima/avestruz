@@ -21,20 +21,31 @@
 //! began stays picked out for as long as the page is looked at
 //! ([`NotificationsState::seen_before`](crate::state::NotificationsState::seen_before)).
 //!
+//! A note among them from somebody outside the account's network shows
+//! folded (see [`crate::nostr::notifications`]). Whether who wrote each
+//! is in the network is asked of the account's provider of trust
+//! scores, if it has one, as the notes come in: of the store first,
+//! which knows at once of those it was asked about before, and of the
+//! provider's relay after. A note whose writer nothing is known of is
+//! kept back until the relay has answered, and shows in full if it
+//! does not: nobody is outside the network for want of an answer.
+//!
 //! Zaps show once it is known which key the account's wallet service
 //! signs receipts with, which its Lightning address is asked once (see
 //! [`crate::nostr::notifications`]).
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use cosmic::prelude::*;
 use cosmic::widget::segmented_button;
-use nostr_sdk::prelude::{PublicKey, ToBech32};
+use nostr_sdk::prelude::{EventId, PublicKey, ToBech32};
 
 use crate::helpers::unix_now;
 use crate::messages::Message;
 use crate::nostr::client::{FetchError, Notified, Source};
-use crate::nostr::notifications::Tab;
+use crate::nostr::notifications::{Tab, Verdict};
+use crate::nostr::trust::{Provider, Ranks};
 use crate::nostr::zap;
 use crate::state::{AppModel, NotificationsPage, NotificationsState, Page, ViewState};
 
@@ -227,9 +238,107 @@ impl AppModel {
         if !news.is_empty() && source == Source::Relays {
             tracing::info!("notifications: {} not known before", news.len());
         }
+        let judged = self.judge_notifications();
 
         let asked = if source == Source::Store { self.ask_for_notifications(None, None) } else { Task::none() };
-        Task::batch([asked, self.look_up_people(people), self.look_up_engagement(notes), self.look_up_zapper()])
+        Task::batch([asked, judged, self.look_up_people(people), self.look_up_engagement(notes), self.look_up_zapper()])
+    }
+
+    /// Say how the notes among what the account is told of show, as its
+    /// network has it now (see
+    /// [`Notifications::judge`](crate::nostr::notifications::Notifications::judge)), and ask its
+    /// provider of trust scores about those who wrote the ones that are
+    /// kept back and were not asked about yet. To be called whenever
+    /// there are more of them, or the network changed.
+    ///
+    /// Until it is known whether the account has a provider, every note
+    /// by somebody it does not follow is kept back. With none, all show.
+    /// With one, a note shows as the provider ranks who wrote it, and is
+    /// kept back until its relay was asked about them: answered or not,
+    /// it then shows.
+    pub(crate) fn judge_notifications(&mut self) -> Task<cosmic::Action<Message>> {
+        let me = self.account_key();
+        let follows: HashSet<PublicKey> = self.follows.iter().flatten().copied().collect();
+        let (trust, answered) = (&self.trust, &self.notifications.answered);
+        let verdict = |who: &PublicKey| {
+            if me == Some(*who) || follows.contains(who) {
+                return Verdict::Open;
+            }
+            match (&trust.provider, trust.ranks.in_network(who)) {
+                (None, _) if !trust.known => Verdict::Held,
+                (None, _) | (Some(_), Some(true)) => Verdict::Open,
+                (Some(_), Some(false)) => Verdict::Folded,
+                (Some(_), None) if answered.contains(who) => Verdict::Open,
+                (Some(_), None) => Verdict::Held,
+            }
+        };
+        let unfolded = self.notifications.list.judge(verdict);
+        self.measure_notifications_anew(&unfolded);
+
+        let (Some(service), Some(provider)) = (self.nostr.clone(), self.trust.provider.clone()) else {
+            return Task::none();
+        };
+        let state = &mut self.notifications;
+        let people: Vec<PublicKey> = state.list.held_people().into_iter().filter(|who| state.asking.insert(*who)).collect();
+        if people.is_empty() {
+            return Task::none();
+        }
+        let ask = |source: Source| {
+            let (service, provider, people) = (service.clone(), provider.clone(), people.clone());
+            Task::perform(
+                async move {
+                    let ranks = service.trust_ranks(&provider, &people, source).await;
+                    (provider, people, ranks)
+                },
+                move |(provider, people, ranks)| {
+                    cosmic::Action::App(Message::NotificationRanksLoaded { provider, source, people, ranks })
+                },
+            )
+        };
+        Task::batch([ask(Source::Store), ask(Source::Relays)])
+    }
+
+    /// The account's provider of trust scores was asked about `people`,
+    /// who wrote notes the account is told of: `ranks` is what `source`
+    /// knows it to say. Once its relay was asked, those notes are kept
+    /// back no longer, whatever it said.
+    pub fn handle_notification_ranks_loaded(
+        &mut self,
+        provider: &Provider,
+        source: Source,
+        people: Vec<PublicKey>,
+        ranks: Ranks,
+    ) -> Task<cosmic::Action<Message>> {
+        // Another provider's word is not this one's.
+        if self.trust.provider.as_ref() != Some(provider) {
+            return Task::none();
+        }
+        if source == Source::Relays {
+            tracing::info!(
+                "notifications: {} of those who wrote to the account asked about, {} of them outside the network",
+                people.len(),
+                ranks.outside()
+            );
+            let state = &mut self.notifications;
+            for who in people {
+                state.asking.remove(&who);
+                state.answered.insert(who);
+            }
+        }
+        self.trust.ranks.extend(ranks);
+        self.judge_notifications()
+    }
+
+    /// The notes `ids` among the notifications show another way than
+    /// they did: their rows are measured anew, on every page of them.
+    pub(crate) fn measure_notifications_anew(&mut self, ids: &[EventId]) {
+        for page in &mut self.pages {
+            if let Page::Notifications(page) = page {
+                for id in ids {
+                    page.heights.measure_anew(*id);
+                }
+            }
+        }
     }
 
     /// Ask the account's Lightning address which key its wallet service

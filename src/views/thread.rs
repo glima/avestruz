@@ -117,7 +117,7 @@ impl AppModel {
                     return widget::Space::new().into();
                 };
                 let note = match shown.folded {
-                    Some(hidden) => folded_reply(&row.note, hidden, &context),
+                    Some(hidden) => folded_reply(&row.note, fl!("thread-folded-replies", count = hidden), &context),
                     None if shown.id == focused => picked_out(note_row(&row.note, &context), accent),
                     None => opening_thread(note_row(&row.note, &context), shown.id, &context),
                 };
@@ -226,10 +226,11 @@ mod tests {
         for text_size in [10, 13, 16, 20, 24] {
             let said = folded_reply_height(RowSizes::new(text_size));
             for hidden in [0, 1, 250] {
-                let measured = height_of(text_size, |note, context| folded_reply(note, hidden, context));
+                let beside = || format!("+{hidden} replies");
+                let measured = height_of(text_size, |note, context| folded_reply(note, beside(), context));
                 assert_eq!(measured, said, "text at {text_size}, {hidden} under it");
                 // Set in under what it answers, it is no taller.
-                let set_in = height_of(text_size, |note, context| set_in(folded_reply(note, hidden, context), 2));
+                let set_in = height_of(text_size, |note, context| set_in(folded_reply(note, beside(), context), 2));
                 assert_eq!(set_in, said);
             }
         }

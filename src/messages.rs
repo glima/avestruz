@@ -230,6 +230,8 @@ pub enum Message {
     ShowReply(EventId),
     /// Who works out trust scores for `account`, as one source knows it
     TrustProviderLoaded { account: PublicKey, source: Source, result: Result<Option<Provider>, FetchError> },
+    /// What `provider` says of `people`, who wrote notes the account is told of, as one source knows it
+    NotificationRanksLoaded { provider: Provider, source: Source, people: Vec<PublicKey>, ranks: Ranks },
 
     // Profiles
     /// Show this person's profile

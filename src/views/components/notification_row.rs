@@ -34,7 +34,7 @@ use crate::views::components::note_row::{
     NOTE_ACTION_DIM, NOTE_AVATAR_GAP, NOTE_AVATAR_SIZE, NOTE_DIVIDER_HEIGHT, NOTE_PADDING_TOP, RowContext, RowSizes,
     estimated_note_height, line_height, note_row, opening_profile, opening_thread,
 };
-use crate::views::components::{avatar, like_icon, reply_icon, repost_icon, zap_icon};
+use crate::views::components::{avatar, folded_reply, folded_reply_height, like_icon, reply_icon, repost_icon, zap_icon};
 
 /// The room above the line that says what a note is to the account.
 const REASON_PADDING_TOP: f32 = 6.0;
@@ -82,13 +82,37 @@ fn short_height(notification: &Notification, sizes: RowSizes) -> f32 {
     f32::from(NOTE_PADDING_TOP) + NOTE_AVATAR_SIZE.max(lines) + SHORT_PADDING_BOTTOM + NOTE_DIVIDER_HEIGHT
 }
 
+/// How a notification's row shows what it tells of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Showing {
+    /// As it is: a short row, or a note cut where a long one is cut.
+    Plain,
+    /// A long note, all of it.
+    InFull,
+    /// A note from outside the account's network, as one line.
+    Folded,
+}
+
+impl Showing {
+    /// How the row of something shows, that is `folded` or not, and a
+    /// note `in_full` or not.
+    pub fn of(folded: bool, in_full: bool) -> Self {
+        match (folded, in_full) {
+            (true, _) => Self::Folded,
+            (false, true) => Self::InFull,
+            (false, false) => Self::Plain,
+        }
+    }
+}
+
 /// How tall the row of `notification` will be, set in `sizes` in a list
-/// `width` wide: near enough, for one that is a note (all of it, if a
-/// long one shows `in_full`), and exactly, for a short one.
-pub fn estimated_notification_height(notification: &Notification, sizes: RowSizes, width: f32, in_full: bool) -> f32 {
-    match &notification.note {
-        Some(note) => reason_height(sizes) + estimated_note_height(note, sizes, width, in_full),
-        None => short_height(notification, sizes),
+/// `width` wide: near enough, for one that is a note, and exactly, for
+/// a short one and for a note that shows folded.
+pub fn estimated_notification_height(notification: &Notification, sizes: RowSizes, width: f32, showing: Showing) -> f32 {
+    match (&notification.note, showing) {
+        (Some(_), Showing::Folded) => folded_reply_height(sizes),
+        (Some(note), _) => reason_height(sizes) + estimated_note_height(note, sizes, width, showing == Showing::InFull),
+        (None, _) => short_height(notification, sizes),
     }
 }
 
@@ -200,11 +224,20 @@ fn short_row<'a>(notification: &'a Notification, context: &RowContext<'a>) -> El
 }
 
 /// The row of `notification`: the note it is, under what that note is to
-/// the account, or the short row of what was done about a note. With a
+/// the account, or the short row of what was done about a note. A note
+/// from outside the account's network, `folded`, is one line that says
+/// who wrote it and when (see
+/// [`folded_reply`](mod@crate::views::components::folded_reply)). With a
 /// tint of the accent colour behind it if it `is_new`.
-pub fn notification_row<'a>(notification: &'a Notification, context: &RowContext<'a>, is_new: bool) -> Element<'a, Message> {
+pub fn notification_row<'a>(
+    notification: &'a Notification,
+    context: &RowContext<'a>,
+    is_new: bool,
+    folded: bool,
+) -> Element<'a, Message> {
     let sizes = context.sizes;
     let row: Element<'a, Message> = match &notification.note {
+        Some(note) if folded => folded_reply(note, relative_time(context.now, notification.at), context),
         Some(note) => {
             let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
             let dim = Color { a: NOTE_ACTION_DIM, ..text_color };
@@ -230,7 +263,7 @@ pub fn notification_row<'a>(notification: &'a Notification, context: &RowContext
 
 #[cfg(test)]
 mod tests {
-    use super::{estimated_notification_height, notification_row, reason_height, short_height};
+    use super::{Showing, estimated_notification_height, notification_row, reason_height, short_height};
     use crate::images::ImageStore;
     use crate::messages::Message;
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
@@ -314,7 +347,7 @@ mod tests {
     fn measured(notification: &Notification, size: u16, is_new: bool) -> f32 {
         with_context(size, |context| {
             let renderer = crate::views::components::testing::renderer();
-            let mut row = notification_row(notification, context, is_new);
+            let mut row = notification_row(notification, context, is_new, false);
             let mut tree = Tree::new(row.as_widget());
             let limits = layout::Limits::new(Size::ZERO, Size::new(WIDTH, f32::INFINITY));
             row.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
@@ -336,7 +369,7 @@ mod tests {
                 told(zap(long), Some(long)),
             ] {
                 let said = short_height(&notification, sizes);
-                assert_eq!(estimated_notification_height(&notification, sizes, WIDTH, false), said);
+                assert_eq!(estimated_notification_height(&notification, sizes, WIDTH, Showing::Plain), said);
                 for is_new in [false, true] {
                     let height = measured(&notification, size, is_new);
                     assert!((height - said).abs() < 0.01, "at size {size}: {height} against {said} for {notification:?}");
@@ -365,7 +398,7 @@ mod tests {
             let height = measured(&notification, size, false);
             assert!((height - alone - reason_height(RowSizes::new(size))).abs() < 0.01, "at size {size}: {height}");
             assert_eq!(measured(&notification, size, true), height, "the tint takes no room");
-            let estimated = estimated_notification_height(&notification, RowSizes::new(size), WIDTH, false);
+            let estimated = estimated_notification_height(&notification, RowSizes::new(size), WIDTH, Showing::Plain);
             assert!((estimated - height).abs() <= height * 0.3, "estimated {estimated}, measured {height}");
         }
     }
@@ -374,7 +407,7 @@ mod tests {
     fn clicked(notification: &Notification, point: Point) -> Vec<Message> {
         with_context(13, |context| {
             let mut renderer = crate::views::components::testing::renderer();
-            let row = notification_row(notification, context, false);
+            let row = notification_row(notification, context, false, false);
             let mut interface = UserInterface::build(row, Size::new(WIDTH, 300.0), Cache::new(), &mut renderer);
             let mut messages = Vec::new();
             for event in [
@@ -416,5 +449,55 @@ mod tests {
         let issuer = Keys::generate().public_key();
         let zapped = Notification { about: None, ..told(What::Zap { sats: 21, comment: String::new(), issuer }, None) };
         assert_eq!(opened(clicked(&zapped, Point::new(300.0, 24.0))), [(None, Some(zapped.who))]);
+    }
+
+    #[test]
+    fn a_note_from_outside_the_network_is_one_line_which_a_click_unfolds() {
+        use crate::views::components::folded_reply_height;
+
+        let notification = reply("something to sell, at length, with a link to where it is sold and a picture of it");
+        for size in [10, 13, 24] {
+            let sizes = RowSizes::new(size);
+            let said = folded_reply_height(sizes);
+            assert_eq!(estimated_notification_height(&notification, sizes, WIDTH, Showing::Folded), said);
+            // Folded takes the place of in full: of a long note too.
+            assert_eq!(Showing::of(true, true), Showing::Folded);
+            for is_new in [false, true] {
+                let height = with_context(size, |context| {
+                    let renderer = crate::views::components::testing::renderer();
+                    let mut row = notification_row(&notification, context, is_new, true);
+                    let mut tree = Tree::new(row.as_widget());
+                    let limits = layout::Limits::new(Size::ZERO, Size::new(WIDTH, f32::INFINITY));
+                    row.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
+                });
+                assert_eq!(height, said, "at size {size}, new: {is_new}");
+            }
+            // In full it is a good deal taller.
+            assert!(estimated_notification_height(&notification, sizes, WIDTH, Showing::Plain) > said * 1.5);
+        }
+
+        // A click anywhere on it asks for it in full, and for nothing
+        // else: neither its thread nor whose it is.
+        let unfold = |point: Point| {
+            with_context(13, |context| {
+                let mut renderer = crate::views::components::testing::renderer();
+                let row = notification_row(&notification, context, false, true);
+                let mut interface = UserInterface::build(row, Size::new(WIDTH, 300.0), Cache::new(), &mut renderer);
+                let mut messages = Vec::new();
+                for event in [mouse::Event::CursorMoved { position: point }, mouse::Event::ButtonPressed(mouse::Button::Left)] {
+                    let _ = interface.update(
+                        &[Event::Mouse(event)],
+                        mouse::Cursor::Available(point),
+                        &mut renderer,
+                        &mut clipboard::Null,
+                        &mut messages,
+                    );
+                }
+                messages.into_iter().map(|message| format!("{message:?}")).collect::<Vec<_>>()
+            })
+        };
+        let asked = format!("{:?}", Message::ShowReply(notification.id));
+        assert_eq!(unfold(Point::new(300.0, 24.0)), [asked.clone()]);
+        assert_eq!(unfold(Point::new(20.0, 24.0)), [asked], "on the picture as anywhere");
     }
 }
