@@ -29,6 +29,7 @@ const PLACES = {
   rod: { at: [9.4, -1.6], turn: 0.4 },
   signpost: { at: [7.7, 5.4], turn: -0.2 },
   billboard: { at: [4.2, -6.4], turn: -0.25 },
+  lookouts: { at: [-2.8, -1.0], turn: 0.25 },
   tower: { at: [7.0, -13.5], turn: 0.4 },
 };
 // The poles stand in a line, and the last is wired to the tower.
@@ -53,6 +54,8 @@ const SUBJECTS = {
   panel: { props: ["billboard"], from: [1.5, 2.6, 8.5], look: [0.9, 2.5, 0], ring: 2.0 },
   search: { props: ["telescope"], from: [-1.5, 1.8, 4.6], look: [0.5, 1.1, 0], ring: 0.9 },
   bookmarks: { props: ["book"], from: [1.0, 1.5, 3.2], look: [0.3, 0.5, 0], ring: 1.0 },
+  // The ring is the network's edge: the stranger sits just outside it.
+  trust: { props: ["lookouts"], from: [1.6, 1.9, 5.4], look: [0.4, 0.95, 0], ring: 1.2 },
   docs: { props: ["signpost"], from: [-1.4, 2.0, 5.4], look: [0.5, 1.95, 0], ring: 0.6 },
 };
 
@@ -368,7 +371,7 @@ export async function start(stage) {
 
   // ── The props ──
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  const names = ["ostrich", "ostrich_head", "tower", "pole", "bunker", "rod", "bolt", "cloud", "blossom", "mailbox", "billboard", "telescope", "book", "signpost", "acacia", "rock"];
+  const names = ["ostrich", "ostrich_head", "tower", "pole", "bunker", "rod", "bolt", "cloud", "blossom", "mailbox", "billboard", "telescope", "book", "signpost", "acacia", "rock", "lookouts", "lookout"];
   const [plain, ...loaded] = await Promise.all([
     ground(new THREE.TextureLoader()),
     ...names.map((name) => loader.loadAsync(new URL(`models/${name}.glb`, ASSETS).href)),
@@ -416,6 +419,11 @@ export async function start(stage) {
   const head = models.ostrich_head;
   head.position.set(0.69, 2.62, 0);
   props.ostrich.add(head);
+
+  // The lookout on top of the mound turns where it stands.
+  const lookout = models.lookout;
+  lookout.position.set(0, 1.232, 0);
+  props.lookouts.add(lookout);
 
   // The screen, and the lamps over it.
   const show = screen();
@@ -735,6 +743,12 @@ export async function start(stage) {
     head.rotation.y += (yaw - head.rotation.y) * Math.min(1, dt * 4);
     head.rotation.z += (pitch - head.rotation.z) * Math.min(1, dt * 4);
     models.ostrich.position.y = Math.sin(now * 1.3) * 0.012;
+
+    // The lookout looks about: slowly one way and the other, and now
+    // and then sharply at something.
+    const glance = Math.sin(now * 0.13) > 0.93 ? 0.7 : 0;
+    const watch = 1.2 + Math.sin(now * 0.31) * 1.0 + glance;
+    lookout.rotation.y += (watch - lookout.rotation.y) * Math.min(1, dt * 3);
 
     // The relay: its lamp, and its rings going out.
     const blink = Math.max(0, Math.sin(now * 2.2)) ** 6;

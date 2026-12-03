@@ -25,6 +25,9 @@ TILES = SITE / "assets" / "tex"
 GROUND = ("sand", 1024)
 # No texture is drawn larger than this, whatever TextureCraft painted it at.
 LARGEST = 512
+# Props made of many small round bodies, each drawn a few pixels across:
+# their surfaces may move further for fewer triangles (see `craft.pack`).
+COARSER = {"lookouts": 0.01, "lookout": 0.01}
 
 
 def build(name: str, stage: str) -> str:
@@ -39,7 +42,7 @@ def build(name: str, stage: str) -> str:
             return f"{name}: bare"
         texture(LOOKS, bare, textured)
     packed = OUT / f"{name}.glb"
-    pack(str(SITE / "node_modules" / ".bin" / "gltf-transform"), textured, packed, LARGEST)
+    pack(str(SITE / "node_modules" / ".bin" / "gltf-transform"), textured, packed, LARGEST, COARSER.get(name, 0.003))
     return f"{name}: {packed.stat().st_size // 1024} KiB"
 
 

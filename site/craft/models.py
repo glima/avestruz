@@ -39,6 +39,11 @@ LOOKS: dict[str, Look] = {
     "porcelain": Look("#f4f2ec", roughness=0.15, size=128),
     "dish": Look("#e4e2dc", roughness=0.5, dirt=0.5, size=256),
     "ink": Look("#1a1410", roughness=0.85, size=128),
+    # The lookouts, the mound they stand on, and somebody they don't know.
+    "fur": Look("#b98f5f", roughness=0.95, size=256),
+    "belly": Look("#e6d3ab", roughness=0.95, size=128),
+    "dusk": Look("#5d5766", roughness=0.95, size=256),
+    "mound": Look("#b96a43", material="clay", size=512),
     # What grows.
     "leaves": Look("#56702e", material="moss", size=512),
     "stem": Look("#4c7a34", roughness=0.7, size=128),
@@ -352,6 +357,73 @@ def signpost() -> Design:
     return d
 
 
+def meerkat(d: Design, tag: str, at: Point = (0, 0, 0), turn: float = 0, size: float = 1, fur: str = "fur") -> None:
+    """A meerkat up on its hind legs, half a metre tall at `size` 1, its
+    feet at `at`, looking along +X turned `turn` degrees about its upright."""
+    parts: list[str] = []
+
+    def made(name: str) -> str:
+        parts.append(name)
+        return name
+
+    d.ellipsoid(made(f"{tag}_haunch"), (95, 85, 90), (-10, 0, 82), fur)
+    d.ellipsoid(made(f"{tag}_torso"), (70, 68, 172), (5, 0, 232), fur)
+    d.ellipsoid(made(f"{tag}_belly"), (46, 50, 122), (36, 0, 218), "belly")
+    d.ellipsoid(made(f"{tag}_head"), (62, 56, 54), (22, 0, 426), fur)
+    d.ellipsoid(made(f"{tag}_muzzle"), (46, 26, 24), (78, 0, 412), "belly")
+    d.sphere(made(f"{tag}_nose"), 11, (122, 0, 414), "eye")
+    bar(d, made(f"{tag}_tail"), (-80, 0, 52), (-235, 0, 14), 14, fur)
+    d.sphere(made(f"{tag}_tail_tip"), 16, (-235, 0, 14), "eye")
+    for side, y in (("left", 1), ("right", -1)):
+        # The dark patch about each eye, and a dark ear behind it.
+        d.ellipsoid(made(f"{tag}_eye_{side}"), (17, 9, 15), (58, 40 * y, 438), "eye")
+        d.sphere(made(f"{tag}_ear_{side}"), 14, (2, 55 * y, 452), "eye")
+        # Its arms hang in front of it, as a lookout's do.
+        bar(d, made(f"{tag}_arm_{side}"), (40, 58 * y, 300), (88, 34 * y, 215), 13, fur)
+        d.sphere(made(f"{tag}_paw_{side}"), 15, (88, 34 * y, 215), fur)
+        d.ellipsoid(made(f"{tag}_foot_{side}"), (52, 24, 16), (55, 48 * y, 14), fur)
+    if size != 1:
+        d.run("solid.scale", bodies=parts, factor=size, origin=[0, 0, 0])
+    if turn:
+        d.move(parts, axis=(0, 0, 1), angle=turn, origin=(0, 0, 0))
+    if any(at):
+        d.move(parts, translate=at)
+
+
+# Where the lookout on top of the mound stands.
+MOUND_TOP: Point = (0, 0, 1232)
+
+
+def lookouts() -> Design:
+    """Who one trusts, and who one doesn't know: a termite mound with
+    meerkats keeping watch from it, each as high up as it is trusted, and
+    a stranger at its foot. They are larger than life, as the key by the
+    bunker is: at their own size nobody would see them from the road.
+    The one on top turns, so it is a prop of its own (`lookout`), set on
+    the mound at `MOUND_TOP`."""
+    d = Design()
+    d.revolve("mound", [(0, 0), (760, 0), (700, 140), (540, 420), (410, 760), (310, 1040), (210, 1220), (0, 1240)], "mound")
+    # Shoulders to stand on, and one for the shape of it.
+    d.ellipsoid("shoulder_a", (330, 300, 220), (500, -300, 260), "mound")
+    d.ellipsoid("shoulder_b", (310, 290, 200), (-500, -330, 200), "mound")
+    d.ellipsoid("shoulder_c", (240, 230, 330), (-190, 380, 470), "mound")
+    # The way in, towards -Y.
+    d.ellipsoid("burrow", (120, 60, 150), (40, -640, 150), "ink")
+    meerkat(d, "second", at=(500, -300, 468), turn=-35, size=1.4)
+    meerkat(d, "third", at=(-500, -330, 388), turn=-140, size=1.25)
+    # Somebody nobody on the mound knows, sat a little way off and
+    # looking up at them.
+    meerkat(d, "stranger", at=(900, -1250, 0), turn=125, size=1.3, fur="dusk")
+    return d
+
+
+def lookout() -> Design:
+    """The meerkat on top of the mound, about the point it turns on."""
+    d = Design()
+    meerkat(d, "first", size=1.6)
+    return d
+
+
 def rock() -> Design:
     """A rock, to be strewn about at any size."""
     d = Design()
@@ -365,4 +437,5 @@ MODELS = {
     "ostrich": ostrich, "ostrich_head": ostrich_head, "tower": tower, "pole": pole, "bunker": bunker,
     "rod": rod, "bolt": bolt, "cloud": cloud, "blossom": blossom, "mailbox": mailbox,
     "billboard": billboard, "telescope": telescope, "book": book, "signpost": signpost, "acacia": acacia, "rock": rock,
+    "lookouts": lookouts, "lookout": lookout,
 }

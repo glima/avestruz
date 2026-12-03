@@ -252,13 +252,14 @@ def texture(looks: dict[str, Look], bare: Path, textured: Path) -> None:
         sys.exit(f"TextureCraft stopped at step {report['failed']} of {batch}")
 
 
-def pack(transform: str, textured: Path, packed: Path, largest: int) -> None:
+def pack(transform: str, textured: Path, packed: Path, largest: int, error: float = 0.003) -> None:
     """glTF Transform: fewer triangles where nothing is lost for it,
-    meshopt-compressed geometry and WebP textures."""
+    meshopt-compressed geometry and WebP textures. `error` is how far a
+    body's surface may move for it, as a part of the body's own size."""
     call(
         transform, "optimize", str(textured), str(packed),
         "--compress", "meshopt", "--texture-compress", "webp", "--texture-size", str(largest),
-        "--simplify", "true", "--simplify-error", "0.003",
+        "--simplify", "true", "--simplify-error", str(error),
         "--join", "false", "--flatten", "false", "--palette", "false", "--instance", "false",
     )
 
