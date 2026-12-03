@@ -19,19 +19,24 @@
 //! A view asks the [`PreviewStore`] for the preview of an address, as it
 //! asks for pictures (see [`Requests`]): the app hears of it as a
 //! [`Message::LoadPreview`](crate::messages::Message::LoadPreview). A page
-//! is asked once in a run, whatever it answers. There is no disk cache.
+//! is asked once in a run, whatever it answers: one that is gone, or says
+//! nothing of itself, is ordinary. One that nobody answered for (no
+//! network, a server that failed: see [`Unfetched`]) is asked again when
+//! its reader takes a new look, as a picture is (see
+//! [`PreviewStore::try_again`] and [`crate::images`]). There is no disk
+//! cache.
 //!
 //! Addresses come from whoever wrote a note. They are fetched as everything
 //! is (see [`crate::http`]): the page's server sees the request, as the
 //! server of a note's picture does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use html5gum::{DefaultEmitter, Token, Tokenizer};
 use reqwest::Url;
 use tokio::sync::mpsc;
 
-use crate::http;
+use crate::http::{self, Unfetched};
 use crate::requests::Requests;
 use crate::youtube;
 
@@ -192,18 +197,21 @@ pub fn parse(html: &str, url: &Url) -> Option<LinkPreview> {
 
 /// Fetch the head of the page at `url` and read what the page says of
 /// itself; or hear that it is a video, and fetch none of it.
-pub async fn fetch(http: reqwest::Client, url: String) -> Result<Linked, String> {
+///
+/// A page that could not be fetched may be there later; one that was and
+/// says nothing of itself will say nothing then either.
+pub async fn fetch(http: reqwest::Client, url: String) -> Result<Linked, Unfetched> {
     if let Some(video) = youtube::video_at(&url) {
-        let answer = http::get(&http, &video.about(), MAX_ABOUT_BYTES).await?;
+        let answer = http::get_or_why(&http, &video.about(), MAX_ABOUT_BYTES).await?;
         let title = youtube::title(&answer).and_then(|title| one_line(&title, TITLE_MAX_CHARS));
-        let title = title.ok_or_else(|| "YouTube does not say what it is called".to_string())?;
+        let title = title.ok_or_else(|| Unfetched::for_good("YouTube does not say what it is called"))?;
         return Ok(Linked::Page(LinkPreview { title, description: None, image: None, site: "youtube.com".to_string() }));
     }
     match http::get_page_head(&http, &url, MAX_HEAD_BYTES).await? {
         http::Linked::Video => Ok(Linked::Video),
         http::Linked::Page(head) => parse(&String::from_utf8_lossy(&head.bytes), &head.url)
             .map(Linked::Page)
-            .ok_or_else(|| "it gives itself no title".to_string()),
+            .ok_or_else(|| Unfetched::for_good("it gives itself no title")),
     }
 }
 
@@ -215,8 +223,9 @@ pub enum PreviewState<'a> {
     Video,
     /// Asked for, or about to be.
     Loading,
-    /// The page could not be fetched or says nothing of itself, and won't
-    /// be asked again this run.
+    /// The page could not be fetched or says nothing of itself. It is
+    /// not asked again by itself: where nobody answered for it, when its
+    /// reader takes a new look (see [`PreviewStore::try_again`]).
     Nothing,
 }
 
@@ -225,6 +234,9 @@ pub enum PreviewState<'a> {
 pub struct PreviewStore {
     /// The links that answered, and (`None`) those that had nothing to say.
     known: HashMap<String, Option<Linked>>,
+    /// The links nobody answered for, which may answer yet (see
+    /// [`Unfetched::passing`]).
+    unreached: HashSet<String>,
     /// The asking for those not known.
     requests: Requests<String>,
 }
@@ -233,7 +245,7 @@ impl PreviewStore {
     /// An empty store, and the receiving end of its requests.
     pub fn new() -> (Self, mpsc::Receiver<String>) {
         let (requests, receiver) = Requests::new(REQUEST_QUEUE, MAX_IN_FLIGHT);
-        (Self { known: HashMap::new(), requests }, receiver)
+        (Self { known: HashMap::new(), unreached: HashSet::new(), requests }, receiver)
     }
 
     /// What the page at `url` says of itself, if that is known; otherwise
@@ -243,6 +255,7 @@ impl PreviewStore {
             Some(Some(Linked::Page(preview))) => PreviewState::Ready(preview),
             Some(Some(Linked::Video)) => PreviewState::Video,
             Some(None) => PreviewState::Nothing,
+            None if self.unreached.contains(url) => PreviewState::Nothing,
             None => {
                 self.requests.ask(&url.to_string());
                 PreviewState::Loading
@@ -254,21 +267,42 @@ impl PreviewStore {
     /// page: not if it is known or on its way already, and not while as
     /// many as may be are.
     pub fn begin(&mut self, url: &String) -> bool {
-        let wanted = !self.known.contains_key(url);
+        let wanted = !self.known.contains_key(url) && !self.unreached.contains(url);
         self.requests.begin(url, wanted)
     }
 
     /// The fetch of `url` ended: with what was found there, or with
-    /// nothing to show for it.
-    pub fn finish(&mut self, url: String, found: Option<Linked>) {
+    /// nothing to show for it, and whether that may pass.
+    pub fn finish(&mut self, url: String, found: Result<Linked, Unfetched>) {
         self.requests.end(&url);
-        self.known.insert(url, found);
+        match found {
+            Ok(found) => {
+                self.known.insert(url, Some(found));
+            }
+            Err(why) if why.passing => {
+                self.unreached.insert(url);
+            }
+            Err(_) => {
+                self.known.insert(url, None);
+            }
+        }
+    }
+
+    /// Have the pages nobody answered for asked again, by the next view
+    /// that links to one. Returns how many there were. For when their
+    /// reader takes a new look, and not otherwise: a preview that turns
+    /// up makes its row taller.
+    pub fn try_again(&mut self) -> usize {
+        let unreached = self.unreached.len();
+        self.unreached.clear();
+        unreached
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{LinkPreview, Linked, PreviewState, PreviewStore, parse};
+    use crate::http::Unfetched;
     use reqwest::Url;
 
     fn read(html: &str) -> Option<LinkPreview> {
@@ -391,21 +425,51 @@ mod tests {
         assert!(!store.begin(&answers), "on its way");
 
         let preview = LinkPreview { title: "Answers".into(), description: None, image: None, site: "example.com".into() };
-        store.finish(answers.clone(), Some(Linked::Page(preview.clone())));
+        store.finish(answers.clone(), Ok(Linked::Page(preview.clone())));
         assert_eq!(store.get(&answers), PreviewState::Ready(&preview));
 
         // A link that turned out to be a video is known as one.
         let video = "https://example.com/video".to_string();
         assert!(store.begin(&video));
-        store.finish(video.clone(), Some(Linked::Video));
+        store.finish(video.clone(), Ok(Linked::Video));
         assert_eq!(store.get(&video), PreviewState::Video);
 
         assert_eq!(store.get(&silent), PreviewState::Loading);
         assert!(store.begin(&silent));
-        store.finish(silent.clone(), None);
+        store.finish(silent.clone(), Err(Unfetched::for_good("it gives itself no title")));
         assert_eq!(store.get(&silent), PreviewState::Nothing);
         assert!(!store.begin(&silent), "not asked again");
         let _ = requests.try_recv();
         assert!(requests.try_recv().is_err());
+        // Not when its reader takes a new look either: it has answered.
+        assert_eq!(store.try_again(), 0);
+        assert_eq!(store.get(&silent), PreviewState::Nothing);
+        assert!(requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_page_nobody_answered_for_is_asked_again_at_a_new_look() {
+        let (mut store, mut requests) = PreviewStore::new();
+        let slow = "https://example.com/slow".to_string();
+        assert_eq!(store.get(&slow), PreviewState::Loading);
+        assert_eq!(requests.try_recv().ok().as_ref(), Some(&slow));
+        assert!(store.begin(&slow));
+        store.finish(slow.clone(), Err(Unfetched { reason: "timed out".into(), passing: true }));
+
+        // Until then there is nothing to show for it, and nothing is
+        // asked: no row changes under whoever is reading.
+        assert_eq!(store.get(&slow), PreviewState::Nothing);
+        assert!(!store.begin(&slow));
+        assert!(requests.try_recv().is_err());
+
+        // A new look: the next row that links to it asks, and it answers.
+        assert_eq!(store.try_again(), 1);
+        assert_eq!(store.get(&slow), PreviewState::Loading);
+        assert_eq!(requests.try_recv().ok().as_ref(), Some(&slow));
+        assert!(store.begin(&slow));
+        let preview = LinkPreview { title: "Slow".into(), description: None, image: None, site: "example.com".into() };
+        store.finish(slow.clone(), Ok(Linked::Page(preview.clone())));
+        assert_eq!(store.get(&slow), PreviewState::Ready(&preview));
+        assert_eq!(store.try_again(), 0);
     }
 }

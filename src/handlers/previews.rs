@@ -10,6 +10,7 @@
 
 use cosmic::prelude::*;
 
+use crate::http::Unfetched;
 use crate::messages::Message;
 use crate::previews::{self, Linked};
 use crate::state::AppModel;
@@ -34,12 +35,32 @@ impl AppModel {
     /// A page answered, or didn't. Either way the rows that link to it are
     /// built again: with its preview, with the offer to play it if it
     /// turned out to be a video, or without the room kept for either.
-    pub fn handle_preview_loaded(&mut self, url: String, result: Result<Linked, String>) {
-        if let Err(e) = &result {
+    ///
+    /// One that nobody answered for is said in the journal, and asked
+    /// again when the popup next opens or Refresh is pressed (see
+    /// [`AppModel::look_again_for_what_nobody_answered_for`]).
+    pub fn handle_preview_loaded(&mut self, url: String, result: Result<Linked, Unfetched>) {
+        match &result {
+            Ok(_) => {}
+            // Why a page that is there has no preview is worth knowing.
+            Err(why) if why.passing => tracing::info!("link not previewed for now ({}): {url}", why.reason),
             // Pages that are gone, or say nothing, are ordinary: not worth
             // a banner.
-            tracing::debug!("link not previewed ({e}): {url}");
+            Err(why) => tracing::debug!("link not previewed ({}): {url}", why.reason),
         }
-        self.previews.finish(url, result.ok());
+        self.previews.finish(url, result);
+    }
+
+    /// Whoever reads takes a new look: the popup opened, or Refresh was
+    /// pressed. The pictures and the pages nobody answered for the last
+    /// time are asked for again, by whatever shows them (see
+    /// [`crate::images`] and [`crate::previews`]). Not at any other
+    /// time: what turns up makes its row taller, under whoever is
+    /// reading.
+    pub(crate) fn look_again_for_what_nobody_answered_for(&mut self) {
+        let (pictures, pages) = (self.images.try_again(), self.previews.try_again());
+        if pictures + pages > 0 {
+            tracing::info!("{pictures} picture(s) and {pages} page(s) nobody answered for are asked for again");
+        }
     }
 }

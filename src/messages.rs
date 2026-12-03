@@ -486,7 +486,7 @@ pub enum Message {
     /// A view needs what the web page at this address says of itself
     LoadPreview(String),
     /// What the page at this address says of itself, or why there is nothing to show
-    PreviewLoaded(String, Result<Linked, String>),
+    PreviewLoaded(String, Result<Linked, Unfetched>),
 
     // Videos
     /// The video at this address was pressed: play it, or hold it if it plays

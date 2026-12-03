@@ -163,7 +163,7 @@ impl AppModel {
     ///
     /// One that nobody answered for is said in the journal, and asked for
     /// again when the popup next opens or Refresh is pressed (see
-    /// [`crate::images`]).
+    /// [`AppModel::look_again_for_what_nobody_answered_for`]).
     pub fn handle_image_loaded(&mut self, request: ImageRequest, result: Result<LoadedImage, Unfetched>) {
         match &result {
             Ok(_) => {}

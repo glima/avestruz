@@ -1537,7 +1537,7 @@ mod tests {
     fn previews_knowing(url: &str, preview: Option<LinkPreview>) -> PreviewStore {
         let mut previews = no_previews();
         assert!(previews.begin(&url.to_string()));
-        previews.finish(url.to_string(), preview.map(Linked::Page));
+        previews.finish(url.to_string(), preview.map(Linked::Page).ok_or_else(|| Unfetched::for_good("it says nothing")));
         previews
     }
 
@@ -2336,7 +2336,7 @@ mod tests {
         let linking = note(&format!("worth watching\n{url}"));
         let mut found = no_previews();
         assert!(found.begin(&url.to_string()));
-        found.finish(url.to_string(), Some(Linked::Video));
+        found.finish(url.to_string(), Ok(Linked::Video));
         let height = |previews: &PreviewStore, videos: &Videos| {
             measured_height_playing(&linking, &no_images(), previews, videos, SIZE, WIDTH)
         };

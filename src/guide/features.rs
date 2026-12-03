@@ -888,6 +888,9 @@
 //! title; nothing of it is run. The card is always the same height, and its
 //! room is kept while the page is asked, so nothing moves when the preview
 //! arrives; a page that is gone, or says nothing of itself, gets no card.
+//! Neither does one nobody answered for (no network, a server that
+//! failed), until it is asked again: when the popup next opens or Refresh
+//! is pressed, as a picture that could not be fetched is.
 //!
 //! Where: [`crate::previews`], [`crate::views::components::link_preview`](mod@crate::views::components::link_preview).
 //!

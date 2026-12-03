@@ -177,22 +177,23 @@ fn head_end(bytes: &[u8], from: usize) -> Option<usize> {
 /// and `max_bytes` of it at most. Unlike [`get`], a page longer than that
 /// is no error: the rest is left unread. What the server doesn't call a
 /// web page is refused before any of it is read; if it calls it a video,
-/// that is the answer.
-pub async fn get_page_head(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<Linked, String> {
-    let response = http.get(url).header(reqwest::header::ACCEPT, "text/html").send().await.map_err(|e| e.to_string())?;
-    let mut response = response.error_for_status().map_err(|e| e.to_string())?;
+/// that is the answer. Of what could not be fetched it says whether that
+/// may pass, as [`get_or_why`] does.
+pub async fn get_page_head(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<Linked, Unfetched> {
+    let response = http.get(url).header(reqwest::header::ACCEPT, "text/html").send().await.map_err(|e| unfetched(&e))?;
+    let mut response = response.error_for_status().map_err(|e| unfetched(&e))?;
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|value| value.to_str().ok());
     if content_type.is_some_and(is_video) {
         return Ok(Linked::Video);
     }
     if !content_type.is_some_and(is_html) {
-        return Err(format!("not a web page: {}", content_type.unwrap_or("of no kind it names")));
+        return Err(Unfetched::for_good(format!("not a web page: {}", content_type.unwrap_or("of no kind it names"))));
     }
 
     let url = response.url().clone();
     let mut bytes = Vec::new();
     while bytes.len() < max_bytes {
-        let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? else {
+        let Some(chunk) = response.chunk().await.map_err(|e| unfetched(&e))? else {
             break;
         };
         // A tag may lie across two chunks: look again from a little before

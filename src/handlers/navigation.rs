@@ -443,9 +443,9 @@ impl AppModel {
                 .max_height(self.popup_max_height()),
             ..SctkLayerSurfaceSettings::default()
         };
-        // A new look: the pictures nobody answered for the last time are
-        // asked for again, by whatever shows them.
-        self.images.try_again();
+        // A new look: what nobody answered for the last time is asked
+        // for again.
+        self.look_again_for_what_nobody_answered_for();
         // It opens on what it showed when it closed, at the same place
         // (see `list_scroller`). What is new since is looked for, and
         // waits to be asked for; what was bookmarked elsewhere since is

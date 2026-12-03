@@ -69,6 +69,8 @@
 //! its reader takes a new look: the popup opens, or Refresh is pressed
 //! (see [`ImageStore::try_again`]). Not by itself, on a timer: a row
 //! whose picture turns up is a row that grows, under whoever is reading.
+//! The pages notes link to are asked again the same way (see
+//! [`crate::previews`]).
 
 use std::cell::Cell;
 use std::collections::HashMap;
