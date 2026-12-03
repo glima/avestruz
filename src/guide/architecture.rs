@@ -220,7 +220,7 @@
 //! | People | `profiles`, `profiles_requested`, `nip05`, `follow_pending` | Everyone's profile is in one map, by public key |
 //! | Pictures and previews | `images`, `previews`, and their request channels | Stores the views read and ask |
 //! | Zapping | `zap` | A [`ZapState`](crate::state::ZapState) |
-//! | What went wrong | `error_message` | One line, shown in a banner over whatever is on show |
+//! | What went wrong | `error_message` | One line, shown in a banner over whatever is on show, until it is dismissed; one that says no relay could be reached is taken down when a relay answers |
 //!
 //! A list of notes is always the same shape, whether it is the feed or the
 //! notes on a profile: its notes, how tall each row measured, how far it

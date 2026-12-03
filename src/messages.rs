@@ -550,3 +550,55 @@ pub enum Message {
     /// Dismiss the line that says a newer release is out
     DismissUpdate,
 }
+
+impl Message {
+    /// Whether this says that a relay answered: something that was
+    /// asked of the relays came back from them. What says no relay
+    /// could be reached is then no longer so (see
+    /// [`AppModel::relays_answered`](crate::state::AppModel::relays_answered)).
+    pub fn says_a_relay_answered(&self) -> bool {
+        match self {
+            Self::FeedFetched { result, .. } => result.is_ok(),
+            Self::ContactsLoaded { source, result, .. } => *source == Source::Relays && result.is_ok(),
+            Self::ThreadLoaded { source, result, .. } => *source == Source::Relays && result.is_ok(),
+            Self::NotificationsLoaded { source, result, .. } => *source == Source::Relays && result.is_ok(),
+            Self::Published { result, .. } => result.is_ok(),
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Message;
+    use crate::nostr::client::{FetchError, Source};
+    use crate::nostr::feed::{FeedPage, FetchedPage};
+    use crate::nostr::trust::Ranks;
+    use nostr_sdk::prelude::EventId;
+
+    #[test]
+    fn what_came_back_from_the_relays_says_one_answered_and_nothing_else_does() {
+        let fetched = |result| Message::FeedFetched { list: 1, page: FeedPage::Newest, until: None, result };
+        let thread = |source, result| Message::ThreadLoaded {
+            focused: EventId::from_byte_array([1; 32]),
+            source,
+            result,
+            ranks: Ranks::default(),
+        };
+        let contacts = |source, result| Message::ContactsLoaded { feed: 1, source, result };
+
+        assert!(fetched(Ok(FetchedPage::default())).says_a_relay_answered());
+        assert!(thread(Source::Relays, Ok(Vec::new())).says_a_relay_answered());
+        assert!(contacts(Source::Relays, Ok(None)).says_a_relay_answered());
+        // What did not come back says nothing of the kind.
+        assert!(!fetched(Err(FetchError::NoRelayReachable)).says_a_relay_answered());
+        assert!(!thread(Source::Relays, Err(FetchError::Failed("timeout".to_string()))).says_a_relay_answered());
+        // Nor does what the store had, which asks no relay.
+        assert!(!thread(Source::Store, Ok(Vec::new())).says_a_relay_answered());
+        assert!(!contacts(Source::Store, Ok(Some(Vec::new()))).says_a_relay_answered());
+        assert!(!Message::FeedCached(1, Ok(Vec::new())).says_a_relay_answered());
+        // Nor anything the reader did.
+        assert!(!Message::RefreshFeed.says_a_relay_answered());
+        assert!(!Message::ClearError.says_a_relay_answered());
+    }
+}

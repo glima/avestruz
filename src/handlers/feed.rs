@@ -922,6 +922,18 @@ impl AppModel {
         }
     }
 
+    /// A relay answered something it was asked. If what the banner over
+    /// the popup says went wrong is that no relay could be reached, that
+    /// is no longer so, and the banner is taken down: nobody has to
+    /// dismiss news of a network that is back. Anything else it says
+    /// stays until it is dismissed.
+    pub(crate) fn relays_answered(&mut self) {
+        if self.error_message.as_deref().is_some_and(says_no_relay) {
+            tracing::info!("a relay answered: what said none could be reached is taken down");
+            self.error_message = None;
+        }
+    }
+
     /// The account follows `follows`. If that is news, the feed starts over
     /// with them.
     pub(crate) fn set_follows(&mut self, follows: Vec<PublicKey>) -> Task<cosmic::Action<Message>> {
@@ -936,10 +948,22 @@ impl AppModel {
     }
 }
 
+/// What is said when no relay could be reached, in the user's language.
+pub(crate) fn no_relay_text() -> String {
+    fl!("error-no-relay")
+}
+
+/// Whether `said`, what the banner over the popup says went wrong, is
+/// that no relay could be reached: by itself, or as why something else
+/// could not be done.
+fn says_no_relay(said: &str) -> bool {
+    said.contains(&no_relay_text())
+}
+
 /// Why a request to the relays failed, in the user's language.
 pub(crate) fn fetch_error_text(error: FetchError) -> String {
     match error {
-        FetchError::NoRelayReachable => fl!("error-no-relay"),
+        FetchError::NoRelayReachable => no_relay_text(),
         FetchError::Failed(error) => fl!("error-feed", error = error),
         FetchError::Incomplete => fl!("error-feed", error = fl!("error-relays-incomplete")),
     }
@@ -1202,6 +1226,23 @@ mod tests {
         assert_eq!(further, Further::Relays);
         assert_eq!(state.ask_relays_from(|_| None), None);
         assert!(state.ended());
+    }
+
+    #[test]
+    fn what_says_no_relay_could_be_reached_is_told_from_what_says_anything_else() {
+        use super::{fetch_error_text, no_relay_text, says_no_relay};
+        use crate::fl;
+        use crate::nostr::client::{FetchError, PublishError};
+
+        // By itself, as a list of notes or a thread says it; and as why
+        // something else could not be done, as the relays page says it.
+        assert!(says_no_relay(&fetch_error_text(FetchError::NoRelayReachable)));
+        assert!(says_no_relay(&crate::handlers::compose::publish_error_text(PublishError::NoRelayReachable)));
+        assert!(says_no_relay(&fl!("relays-not-read", error = no_relay_text())));
+        // What else went wrong is not that, and stays to be dismissed.
+        assert!(!says_no_relay(&fetch_error_text(FetchError::Failed("timeout".to_string()))));
+        assert!(!says_no_relay(&fetch_error_text(FetchError::Incomplete)));
+        assert!(!says_no_relay("the link could not be opened"));
     }
 
     #[test]

@@ -448,6 +448,11 @@ impl cosmic::Application for AppModel {
     /// one carries what is typed in the sign-in field. Handlers log what
     /// happened instead.
     fn update(&mut self, message: Self::Message) -> Task<cosmic::Action<Self::Message>> {
+        // Whatever else the message does: if it says a relay answered,
+        // what says that none could be reached is taken down.
+        if message.says_a_relay_answered() {
+            self.relays_answered();
+        }
         let task = self.handle(message);
         // Whatever the message did, the list on show may have got its
         // first rows by it, or be another list: it has a row marked.

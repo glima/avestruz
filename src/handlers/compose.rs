@@ -77,6 +77,7 @@ use nostr_sdk::prelude::{EventId, PublicKey, Tag};
 use crate::drafts;
 use crate::fl;
 use crate::handlers::auth::sign_error_text;
+use crate::handlers::feed::no_relay_text;
 use crate::helpers::unix_now;
 use crate::messages::{Message, PublishFailure};
 use crate::nostr::account::Signer;
@@ -189,7 +190,7 @@ fn is_the_same_with_more(shown: &Note, found: &Note) -> bool {
 pub(crate) fn publish_error_text(error: PublishError) -> String {
     match error {
         PublishError::Sign(error) => sign_error_text(error),
-        PublishError::NoRelayReachable => fl!("error-no-relay"),
+        PublishError::NoRelayReachable => no_relay_text(),
         PublishError::Refused(reason) => fl!("compose-error-refused", reason = reason),
         PublishError::Failed(error) => fl!("compose-error-failed", error = error),
     }

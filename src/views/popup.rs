@@ -100,6 +100,19 @@ fn under_keyboard_hint<'a>(content: Element<'a, Message>, has: bool) -> Element<
 /// long; the whole of it is in the log.
 const BANNER_MAX_CHARS: usize = 160;
 
+/// How far a banner is set in from the top and the sides of the popup,
+/// and how round its corners are. Nothing is cut to the popup's round
+/// outline: a banner that went to its edge would show its corners
+/// outside the popup's.
+const BANNER_INSET: f32 = 8.0;
+const BANNER_RADIUS: f32 = 4.0;
+
+/// `banners`, what the popup has to say over what it shows, set in from
+/// its top and its sides.
+fn set_in<'a>(banners: impl IntoIterator<Item = Element<'a, Message>>) -> Element<'a, Message> {
+    container(widget::Column::with_children(banners).spacing(8)).padding([BANNER_INSET, BANNER_INSET, 0.0, BANNER_INSET]).into()
+}
+
 /// A red banner across the top of the content: what went wrong, and a
 /// button to dismiss it.
 fn error_banner(error: &str) -> Element<'_, Message> {
@@ -125,7 +138,7 @@ fn error_banner(error: &str) -> Element<'_, Message> {
         .class(cosmic::theme::Container::custom(|_theme| container::Style {
             background: Some(cosmic::iced::Background::Color(cosmic::iced::Color::from_rgb(0.8, 0.2, 0.2))),
             text_color: Some(cosmic::iced::Color::WHITE),
-            border: cosmic::iced::Border { radius: 4.0.into(), ..Default::default() },
+            border: cosmic::iced::Border { radius: BANNER_RADIUS.into(), ..Default::default() },
             ..Default::default()
         }))
         .into()
@@ -160,7 +173,7 @@ fn update_banner(version: &str) -> Element<'_, Message> {
             container::Style {
                 background: Some(cosmic::iced::Background::Color(cosmic.primary(false).component.base.into())),
                 text_color: Some(cosmic.primary(false).component.on.into()),
-                border: cosmic::iced::Border { radius: 4.0.into(), width: 1.0, color: cosmic.accent_color().into() },
+                border: cosmic::iced::Border { radius: BANNER_RADIUS.into(), width: 1.0, color: cosmic.accent_color().into() },
                 ..Default::default()
             }
         }))
@@ -236,7 +249,7 @@ impl AppModel {
         if error.is_none() && update.is_none() {
             return page;
         }
-        widget::Column::new().push_maybe(error).push_maybe(update).push(page).spacing(8).into()
+        widget::Column::new().push(set_in(error.into_iter().chain(update))).push(page).spacing(8).into()
     }
 
     /// Render the main popup window, in the applet popup container, which
@@ -280,6 +293,49 @@ mod tests {
         let mut tree = Tree::new(element.as_widget());
         let limits = layout::Limits::new(Size::ZERO, Size::new(614.0, 900.0));
         element.as_widget_mut().layout(&mut tree, &renderer, &limits).size()
+    }
+
+    #[test]
+    fn a_banner_is_inside_the_popups_round_corners() {
+        use super::{BANNER_INSET, BANNER_RADIUS, error_banner, set_in, update_banner};
+
+        /// Whether a box with corners of `radius`, set in `inset` from
+        /// the top and the side of a popup whose own corners are of
+        /// `outline`, is all inside the popup's outline: whether every
+        /// point along its corner is.
+        fn clears_the_corner(inset: f32, radius: f32, outline: f32) -> bool {
+            (0..=90).all(|degrees| {
+                let turn = (degrees as f32).to_radians();
+                let (x, y) = (inset + radius * (1.0 - turn.cos()), inset + radius * (1.0 - turn.sin()));
+                // Past where the popup's corner ends, its edge is straight.
+                x >= outline || y >= outline || (outline - x).hypot(outline - y) <= outline + 0.001
+            })
+        }
+
+        // Whatever the desktop's themes round a popup by (square, a
+        // little, a lot: 2, 8 and 16), and somewhat more.
+        for outline in [0.0, 2.0, 8.0, 10.0, 16.0, 24.0] {
+            assert!(clears_the_corner(BANNER_INSET, BANNER_RADIUS, outline), "a popup rounded by {outline}");
+        }
+        // One that went to the popup's edge would not be: that is what
+        // showed its corners outside the outline.
+        assert!(!clears_the_corner(0.0, BANNER_RADIUS, 16.0));
+        assert!(clears_the_corner(0.0, 16.0, 16.0), "unless it were as round as the popup");
+
+        // The banners are set in by that much from the top and both
+        // sides, and by nothing from what is under them.
+        let alone = laid_out(error_banner("something went wrong"));
+        let both = || set_in([error_banner("something went wrong"), update_banner("9.9.9")]);
+        let mut element = both();
+        let renderer = crate::views::components::testing::renderer();
+        let mut tree = Tree::new(element.as_widget());
+        let limits = layout::Limits::new(Size::ZERO, Size::new(614.0, 900.0));
+        let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let column = node.children()[0].bounds();
+        assert_eq!((column.x, column.y), (BANNER_INSET, BANNER_INSET));
+        assert_eq!(column.width, 614.0 - 2.0 * BANNER_INSET);
+        assert_eq!(node.size().height, column.height + BANNER_INSET);
+        assert!(column.height > 2.0 * alone.height - 2.0 * BANNER_INSET, "{column:?}, one alone: {alone:?}");
     }
 
     #[test]
