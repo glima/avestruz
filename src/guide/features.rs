@@ -130,6 +130,7 @@
 //! | `j` | The next note: marked, and put at the top of what is in view |
 //! | `k` | The one before |
 //! | Home | The very top, and its first note |
+//! | Page Down, Page Up | A page down what is on show, and up: most of what is in view, in any view that scrolls, the settings and the like too |
 //! | `l` or Enter | Open the marked note: its thread; a folded answer in a thread, in full |
 //! | `y` | Copy a share link to the marked note |
 //! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |

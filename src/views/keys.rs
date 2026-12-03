@@ -13,6 +13,7 @@ use cosmic::widget::{self, button, container, text};
 use crate::fl;
 use crate::messages::Message;
 use crate::state::AppModel;
+use crate::views::components::page_scroller;
 
 /// How wide the keys are set, before what they do: the widest of them,
 /// two keys and what is between them.
@@ -79,6 +80,7 @@ impl AppModel {
             vec![
                 (&["j", "k"], fl!("keys-step")),
                 (&["Home"], fl!("keys-top")),
+                (&["Page Down", "Page Up"], fl!("keys-page")),
                 (&["l", "Enter"], fl!("keys-open")),
                 (&["h", "Backspace"], fl!("keys-go-back")),
                 (&["."], fl!("keys-new")),
@@ -127,7 +129,7 @@ impl AppModel {
         widget::Column::new()
             .push(self.view_keys_header())
             .push(widget::divider::horizontal::default())
-            .push(widget::scrollable(container(body).padding([8, 12]).width(Length::Fill)))
+            .push(page_scroller(container(body).padding([8, 12]).width(Length::Fill)))
             .into()
     }
 }

@@ -37,7 +37,7 @@ use crate::messages::Message;
 use crate::nostr::compose::Target;
 use crate::nostr::models::{Note, Profile, display_name};
 use crate::state::{AppModel, Composer, Preview, Upload};
-use crate::views::components::{avatar, note_being_written};
+use crate::views::components::{LIST_SCROLL_ID, avatar, note_being_written};
 
 /// The editor the text is written in.
 pub static COMPOSE_EDITOR_ID: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
@@ -140,7 +140,9 @@ fn framed<'a>(shown: Element<'a, Message>, room: f32) -> Element<'a, Message> {
     // Room on the right for the bar it scrolls by.
     let shown =
         container(shown).padding([PREVIEW_PADDING, PREVIEW_PADDING + PREVIEW_SCROLLBAR, PREVIEW_PADDING, PREVIEW_PADDING]);
-    container(widget::scrollable(shown.width(Length::Fill)).height(Length::Shrink))
+    // By the name the views' scrollers share: Page Down and Page Up
+    // scroll it, where the keyboard is not in the text.
+    container(widget::scrollable(shown.width(Length::Fill)).id(LIST_SCROLL_ID.clone()).height(Length::Shrink))
         .width(Length::Fill)
         .max_height(room)
         .class(quoted_style())

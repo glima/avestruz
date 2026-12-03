@@ -94,6 +94,15 @@ pub fn list_scroller_holding<'a>(
     Restoring { held, ..Restoring::new(position, LIST_SCROLL_ID.clone(), scroller) }.into()
 }
 
+/// `content` in the scroller of a view that is no list: the settings, the
+/// relays, what the keys do. It goes by the name the views' scrollers
+/// share, so that the keys that scroll by a page scroll it as they do a
+/// list (see [`crate::handlers::keys`]). Where it is scrolled to is not
+/// kept: such a view is read from its top.
+pub fn page_scroller<'a>(content: impl Into<cosmic::Element<'a, Message>>) -> cosmic::Element<'a, Message> {
+    widget::scrollable(content).id(LIST_SCROLL_ID.clone()).into()
+}
+
 /// Whether a [`Restoring`] has put its scroller where it was. Widget state:
 /// it starts over with the widget tree, as the scroller's own place does.
 #[derive(Default)]

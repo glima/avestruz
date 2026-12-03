@@ -185,6 +185,49 @@ pub(crate) fn scroll_list_within(y: f32) -> Task<cosmic::Action<Message>> {
     cosmic::iced::advanced::widget::operate(Within { y })
 }
 
+/// How much of what is in view a press of Page Down or Page Up scrolls
+/// by: a little less than all of it, so that the line that was last in
+/// view is still there, at the other end, to go on from.
+const PAGE_SHARE: f32 = 0.9;
+
+/// How far down a scroller `height` tall is scrolled by one page, `down`
+/// or up.
+fn page_step(height: f32, down: bool) -> f32 {
+    let step = (height * PAGE_SHARE).floor();
+    if down { step } else { -step }
+}
+
+/// What scrolls the scroller the views share by a page, `down` or up:
+/// by most of how tall it is, whatever that is, and no further than it
+/// goes.
+struct Paged {
+    down: bool,
+}
+
+impl<T> Operation<T> for Paged {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&widget::Id>,
+        bounds: Rectangle,
+        content_bounds: Rectangle,
+        _translation: Vector,
+        state: &mut dyn Scrollable,
+    ) {
+        if id == Some(&*LIST_SCROLL_ID) {
+            state.scroll_by(AbsoluteOffset { x: 0.0, y: page_step(bounds.height, self.down) }, bounds, content_bounds);
+        }
+    }
+}
+
+/// Scroll the view on show by a page, `down` or up (see [`Paged`]).
+pub(crate) fn scroll_list_by_a_page(down: bool) -> Task<cosmic::Action<Message>> {
+    cosmic::iced::advanced::widget::operate(Paged { down })
+}
+
 /// How the popup asks for the keyboard, kept open or not.
 ///
 /// One that closes when something else is clicked asks for it outright,
@@ -755,15 +798,22 @@ impl AppModel {
 #[cfg(test)]
 mod tests {
     use super::{
-        Shortcut, Wing, blurred_under, closes_unfocused, corner_inset, keyboard_of, max_height_on, popup_anchor, shortcut_does,
-        wing_of,
+        Paged, Shortcut, Wing, blurred_under, closes_unfocused, corner_inset, keyboard_of, max_height_on, page_step,
+        popup_anchor, shortcut_does, wing_of,
     };
     use crate::config::Config;
+    use crate::messages::Message;
     use crate::state::PopupKeyboard;
+    use crate::views::components::{LIST_SCROLL_ID, list_scroller, page_scroller};
     use cosmic::applet::cosmic_panel_config::PanelAnchor;
+    use cosmic::iced::advanced::widget::operation::Scrollable;
+    use cosmic::iced::advanced::widget::{self, Operation};
     use cosmic::iced::platform_specific::shell::commands::layer_surface::{Anchor, KeyboardInteractivity};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     use cosmic::iced::window::Id;
+    use cosmic::iced::{Length, Vector};
     use cosmic::iced::{Point, Rectangle, Size};
+    use std::cell::Cell;
 
     #[test]
     fn what_is_blurred_behind_the_popup_is_the_popup_and_not_its_corners() {
@@ -903,5 +953,58 @@ mod tests {
     fn a_very_short_screen_still_gets_the_least_a_popup_asks_for() {
         assert_eq!(max_height_on(Some(310.0)), 300.0);
         assert_eq!(max_height_on(Some(120.0)), 300.0);
+    }
+
+    /// How far the scroller the views share is scrolled, in `interface`.
+    fn scrolled(interface: &mut UserInterface<'_, Message, cosmic::Theme, cosmic::Renderer>, renderer: &cosmic::Renderer) -> f32 {
+        struct Asked(f32);
+        impl Operation for Asked {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn scrollable(
+                &mut self,
+                id: Option<&widget::Id>,
+                _bounds: Rectangle,
+                _content_bounds: Rectangle,
+                translation: Vector,
+                _state: &mut dyn Scrollable,
+            ) {
+                if id == Some(&*LIST_SCROLL_ID) {
+                    self.0 = translation.y;
+                }
+            }
+        }
+        let mut asked = Asked(f32::NAN);
+        interface.operate(renderer, &mut asked);
+        asked.0
+    }
+
+    #[test]
+    fn a_page_is_most_of_what_is_in_view_and_no_further_than_there_is() {
+        assert_eq!(page_step(500.0, true), 450.0);
+        assert_eq!(page_step(500.0, false), -450.0);
+
+        // A view that is no list, 2000 tall in room for 500 of it, and a
+        // list, likewise: both go by the same pages.
+        let position = Cell::new(0.0);
+        let tall = || cosmic::widget::Space::new().width(Length::Fill).height(Length::Fixed(2_000.0));
+        let views: [cosmic::Element<'_, Message>; 2] = [page_scroller(tall()), list_scroller(&position, tall())];
+        for view in views {
+            let mut renderer = crate::views::components::testing::renderer();
+            let room = Size::new(300.0, 500.0);
+            let mut interface = UserInterface::build(view, room, Cache::default(), &mut renderer);
+            let mut page = |down: bool| {
+                interface.operate(&renderer, &mut Paged { down });
+                scrolled(&mut interface, &renderer)
+            };
+            assert_eq!(page(false), 0.0, "at its top, it stays");
+            assert_eq!(page(true), 450.0);
+            assert_eq!(page(true), 900.0);
+            assert_eq!(page(false), 450.0);
+            assert_eq!([page(true), page(true), page(true), page(true)], [900.0, 1_350.0, 1_500.0, 1_500.0], "to its end");
+            assert_eq!(page(false), 1_050.0);
+        }
     }
 }

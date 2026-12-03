@@ -19,6 +19,7 @@ use crate::messages::Message;
 use crate::nostr::relay_lists::{Hindrance, Kept, NIP_AUTH, NIP_SEARCH, Section};
 use crate::state::AppModel;
 use crate::views::components::note_row::relay_name;
+use crate::views::components::page_scroller;
 
 /// What a set of relays is called, and what it is for.
 fn section_texts(section: Section) -> (String, String) {
@@ -178,7 +179,7 @@ impl AppModel {
         widget::Column::new()
             .push(self.view_relays_header())
             .push(widget::divider::horizontal::default())
-            .push(widget::scrollable(container(body).padding([8, 12]).width(Length::Fill)))
+            .push(page_scroller(container(body).padding([8, 12]).width(Length::Fill)))
             .into()
     }
 }

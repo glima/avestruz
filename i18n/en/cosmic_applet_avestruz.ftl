@@ -174,6 +174,7 @@ keys-note = The marked note
 keys-elsewhere = Elsewhere
 keys-step = The next note, and the one before. It is marked, and put at the top.
 keys-top = The very top of the list
+keys-page = A page down, and up, in any view that scrolls
 keys-open = Open the marked note: its thread
 keys-go-back = Back, as the arrow at the top left
 keys-share = Copy a share link to the marked note

@@ -17,7 +17,7 @@ use crate::nostr::account::Account;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::trust::MIN_RANK;
 use crate::state::AppModel;
-use crate::views::components::{app_icon, avatar};
+use crate::views::components::{app_icon, avatar, page_scroller};
 
 /// How wide the account's picture is in the settings: as in a note's row.
 const ACCOUNT_AVATAR_SIZE: f32 = 36.0;
@@ -241,7 +241,7 @@ impl AppModel {
         widget::Column::new()
             .push(self.view_settings_header())
             .push(widget::divider::horizontal::default())
-            .push(widget::scrollable(container(body).padding([8, 12]).width(Length::Fill)))
+            .push(page_scroller(container(body).padding([8, 12]).width(Length::Fill)))
             .into()
     }
 }

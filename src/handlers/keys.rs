@@ -8,6 +8,7 @@
 //! | `j` | The next row: marked, and put at the top of what is in view |
 //! | `k` | The one before |
 //! | Home | The very top: its first row is marked |
+//! | Page Down, Page Up | A page further down what is on show, or up: most of what is in view, in any view that scrolls |
 //! | `l`, Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
 //! | `y` | Copy a link to the marked note that anyone can open, as the chain link under it does |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
@@ -92,7 +93,7 @@ use std::cell::Cell;
 use cosmic::prelude::*;
 use nostr_sdk::prelude::{EventId, PublicKey};
 
-use crate::handlers::navigation::scroll_list_to;
+use crate::handlers::navigation::{scroll_list_by_a_page, scroll_list_to};
 use crate::messages::Message;
 use crate::nostr::engagement::Mark;
 use crate::nostr::models::Note;
@@ -492,6 +493,21 @@ impl AppModel {
             place.set(start);
         }
         scroll_list_to(start)
+    }
+
+    /// Page Down or Page Up was pressed where no widget had a use for
+    /// it: what is on show goes a page `down` or up, in any view that
+    /// scrolls, a list or not. Not while a menu is open over it: the
+    /// keys are the menu's then.
+    ///
+    /// It is scrolling, as by hand: the mark of a list stays where it
+    /// was put, and the keys go by where the view is once that is out of
+    /// it (see the [module](self)).
+    pub fn handle_page(&mut self, down: bool) -> Task<cosmic::Action<Message>> {
+        if !self.keys_are_the_lists() {
+            return Task::none();
+        }
+        scroll_list_by_a_page(down)
     }
 
     /// The row the keyboard is at, for a key that does something to it.

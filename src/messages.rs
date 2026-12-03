@@ -111,6 +111,11 @@ pub enum Message {
     ShortcutPressed,
     /// `j`, `k` or Home was pressed where no text is being typed: on to the next note of the feed, back to the one before, or to its very top
     StepNote(Step),
+    /// Page Down or Page Up was pressed where no widget had a use for it: what is on show goes a page down, or up
+    Page {
+        /// Down (Page Down), or up.
+        down: bool,
+    },
     /// `l` or Enter was pressed where no widget had a use for it: open the row the keyboard is at
     OpenMarked,
     /// `y` was pressed there: copy a share link to the note the keyboard is at

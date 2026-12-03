@@ -14,6 +14,7 @@ use crate::fl;
 use crate::messages::Message;
 use crate::nostr::blossom::server_name;
 use crate::state::AppModel;
+use crate::views::components::page_scroller;
 use crate::views::relays::small;
 
 impl AppModel {
@@ -92,7 +93,7 @@ impl AppModel {
         widget::Column::new()
             .push(self.view_media_header())
             .push(widget::divider::horizontal::default())
-            .push(widget::scrollable(container(body).padding([8, 12]).width(Length::Fill)))
+            .push(page_scroller(container(body).padding([8, 12]).width(Length::Fill)))
             .into()
     }
 }
