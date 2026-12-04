@@ -184,6 +184,7 @@ keys-reply = Reply to the marked note
 keys-repost = Repost or quote the marked note: the arrows up and down choose which, and Enter does it
 keys-zap = Zap the marked note
 keys-bookmark = Bookmark the marked note, or take its bookmark off
+keys-author = Show the profile of the marked note's author
 keys-compose = Write a new note
 keys-bookmarks = Show your bookmarks
 keys-search = Search

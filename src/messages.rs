@@ -148,6 +148,8 @@ pub enum Message {
     GoToNotifications,
     /// `p` was pressed there: show the account's own profile
     GoToOwnProfile,
+    /// `a` was pressed there: show the profile of whoever wrote the note the keyboard is at
+    GoToAuthor,
     /// `?` was pressed there: show what the keys do
     ShowKeys,
     /// `.` was pressed there: show the notes that wait for the list on show

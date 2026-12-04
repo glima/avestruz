@@ -99,6 +99,7 @@ impl AppModel {
                 (&["R"], fl!("keys-repost")),
                 (&["z"], fl!("keys-zap")),
                 (&["b"], fl!("keys-bookmark")),
+                (&["a"], fl!("keys-author")),
                 (&["y"], fl!("keys-share")),
                 (&["Space"], fl!("keys-play")),
                 (&["→", "←"], fl!("keys-fold")),

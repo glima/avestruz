@@ -23,6 +23,7 @@
 //! | `B` | Show the bookmarks, over the list on show |
 //! | `n` | Show what the account is told of, over the list on show |
 //! | `p` | Show the account's own profile, over the list on show |
+//! | `a` | Show the profile of whoever wrote the marked note, as a click on their picture does; of something told of with no note to it, whose doing it is |
 //! | `s` | Show a page to search on, with the keyboard where the search is typed; on one already, only that |
 //! | `.` | Show the notes that wait, as the button over the list does |
 //! | `?` | Show what the keys do: a view of its own, which the menu above the feed opens too |
@@ -142,12 +143,18 @@ struct Row {
     leads: Option<Leads>,
     /// The note it shows, with its actions under it, if it shows one.
     note: Option<EventId>,
+    /// Whose it is: who wrote the note it shows, folded or in full, or
+    /// whose doing what it tells of is. Not who passed a note on: a note
+    /// somebody reposted is its author's. `None` for what is no row of
+    /// the list.
+    by: Option<PublicKey>,
 }
 
 impl Row {
-    /// The row of a note that starts at `start`, which opens its thread.
-    fn of_note(note: EventId, start: f32) -> Self {
-        Self { key: Some(note), start, leads: Some(Leads::Thread(note)), note: Some(note) }
+    /// The row of the note `note`, which `by` wrote, that starts at
+    /// `start` and opens its thread.
+    fn of_note(note: EventId, by: PublicKey, start: f32) -> Self {
+        Self { key: Some(note), start, leads: Some(Leads::Thread(note)), note: Some(note), by: Some(by) }
     }
 }
 
@@ -264,7 +271,7 @@ fn folds(note: &Note, shown_in_full: bool, in_full: bool) -> bool {
 /// else: that, at the very top, is a place to step to as a row is, though
 /// it is none to mark or open, and the rows of the list follow it.
 fn under(top: f32, rows: Vec<Row>) -> Vec<Row> {
-    let above = Row { key: None, start: 0.0, leads: None, note: None };
+    let above = Row { key: None, start: 0.0, leads: None, note: None, by: None };
     std::iter::once(above).chain(rows.into_iter().map(|row| Row { start: top + row.start, ..row })).collect()
 }
 
@@ -296,7 +303,7 @@ impl AppModel {
                 |note: &Note| note.id,
                 |note, width| estimated_note_height(note, sizes, width, expanded.has(&note.id)),
             );
-            notes.iter().zip(starts).map(|(note, start)| Row::of_note(note.id, start)).collect()
+            notes.iter().zip(starts).map(|(note, start)| Row::of_note(note.id, note.author, start)).collect()
         };
         let feed = |state: &FeedState| notes(state.feed.notes(self.config.feed_mode), &state.heights, &state.expanded);
         match self.view_state {
@@ -314,12 +321,15 @@ impl AppModel {
                     );
                     // The note the thread is for leads nowhere: it is here.
                     let focused = state.thread.focused();
-                    let row = |row: &ShownRow, start: f32| match row.folded {
+                    let by = |row: &ShownRow| state.thread.rows().get(row.at).map(|written| written.note.author);
+                    let row = |row: &ShownRow, start: f32| match (row.folded, by(row)) {
                         // A folded answer shows no note to act on, and
                         // opening it is unfolding it.
-                        Some(_) => Row { key: Some(row.id), start, leads: Some(Leads::Reply(row.id)), note: None },
-                        None if row.id == focused => Row { leads: None, ..Row::of_note(row.id, start) },
-                        None => Row::of_note(row.id, start),
+                        (Some(_), by) => Row { key: Some(row.id), start, leads: Some(Leads::Reply(row.id)), note: None, by },
+                        (None, Some(by)) if row.id == focused => Row { leads: None, ..Row::of_note(row.id, by, start) },
+                        (None, Some(by)) => Row::of_note(row.id, by, start),
+                        // What is shown is one of the thread's rows.
+                        (None, None) => Row { key: Some(row.id), start, leads: None, note: None, by: None },
                     };
                     let rows = listed.iter().zip(starts).map(|(shown, start)| row(shown, start));
                     Rows { rows: rows.collect(), here: state.position.get(), marked: state.marked }
@@ -367,9 +377,13 @@ impl AppModel {
                     let rows = listed.iter().zip(starts).map(|(place, start)| match told.get(*place) {
                         // A folded note shows no note to act on, and
                         // opening it is unfolding it.
-                        Some(notification) if told.is_folded(&notification.id) => {
-                            Row { key: Some(notification.id), start, leads: Some(Leads::Reply(notification.id)), note: None }
-                        }
+                        Some(notification) if told.is_folded(&notification.id) => Row {
+                            key: Some(notification.id),
+                            start,
+                            leads: Some(Leads::Reply(notification.id)),
+                            note: None,
+                            by: Some(notification.who),
+                        },
                         // As a click on it leads: to the note it is
                         // about, or to whose doing it is.
                         Some(notification) => Row {
@@ -377,8 +391,11 @@ impl AppModel {
                             start,
                             leads: Some(notification.about.map_or(Leads::Profile(notification.who), Leads::Thread)),
                             note: notification.note.as_ref().map(|note| note.id),
+                            // Who wrote the note it is, or whose doing
+                            // it is: the same person.
+                            by: Some(notification.who),
                         },
-                        None => Row { key: None, start, leads: None, note: None },
+                        None => Row { key: None, start, leads: None, note: None, by: None },
                     });
                     Rows { rows: rows.collect(), here: page.position.get(), marked: page.marked }
                 }
@@ -725,6 +742,18 @@ impl AppModel {
         }
     }
 
+    /// `a` was pressed: show the profile of whoever wrote the note the
+    /// keyboard is at, as a click on their picture in its row does. A
+    /// note somebody reposted is its author's, and not theirs; something
+    /// the account is told of with no note to it is whose doing it is.
+    /// Not if that profile is open already, on show or under what is.
+    pub fn handle_go_to_author(&mut self) -> Task<cosmic::Action<Message>> {
+        match self.row_at_the_keys().and_then(|row| row.by) {
+            Some(author) => self.handle_open_profile(author),
+            None => Task::none(),
+        }
+    }
+
     /// `?` was pressed: show what the keys do, in the view that says so.
     pub fn handle_show_keys(&mut self) -> Task<cosmic::Action<Message>> {
         if self.keys_go_elsewhere() {
@@ -893,7 +922,8 @@ mod tests {
 
     /// Rows of notes that start at `starts`, the first of them note 1.
     fn rows(starts: &[f32]) -> Vec<Row> {
-        starts.iter().enumerate().map(|(nth, start)| Row::of_note(id(nth as u8 + 1), *start)).collect()
+        let by = Keys::generate().public_key();
+        starts.iter().enumerate().map(|(nth, start)| Row::of_note(id(nth as u8 + 1), by, *start)).collect()
     }
 
     /// Where a step from `here` leads with no row marked: where the list
@@ -1027,9 +1057,14 @@ mod tests {
         let rows = under(300.0, rows(&[0.0, 120.0, 200.0]));
         let starts: Vec<f32> = rows.iter().map(|row| row.start).collect();
         assert_eq!(starts, [0.0, 300.0, 420.0, 500.0]);
-        // The top is no row: nothing to mark, and nothing to open.
-        assert_eq!((rows[0].key, rows[0].leads), (None, None));
+        // The top is no row: nothing to mark, nothing to open, and
+        // nobody's.
+        assert_eq!((rows[0].key, rows[0].leads, rows[0].by), (None, None, None));
         assert_eq!((rows[1].key, rows[1].leads), (Some(id(1)), Some(Leads::Thread(id(1)))));
+        // A note's row is whoever wrote it, wherever it stands.
+        let author = Keys::generate().public_key();
+        assert_eq!(Row::of_note(id(9), author, 0.0).by, Some(author));
+        assert_eq!(under(300.0, vec![Row::of_note(id(9), author, 0.0)])[1].by, Some(author));
 
         // From the very top, the first note; from there, back to the top.
         assert_eq!(stepped(&rows, 0.0, None, Step::Next), Some((Some(1), 300.0)));

@@ -146,6 +146,7 @@
 //! | `s` | Search: a page to search on, with the keyboard where the search is typed |
 //! | `n` | Show the notifications |
 //! | `p` | Show your own profile |
+//! | `a` | Show the profile of the marked note's author, as a click on their picture does: of a reposted note, who wrote it; of a reaction, a repost or a zap in the notifications, who did it |
 //! | `.` | Show the notes that wait, as the button over the list does |
 //! | `?` | Show what the keys do |
 //! | Ctrl+P | In the composer: what is being written as it will show, and back to writing it |
