@@ -165,12 +165,14 @@ impl AppModel {
     /// again when the popup next opens or Refresh is pressed (see
     /// [`AppModel::look_again_for_what_nobody_answered_for`]).
     pub fn handle_image_loaded(&mut self, request: ImageRequest, result: Result<LoadedImage, Unfetched>) {
+        // Why a picture does not show is said in the journal, whatever
+        // the reason: dead links are ordinary on Nostr and not worth a
+        // banner, but whoever wonders why a row shows a link where a
+        // picture was meant has somewhere to look.
         match &result {
             Ok(_) => {}
-            // Why a picture that is there does not show is worth knowing.
             Err(why) if why.passing => tracing::info!("picture not shown for now ({}): {}", why.reason, request.url),
-            // Dead links are ordinary on Nostr: not worth a banner.
-            Err(why) => tracing::debug!("picture not shown ({}): {}", why.reason, request.url),
+            Err(why) => tracing::info!("picture not shown ({}): {}", why.reason, request.url),
         }
         self.images.finish(request, result);
     }
