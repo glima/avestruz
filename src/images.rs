@@ -28,7 +28,12 @@
 //!
 //! What a picture takes is bounded three ways: by that size, by a limit on
 //! how large one may decode before it is made smaller, and by a budget on
-//! the bytes kept, with the pictures least recently shown dropped first. A
+//! the bytes kept, with the pictures least recently shown dropped first.
+//! A photograph as a phone takes it now, of twenty-four million pixels
+//! or fifty, is within that limit; what it takes while it is decoded is
+//! a hundred megabytes and more, so such are decoded one at a time, and
+//! made smaller before anything else is done with them (see
+//! [`shrunk`]). A
 //! dropped picture is fetched again if it comes back into view; there is no
 //! disk cache yet.
 //!
@@ -69,7 +74,8 @@
 //! | Limit | Value | Constant |
 //! |---|---|---|
 //! | One download | 16 MiB | [`MAX_DOWNLOAD_BYTES`] |
-//! | One picture, decoded | 64 MiB | [`MAX_DECODED_BYTES`] |
+//! | Decoding one picture | 256 MiB | [`MAX_DECODED_BYTES`] |
+//! | Pictures over 64 MiB decoded, at once | 1 | [`LARGE_DECODED_BYTES`] |
 //! | The frames of one that moves | 64 MiB | [`MAX_ANIMATION_BYTES`] |
 //! | The frames read of one | 2000 | [`MAX_FRAMES_READ`] |
 //! | All pictures, as kept | 256 MiB | [`DEFAULT_BUDGET_BYTES`] |
@@ -89,7 +95,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cosmic::widget::image::Handle;
 use tokio::sync::mpsc;
@@ -101,8 +107,28 @@ use crate::views::components::{LIST_MAX_WIDTH, POPUP_MAX_WIDTH};
 /// How large a picture may be to download.
 const MAX_DOWNLOAD_BYTES: usize = 16 * 1024 * 1024;
 
-/// How large a picture may be once decoded (four bytes a pixel): 4096×4096.
-const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
+/// How much decoding one picture may take: what a camera of some eighty
+/// million pixels takes as a JPEG (three bytes a pixel), and one of
+/// sixty-four million with see-through pixels (four). Phones take
+/// pictures of twenty-four and of fifty million; more than this is not a
+/// picture anybody took.
+const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// How large a picture may decode (at four bytes a pixel) and still be
+/// decoded while others are: a larger one waits its turn behind
+/// [`ONE_LARGE`], so that what several of them take at once is what one
+/// does.
+const LARGE_DECODED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Held while a large picture is decoded (see [`LARGE_DECODED_BYTES`]).
+static ONE_LARGE: Mutex<()> = Mutex::new(());
+
+/// How many times as wide as it is kept a picture is first made, where
+/// it came larger than that, before it is made the size it is kept at:
+/// quickly, by taking the mean of the pixels that fall together. The
+/// careful sizing after it then has a picture near its size to work on,
+/// and not one of tens of millions of pixels.
+const SHRUNK_TIMES: u32 = 2;
 
 /// How many bytes the frames kept of one picture that moves may take.
 const MAX_ANIMATION_BYTES: usize = 64 * 1024 * 1024;
@@ -403,11 +429,21 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     {
         return Ok(moving);
     }
-    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let read = || image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string());
+    // A large one waits for any other large one to be done with: what is
+    // held is nothing, and a decoder that panicked left nothing wrong.
+    let (width, height) = read()?.into_dimensions().map_err(|e| e.to_string())?;
+    let large = u64::from(width) * u64::from(height) * 4 > LARGE_DECODED_BYTES;
+    let _turn = large.then(|| ONE_LARGE.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut reader = read()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(max_decoded_bytes);
     reader.limits(limits);
-    let pixels = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    // Made smaller as it came, in whatever its pixels are made of, and
+    // only then given four bytes a pixel.
+    let smaller = shrunk(reader.decode().map_err(|e| e.to_string())?, shape, scale);
+    let shrunk_width = smaller.width();
+    let pixels = smaller.into_rgba8();
     // Cut to its shape first, and made round last: the edge of an avatar
     // is softened over one pixel of the picture kept, not of the one that
     // came.
@@ -417,11 +453,45 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
         ImageShape::Strip => middle(&pixels, (STRIP_ASPECT, 1)),
         ImageShape::Thumbnail => middle(&pixels, THUMBNAIL_ASPECT),
     };
-    let (width, height) = pixels.dimensions();
+    // How large it is, in its shape: as it came, where that was not
+    // made smaller, and in the same proportions where it was.
+    let (cut_width, cut_height) = pixels.dimensions();
+    let times = f64::from(width) / f64::from(shrunk_width.max(1));
+    let (width, height) = match shape {
+        ImageShape::Original => (width, height),
+        _ if times > 1.0 => ((f64::from(cut_width) * times).round() as u32, (f64::from(cut_height) * times).round() as u32),
+        _ => (cut_width, cut_height),
+    };
     let pixels = sized(pixels, shape, scale);
     let pixels = if shape == ImageShape::Circle { circle(&pixels) } else { pixels };
     let (across, down) = pixels.dimensions();
-    Ok(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width, height))
+    Ok(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width.max(1), height.max(1)))
+}
+
+/// `picture`, as it was decoded, made smaller if it is far larger than
+/// what is kept of a picture of the shape `shape` on a screen of `scale`
+/// pixels to the point: down to [`SHRUNK_TIMES`] as wide as that, in its
+/// own proportions, and never larger than it came.
+///
+/// A photograph of fifty million pixels is two hundred megabytes at four
+/// bytes a pixel, to be shown in a row a few hundred points wide. Made
+/// smaller while it is still what it was decoded as, the rest of what is
+/// done to it is done to a picture a hundredth the size.
+fn shrunk(picture: image::DynamicImage, shape: ImageShape, scale: f32) -> image::DynamicImage {
+    let (width, height) = (picture.width(), picture.height());
+    let wanted = ((shape.widest() * scale).ceil().max(1.0) as u32).saturating_mul(SHRUNK_TIMES);
+    // What a picture is cut to is as wide or as tall as it is: one that
+    // is cut has that much of both to be cut from.
+    let had = match shape {
+        ImageShape::Original => width,
+        ImageShape::Circle | ImageShape::Strip | ImageShape::Thumbnail => width.min(height),
+    };
+    if had <= wanted || width == 0 || height == 0 {
+        return picture;
+    }
+    let across = (u64::from(width) * u64::from(wanted) / u64::from(had)).max(1) as u32;
+    let down = (u64::from(height) * u64::from(wanted) / u64::from(had)).max(1) as u32;
+    picture.thumbnail_exact(across, down)
 }
 
 /// How long a frame that says it shows for `numerator / denominator`
@@ -707,7 +777,7 @@ impl ImageStore {
 mod tests {
     use super::{
         ImageRequest, ImageShape, ImageState, ImageStore, LARGEST_AVATAR, LoadedImage, MAX_DECODED_BYTES, MAX_IN_FLIGHT,
-        STRIP_ASPECT, THUMBNAIL_ASPECT, animated, as_png, circle, decode, middle, shown_as_png, sized,
+        STRIP_ASPECT, THUMBNAIL_ASPECT, animated, as_png, circle, decode, middle, shown_as_png, shrunk, sized,
     };
     use crate::http::Unfetched;
     use crate::views::components::LIST_MAX_WIDTH;
@@ -956,6 +1026,46 @@ mod tests {
         let row = LIST_MAX_WIDTH as u32;
         let big = decode(&png(row * 4, row * 4), ImageShape::Original, 1 << 28, 1.0).unwrap();
         assert_eq!(big.bytes(), (row * row * 4) as usize);
+    }
+
+    #[test]
+    fn a_picture_far_larger_than_it_is_kept_is_made_smaller_as_it_came() {
+        use image::{DynamicImage, RgbImage};
+
+        let picture = |width: u32, height: u32| DynamicImage::ImageRgb8(RgbImage::new(width, height));
+        let size = |picture: DynamicImage| (picture.width(), picture.height());
+        // In a note, twice as wide as its row at the most, in its own
+        // proportions, and still three bytes a pixel.
+        let row = LIST_MAX_WIDTH as u32;
+        let smaller = shrunk(picture(4 * row, 6 * row), ImageShape::Original, 1.0);
+        assert!(matches!(smaller, DynamicImage::ImageRgb8(_)));
+        assert_eq!(size(smaller), (2 * row, 3 * row));
+        // On a screen of two pixels to the point it is kept twice as large.
+        assert_eq!(size(shrunk(picture(8 * row, 4 * row), ImageShape::Original, 2.0)), (4 * row, 2 * row));
+        // One that is not that large is left as it is, however tall.
+        assert_eq!(size(shrunk(picture(2 * row, 50 * row), ImageShape::Original, 1.0)), (2 * row, 50 * row));
+        assert_eq!(size(shrunk(picture(10, 10), ImageShape::Original, 1.0)), (10, 10));
+        // One that is cut keeps enough of both to be cut from.
+        let avatar = 2 * LARGEST_AVATAR as u32;
+        assert_eq!(size(shrunk(picture(3_000, 2_000), ImageShape::Circle, 1.0)), (avatar * 3 / 2, avatar));
+        assert_eq!(size(shrunk(picture(2_000, 3_000), ImageShape::Circle, 1.0)), (avatar, avatar * 3 / 2));
+    }
+
+    #[test]
+    fn a_picture_that_was_made_smaller_is_still_as_large_as_it_came() {
+        // Far wider than a row: laid out by its own size, kept at the row's.
+        let row = LIST_MAX_WIDTH as u32;
+        let wide = decode(&png(3_000, 1_500), ImageShape::Original, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert_eq!((wide.width, wide.height), (3_000, 1_500));
+        assert_eq!(wide.bytes(), (row * (row / 2) * 4) as usize);
+        // Cut to a shape, it is as large as what was cut out of it.
+        let round = decode(&png(3_000, 1_500), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert_eq!((round.width, round.height), (1_500, 1_500));
+        assert_eq!(round.bytes(), (LARGEST_AVATAR as usize).pow(2) * 4);
+        // And one that is larger than a picture could be decoded at all
+        // before is one now: a phone's photograph.
+        assert!(u64::from(3_000_u32) * 1_500 * 4 < super::LARGE_DECODED_BYTES);
+        assert!(4_284 * 5_712 * 4 > super::LARGE_DECODED_BYTES && 4_284 * 5_712 * 4 < MAX_DECODED_BYTES);
     }
 
     #[test]
