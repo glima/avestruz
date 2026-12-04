@@ -840,6 +840,10 @@
 //! A picture is kept at the size it is shown at on the screen, not as it
 //! came: a list of them scrolls at the screen's pace, and they take a
 //! fraction of the memory.
+//! A picture that moves (a GIF, an animated WebP or PNG) moves where it
+//! is, over and over, for as long as any of it is in view; one of more
+//! frames than there is room to keep moves at its own pace in fewer
+//! steps. Avatars and the pictures beside links stay still.
 //! A click on a picture opens the note, as a click on its text does.
 //! A picture that can't be had shows as the link it came as. Where that
 //! is because nobody answered for it (no network, a server that failed),

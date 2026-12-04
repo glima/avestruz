@@ -32,6 +32,17 @@
 //! dropped picture is fetched again if it comes back into view; there is no
 //! disk cache yet.
 //!
+//! A picture that moves (a GIF, an animated WebP or PNG) in a note is
+//! kept as its frames, each as long as it says it shows (see
+//! [`Animation`]), and [`Picture`](crate::views::components::Picture)
+//! shows the one whose turn it is, over and over. Its frames are kept no
+//! larger than they came, whatever the screen, and there may be no more
+//! of them than [`MAX_ANIMATION_BYTES`] hold: of one that has more, every
+//! other frame is left out, and again until they fit, each one kept
+//! shown for as long as those left out after it were. It still moves at
+//! the pace it was made to, in fewer steps. Avatars, the pictures across
+//! profiles and those beside links stay still: their first frame.
+//!
 //! Addresses come from whoever wrote a profile or a note. They are fetched
 //! as everything is (see [`crate::http`]), and both the download and the
 //! decoded picture are capped.
@@ -59,6 +70,8 @@
 //! |---|---|---|
 //! | One download | 16 MiB | [`MAX_DOWNLOAD_BYTES`] |
 //! | One picture, decoded | 64 MiB | [`MAX_DECODED_BYTES`] |
+//! | The frames of one that moves | 64 MiB | [`MAX_ANIMATION_BYTES`] |
+//! | The frames read of one | 2000 | [`MAX_FRAMES_READ`] |
 //! | All pictures, as kept | 256 MiB | [`DEFAULT_BUDGET_BYTES`] |
 //! | Fetches at once | 8 | [`MAX_IN_FLIGHT`] |
 //!
@@ -76,6 +89,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Cursor;
+use std::sync::Arc;
 
 use cosmic::widget::image::Handle;
 use tokio::sync::mpsc;
@@ -89,6 +103,19 @@ const MAX_DOWNLOAD_BYTES: usize = 16 * 1024 * 1024;
 
 /// How large a picture may be once decoded (four bytes a pixel): 4096×4096.
 const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How many bytes the frames kept of one picture that moves may take.
+const MAX_ANIMATION_BYTES: usize = 64 * 1024 * 1024;
+
+/// How many frames of a picture that moves are read at the most: what
+/// comes after is left out, and it starts over from there.
+const MAX_FRAMES_READ: usize = 2_000;
+
+/// How long a frame that says it shows for no time, or nearly none, is
+/// shown, in milliseconds, and what counts as nearly none: what browsers
+/// do with such, which is what those who make them see.
+const FRAME_DEFAULT_MS: u64 = 100;
+const FRAME_SHORTEST_MS: u64 = 20;
 
 /// How many pictures may be on their way at once.
 const MAX_IN_FLIGHT: usize = 8;
@@ -159,11 +186,56 @@ pub struct ImageRequest {
     pub shape: ImageShape,
 }
 
+/// The frames of a picture that moves, in the order they show, over and
+/// over.
+pub struct Animation {
+    /// Each frame, and when its turn ends, in milliseconds from when the
+    /// first one's starts.
+    frames: Vec<(Handle, u64)>,
+}
+
+impl Animation {
+    /// How long all of it takes, once through, in milliseconds.
+    fn length(&self) -> u64 {
+        self.frames.last().map_or(0, |(_, ends)| *ends).max(1)
+    }
+
+    /// The frame that shows `elapsed` milliseconds after it started, and
+    /// for how many more it does: it starts over when it is through.
+    /// `None` of one that has no frames, which none that was read has.
+    pub fn at(&self, elapsed: u64) -> Option<(&Handle, u64)> {
+        let into = elapsed % self.length();
+        let turn = self.frames.partition_point(|(_, ends)| *ends <= into).min(self.frames.len().saturating_sub(1));
+        self.frames.get(turn).map(|(frame, ends)| (frame, ends.saturating_sub(into).max(1)))
+    }
+
+    /// How many frames it has.
+    pub fn frames(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// The bytes its frames take.
+    fn bytes(&self) -> usize {
+        self.frames.iter().map(|(frame, _)| handle_bytes(frame)).sum()
+    }
+}
+
+/// The bytes the pixels of `handle` take, if it holds pixels.
+fn handle_bytes(handle: &Handle) -> usize {
+    match handle {
+        Handle::Rgba { pixels, .. } => pixels.len(),
+        _ => 0,
+    }
+}
+
 /// A picture ready to draw.
 #[derive(Clone)]
 pub struct LoadedImage {
     /// Its pixels, as many as it takes where it is shown: see [`sized`].
+    /// Of a picture that moves, its first frame.
     pub handle: Handle,
+    /// Its frames, if it moves and was asked for as it came.
+    pub animation: Option<Arc<Animation>>,
     /// How large the picture itself is, in the shape it was asked for in:
     /// what it is laid out by. A picture is shown no wider than this many
     /// points, and as tall as its proportions make it.
@@ -172,11 +244,37 @@ pub struct LoadedImage {
 }
 
 impl LoadedImage {
-    /// The bytes the pixels kept take.
+    /// A picture that does not move: `handle`, of a picture `width` by
+    /// `height`.
+    pub fn still(handle: Handle, width: u32, height: u32) -> Self {
+        Self { handle, animation: None, width, height }
+    }
+
+    /// A picture that moves, `width` by `height`: `frames`, in the
+    /// order they show, each with for how many milliseconds it does.
+    /// `None` of fewer than two: that does not move.
+    pub fn moving(frames: Vec<(Handle, u64)>, width: u32, height: u32) -> Option<Self> {
+        if frames.len() < 2 {
+            return None;
+        }
+        let mut ends = 0;
+        let frames: Vec<(Handle, u64)> = frames
+            .into_iter()
+            .map(|(frame, shows)| {
+                ends += shows.max(1);
+                (frame, ends)
+            })
+            .collect();
+        let handle = frames.first()?.0.clone();
+        Some(Self { handle, animation: Some(Arc::new(Animation { frames })), width, height })
+    }
+
+    /// The bytes the pixels kept take: of all its frames, if it moves.
     fn bytes(&self) -> usize {
-        match &self.handle {
-            Handle::Rgba { pixels, .. } => pixels.len(),
-            _ => self.width as usize * self.height as usize * 4,
+        match (&self.animation, &self.handle) {
+            (Some(animation), _) => animation.bytes(),
+            (None, Handle::Rgba { pixels, .. }) => pixels.len(),
+            (None, _) => self.width as usize * self.height as usize * 4,
         }
     }
 }
@@ -298,6 +396,13 @@ fn sized(mut pixels: image::RgbaImage, shape: ImageShape, scale: f32) -> image::
 /// from the bytes themselves, not from the address or what the server
 /// called it.
 fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -> Result<LoadedImage, String> {
+    // One that moves, in a note, is its frames. Whatever keeps them from
+    // being read leaves the picture to be read as one that does not.
+    if shape == ImageShape::Original
+        && let Some(moving) = animated(bytes, max_decoded_bytes, MAX_ANIMATION_BYTES)
+    {
+        return Ok(moving);
+    }
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(max_decoded_bytes);
@@ -316,7 +421,108 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     let pixels = sized(pixels, shape, scale);
     let pixels = if shape == ImageShape::Circle { circle(&pixels) } else { pixels };
     let (across, down) = pixels.dimensions();
-    Ok(LoadedImage { handle: Handle::from_rgba(across, down, pixels.into_raw()), width, height })
+    Ok(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width, height))
+}
+
+/// How long a frame that says it shows for `numerator / denominator`
+/// milliseconds is shown, in milliseconds (see [`FRAME_DEFAULT_MS`]).
+fn frame_ms((numerator, denominator): (u32, u32)) -> u64 {
+    let said = u64::from(numerator) / u64::from(denominator.max(1));
+    if said < FRAME_SHORTEST_MS { FRAME_DEFAULT_MS } else { said }
+}
+
+/// The frames `read` gives, each for as long as it says, kept at the size
+/// a picture in a note is on a screen of a pixel to the point, in no more
+/// than `max_bytes` (see the [module docs](self) for what is left out of
+/// one that has more). What could not be read of them ends them where
+/// they are. `None` if that leaves fewer than two: it does not move.
+fn frames_kept(read: image::Frames<'_>, max_bytes: usize) -> Option<LoadedImage> {
+    // Every `stride`th frame read is kept, and the others add how long
+    // they show to the one kept before them.
+    let mut stride = 1;
+    let mut kept: Vec<(image::RgbaImage, u64)> = Vec::new();
+    let mut size = None;
+    let mut bytes = 0;
+    for (nth, frame) in read.take(MAX_FRAMES_READ).enumerate() {
+        let Ok(frame) = frame else {
+            break;
+        };
+        let shows = frame_ms(frame.delay().numer_denom_ms());
+        if nth % stride != 0 {
+            if let Some((_, last)) = kept.last_mut() {
+                *last += shows;
+            }
+            continue;
+        }
+        let pixels = frame.into_buffer();
+        size.get_or_insert(pixels.dimensions());
+        // No larger than it came, whatever the screen: there are many of
+        // them.
+        let pixels = sized(pixels, ImageShape::Original, 1.0);
+        bytes += pixels.as_raw().len();
+        kept.push((pixels, shows));
+        while bytes > max_bytes && kept.len() > 2 {
+            stride *= 2;
+            let mut thinned: Vec<(image::RgbaImage, u64)> = Vec::with_capacity(kept.len() / 2 + 1);
+            for (at, (pixels, shows)) in kept.drain(..).enumerate() {
+                match thinned.last_mut() {
+                    Some((_, last)) if at % 2 == 1 => *last += shows,
+                    _ => thinned.push((pixels, shows)),
+                }
+            }
+            kept = thinned;
+            bytes = kept.iter().map(|(pixels, _)| pixels.as_raw().len()).sum();
+        }
+    }
+    let (width, height) = size?;
+    if kept.len() < 2 || bytes > max_bytes {
+        return None;
+    }
+    let frames = kept
+        .into_iter()
+        .map(|(pixels, shows)| {
+            let (across, down) = pixels.dimensions();
+            (Handle::from_rgba(across, down, pixels.into_raw()), shows)
+        })
+        .collect();
+    LoadedImage::moving(frames, width, height)
+}
+
+/// The picture `bytes` are, if it is one that moves: a GIF, a WebP or a
+/// PNG with more than one frame, none of them larger decoded than
+/// `max_decoded_bytes`. `None` for anything else, and for one that could
+/// not be read as such: it is then read as a picture that does not move,
+/// which says what is wrong with it.
+fn animated(bytes: &[u8], max_decoded_bytes: u64, max_bytes: usize) -> Option<LoadedImage> {
+    use image::codecs::gif::GifDecoder;
+    use image::codecs::png::PngDecoder;
+    use image::codecs::webp::WebPDecoder;
+    use image::{AnimationDecoder, ImageDecoder, ImageFormat};
+
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(max_decoded_bytes);
+    let fits = |(width, height): (u32, u32)| u64::from(width) * u64::from(height) * 4 <= max_decoded_bytes;
+    match image::guess_format(bytes).ok()? {
+        ImageFormat::Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            decoder.set_limits(limits).ok()?;
+            fits(decoder.dimensions()).then(|| frames_kept(decoder.into_frames(), max_bytes))?
+        }
+        ImageFormat::WebP => {
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            decoder.set_limits(limits).ok()?;
+            (decoder.has_animation() && fits(decoder.dimensions())).then(|| frames_kept(decoder.into_frames(), max_bytes))?
+        }
+        ImageFormat::Png => {
+            let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
+            decoder.set_limits(limits).ok()?;
+            if !decoder.is_apng().ok()? || !fits(decoder.dimensions()) {
+                return None;
+            }
+            frames_kept(decoder.apng().ok()?.into_frames(), max_bytes)
+        }
+        _ => None,
+    }
 }
 
 /// Fetch and decode the picture `request` asks for, for a screen of `scale`
@@ -500,8 +706,8 @@ impl ImageStore {
 #[cfg(test)]
 mod tests {
     use super::{
-        ImageRequest, ImageShape, ImageState, ImageStore, LARGEST_AVATAR, LoadedImage, MAX_IN_FLIGHT, STRIP_ASPECT,
-        THUMBNAIL_ASPECT, as_png, circle, decode, middle, shown_as_png, sized,
+        ImageRequest, ImageShape, ImageState, ImageStore, LARGEST_AVATAR, LoadedImage, MAX_DECODED_BYTES, MAX_IN_FLIGHT,
+        STRIP_ASPECT, THUMBNAIL_ASPECT, animated, as_png, circle, decode, middle, shown_as_png, sized,
     };
     use crate::http::Unfetched;
     use crate::views::components::LIST_MAX_WIDTH;
@@ -509,7 +715,7 @@ mod tests {
 
     /// A picture of `side`×`side` pixels: `side * side * 4` bytes.
     fn picture(side: u32) -> LoadedImage {
-        LoadedImage { handle: Handle::from_rgba(side, side, vec![0; (side * side * 4) as usize]), width: side, height: side }
+        LoadedImage::still(Handle::from_rgba(side, side, vec![0; (side * side * 4) as usize]), side, side)
     }
 
     fn original(url: &str) -> ImageRequest {
@@ -869,10 +1075,101 @@ mod tests {
     #[test]
     fn what_is_shown_of_a_picture_is_a_png_of_the_pixels_kept() {
         let pixels: Vec<u8> = (0..2 * 3 * 4).map(|nth| nth as u8 * 10).collect();
-        let loaded = LoadedImage { handle: Handle::from_rgba(2, 3, pixels.clone()), width: 20, height: 30 };
+        let loaded = LoadedImage::still(Handle::from_rgba(2, 3, pixels.clone()), 20, 30);
         let png = shown_as_png(&loaded).unwrap();
         let read = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         assert_eq!((read.width(), read.height()), (2, 3));
         assert_eq!(read.into_rgba8().into_raw(), pixels);
+    }
+
+    /// A GIF `side` pixels a side, whose frames are each all of one of
+    /// `colours` and show for as many milliseconds as is said with it.
+    fn gif(side: u32, colours: &[([u8; 3], u32)]) -> Vec<u8> {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        use image::{Delay, Frame};
+
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            encoder.set_repeat(Repeat::Infinite).unwrap();
+            for ([red, green, blue], shows) in colours {
+                let pixels = image::RgbaImage::from_pixel(side, side, image::Rgba([*red, *green, *blue, 255]));
+                encoder.encode_frame(Frame::from_parts(pixels, 0, 0, Delay::from_numer_denom_ms(*shows, 1))).unwrap();
+            }
+        }
+        bytes
+    }
+
+    /// The colour of the first pixel of `frame`.
+    fn colour(frame: &Handle) -> [u8; 3] {
+        let Handle::Rgba { pixels, .. } = frame else {
+            panic!("a frame is kept as its pixels");
+        };
+        [pixels[0], pixels[1], pixels[2]]
+    }
+
+    const RED: [u8; 3] = [255, 0, 0];
+    const GREEN: [u8; 3] = [0, 255, 0];
+    const BLUE: [u8; 3] = [0, 0, 255];
+
+    #[test]
+    fn a_picture_that_moves_is_kept_as_its_frames_each_for_as_long_as_it_says() {
+        // The second shows for no time it says: for as long as such do.
+        let moving = gif(4, &[(RED, 200), (GREEN, 0), (BLUE, 300)]);
+        let loaded = decode(&moving, ImageShape::Original, MAX_DECODED_BYTES, 2.0).unwrap();
+        assert_eq!((loaded.width, loaded.height), (4, 4));
+        let animation = loaded.animation.as_ref().expect("it moves");
+        assert_eq!(animation.frames(), 3);
+        // No larger than it came, whatever the screen; and all of it is
+        // counted against what is kept.
+        assert_eq!(loaded.bytes(), 3 * 4 * 4 * 4);
+        assert_eq!(colour(&loaded.handle), RED, "its first frame stands for it");
+
+        let at = |elapsed: u64| animation.at(elapsed).map(|(frame, more)| (colour(frame), more)).unwrap();
+        assert_eq!(at(0), (RED, 200));
+        assert_eq!(at(199), (RED, 1));
+        assert_eq!(at(200), (GREEN, 100));
+        assert_eq!(at(300), (BLUE, 300));
+        assert_eq!(at(599), (BLUE, 1));
+        // And over again.
+        assert_eq!(at(600), (RED, 200));
+        assert_eq!(at(600 * 1_000 + 250), (GREEN, 50));
+    }
+
+    #[test]
+    fn only_a_picture_in_a_note_moves_and_only_one_of_more_than_a_frame() {
+        let moving = gif(8, &[(RED, 100), (GREEN, 100)]);
+        for shape in [ImageShape::Circle, ImageShape::Strip, ImageShape::Thumbnail] {
+            let still = decode(&moving, shape, MAX_DECODED_BYTES, 1.0).unwrap();
+            assert!(still.animation.is_none(), "{shape:?}");
+        }
+        let one = decode(&gif(8, &[(RED, 100)]), ImageShape::Original, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert!(one.animation.is_none());
+        assert_eq!(one.bytes(), 8 * 8 * 4);
+        // One whose frames would decode too large is refused, as any
+        // picture is.
+        assert!(decode(&moving, ImageShape::Original, 8 * 8 * 4 - 1, 1.0).is_err());
+    }
+
+    #[test]
+    fn a_picture_of_more_frames_than_are_kept_moves_at_its_pace_in_fewer_steps() {
+        // Ten frames of 100 ms, in room for four: every fourth is kept,
+        // each for as long as those left out after it showed.
+        let colours: Vec<([u8; 3], u32)> = (0..10).map(|nth| ([nth * 20, 0, 0], 100)).collect();
+        let frame = 4 * 4 * 4;
+        let thinned = animated(&gif(4, &colours), MAX_DECODED_BYTES, 4 * frame).expect("it still moves");
+        let animation = thinned.animation.as_ref().unwrap();
+        assert_eq!(animation.frames(), 3);
+        assert!(thinned.bytes() <= 4 * frame);
+        let at = |elapsed: u64| animation.at(elapsed).map(|(frame, more)| (colour(frame)[0], more)).unwrap();
+        assert_eq!([at(0), at(400), at(800)], [(0, 400), (80, 400), (160, 200)]);
+        assert_eq!(at(1_000), (0, 400), "as long as it was, once through");
+
+        // In room for all of them, all are kept.
+        let whole = animated(&gif(4, &colours), MAX_DECODED_BYTES, 10 * frame).unwrap();
+        assert_eq!(whole.animation.as_ref().unwrap().frames(), 10);
+        // And what is no picture that moves is none.
+        assert!(animated(b"not a picture", MAX_DECODED_BYTES, 10 * frame).is_none());
+        assert!(LoadedImage::moving(vec![(Handle::from_rgba(1, 1, vec![0; 4]), 100)], 1, 1).is_none());
     }
 }

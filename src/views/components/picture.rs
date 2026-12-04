@@ -21,21 +21,45 @@
 //! there and then; it draws it smoothly whatever its size; and it takes
 //! its proportions from the pixels. This one is told its size.
 //!
+//! A picture that moves shows the frame whose turn it is (see
+//! [`Animation`]). Which that is goes by the time alone, counted from
+//! one moment for every picture: nothing of it is kept in the model, and
+//! a picture that is built again, as its row is whenever anything
+//! changes, goes on from where it was. The widget is told the time
+//! before every frame the popup draws, notes it, and asks for the next
+//! frame when its own next one is due; while it is out of view it asks
+//! for nothing, and a popup that is closed draws nothing at all. No
+//! message is sent for any of it.
+//!
 //! A click on a picture is a click on its row, and the picture takes none
 //! of them but one: with the right button, if it was told what that does.
 //! The toolkit's own way of hearing a click, an area around a widget,
 //! takes every press of the left button for itself, whether it was told
 //! what one does or not, and the row would hear of none.
 
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+
 use cosmic::iced::core::image::{self, FilterMethod};
 use cosmic::iced::core::layout;
 use cosmic::iced::core::mouse;
 use cosmic::iced::core::renderer;
-use cosmic::iced::core::widget::Tree;
+use cosmic::iced::core::widget::tree::{self, Tree};
+use cosmic::iced::core::window;
 use cosmic::iced::core::{Clipboard, Element, Event, Layout, Length, Radians, Rectangle, Shell, Size, Widget, border};
 use cosmic::widget::image::Handle;
 
-use crate::images::LoadedImage;
+use crate::images::{Animation, LoadedImage};
+
+/// The moment the frames of every picture that moves are counted from:
+/// the first time any of them was asked what time it is.
+static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// How long ago [`STARTED`] was at the last frame the popup drew, in
+/// milliseconds: what says which frame of a picture that moves shows.
+/// Widget state, and no more than what the widget was last told.
+#[derive(Default)]
+struct Elapsed(u64);
 
 /// How far, in pixels, what is kept of a picture may be from the room it
 /// is drawn in and still be drawn pixel for pixel: less than one. A row is
@@ -45,6 +69,8 @@ const SAME_SIZE: f32 = 1.0;
 /// A picture in a note. See the [module docs](self).
 pub struct Picture<Message> {
     handle: Handle,
+    /// Its frames, if it moves.
+    animation: Option<Arc<Animation>>,
     /// How large the picture itself is: what it is laid out by.
     size: Size,
     radius: f32,
@@ -57,6 +83,7 @@ impl<Message> Picture<Message> {
     pub fn new(loaded: &LoadedImage) -> Self {
         Self {
             handle: loaded.handle.clone(),
+            animation: loaded.animation.clone(),
             size: Size::new(loaded.width.max(1) as f32, loaded.height.max(1) as f32),
             radius: 0.0,
             on_right_press: None,
@@ -95,6 +122,14 @@ where
     Message: Clone,
     Renderer: image::Renderer<Handle = Handle>,
 {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Elapsed>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Elapsed::default())
+    }
+
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Shrink)
     }
@@ -105,15 +140,29 @@ where
 
     fn update(
         &mut self,
-        _tree: &mut Tree,
+        tree: &mut Tree,
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
+        // A frame is about to be drawn: one that moves notes the time,
+        // and asks for another when its next frame is due. Not while none
+        // of it is in view.
+        if let (Event::Window(window::Event::RedrawRequested(now)), Some(animation)) = (event, &self.animation)
+            && viewport.intersects(&layout.bounds())
+        {
+            let elapsed = now.saturating_duration_since(*STARTED).as_millis() as u64;
+            if let tree::State::Some(_) = &tree.state {
+                tree.state.downcast_mut::<Elapsed>().0 = elapsed;
+            }
+            if let Some((_, more)) = animation.at(elapsed) {
+                shell.request_redraw_at(*now + Duration::from_millis(more));
+            }
+        }
         let right_press = matches!(event, Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)));
         if let Some(message) = self.on_right_press.as_ref().filter(|_| right_press && cursor.is_over(layout.bounds())) {
             shell.publish(message.clone());
@@ -123,7 +172,7 @@ where
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         style: &renderer::Style,
@@ -133,7 +182,16 @@ where
     ) {
         let bounds = layout.bounds();
         let scale = style.scale_factor as f32;
-        let filter_method = match &self.handle {
+        // The frame whose turn it was when the widget was last told the
+        // time, of one that moves.
+        let moving = match (&self.animation, &tree.state) {
+            (Some(animation), tree::State::Some(_)) => {
+                animation.at(tree.state.downcast_ref::<Elapsed>().0).map(|(frame, _)| frame)
+            }
+            _ => None,
+        };
+        let handle = moving.unwrap_or(&self.handle);
+        let filter_method = match handle {
             Handle::Rgba { width, height, .. } => {
                 filter(Size::new(*width, *height), Size::new(bounds.width * scale, bounds.height * scale))
             }
@@ -141,7 +199,7 @@ where
         };
         renderer.draw_image(
             image::Image {
-                handle: self.handle.clone(),
+                handle: handle.clone(),
                 filter_method,
                 rotation: Radians(0.0),
                 border_radius: border::Radius::from(self.radius),
@@ -176,7 +234,7 @@ mod tests {
 
     #[test]
     fn a_picture_takes_a_click_with_the_right_button_and_no_other() {
-        let loaded = LoadedImage { handle: Handle::from_rgba(2, 1, vec![0; 8]), width: 200, height: 100 };
+        let loaded = LoadedImage::still(Handle::from_rgba(2, 1, vec![0; 8]), 200, 100);
         let mut picture: Picture<&str> = Picture::new(&loaded).on_right_press("copy");
         let renderer = crate::views::components::testing::renderer();
         let widget: &mut dyn Widget<&str, cosmic::Theme, cosmic::Renderer> = &mut picture;

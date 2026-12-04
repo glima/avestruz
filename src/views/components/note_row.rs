@@ -2040,10 +2040,7 @@ mod tests {
         let request = ImageRequest { url: picture.to_string(), shape: ImageShape::Thumbnail };
         let (mut arrived, mut failed) = (no_images(), no_images());
         arrived.begin(&request);
-        arrived.finish(
-            request.clone(),
-            Ok(LoadedImage { handle: Handle::from_rgba(160, 90, vec![0; 160 * 90 * 4]), width: 160, height: 90 }),
-        );
+        arrived.finish(request.clone(), Ok(LoadedImage::still(Handle::from_rgba(160, 90, vec![0; 160 * 90 * 4]), 160, 90)));
         failed.begin(&request);
         failed.finish(request, Err(Unfetched::for_good("404")));
         assert_eq!(height(&arrived, &previews), waiting);
@@ -2969,13 +2966,138 @@ mod tests {
         assert_eq!(height(false, 12), plain);
     }
 
+    #[test]
+    fn a_picture_that_moves_in_a_row_of_a_list_shows_the_frame_whose_turn_it_is() {
+        use crate::views::components::{RowHeights, VirtualList, list_scroller, marking};
+        use cosmic::iced::core::renderer::{Headless, Style as Drawn};
+        use cosmic::iced::core::window::{self, RedrawRequest};
+        use cosmic::iced::runtime::user_interface::State;
+        use std::time::{Duration, Instant};
+
+        // A picture of two frames, red for 400 ms and green for 600, in a
+        // note that is nothing else; and the same note with a picture
+        // that does not move.
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+        let url = "https://example.com/moving.gif";
+        let frame = |colour: [u8; 4]| Handle::from_rgba(64, 64, colour.repeat(64 * 64));
+        let request = ImageRequest { url: url.to_string(), shape: ImageShape::Original };
+        let mut moving = no_images();
+        moving.begin(&request);
+        moving.finish(request, Ok(LoadedImage::moving(vec![(frame(RED), 400), (frame(GREEN), 600)], 64, 64).unwrap()));
+        let still = images_with(url, (64, 64));
+        let notes = [note(url)];
+
+        // What the list asks to be drawn again by, told the time `at`,
+        // and which of the two colours it then draws.
+        let shown = |images: &ImageStore, position: f32, at: Instant| -> (RedrawRequest, Option<[u8; 4]>) {
+            let (profiles, previews) = (HashMap::new(), no_previews());
+            let (engagement, seen_on) = (HashMap::new(), HashMap::new());
+            let (videos, expanded) = (Videos::default(), Expanded::default());
+            let context = RowContext {
+                profiles: &profiles,
+                images,
+                previews: &previews,
+                videos: &videos,
+                engagement: &engagement,
+                seen_on: &seen_on,
+                now: 0,
+                accent: Color::WHITE,
+                can_publish: true,
+                repost_menu: None,
+                who: None,
+                via: None,
+                reacting: Reacting::NONE,
+                expanded: &expanded,
+                marked: None,
+                share_copied: None,
+                picture_copied: None,
+                bookmarking: Bookmarking::Unavailable,
+                menu_open: false,
+                sizes: RowSizes::new(SIZE),
+            };
+            // The list as a view has it: its rows in the scroller the
+            // views share, under room enough to scroll the row away.
+            let heights = RowHeights::default();
+            let sizes = context.sizes;
+            let list: VirtualList<'_, Note, _, Message, cosmic::Theme, cosmic::Renderer> = VirtualList::new(
+                &notes,
+                &heights,
+                |note: &Note| note.id,
+                move |note, width| estimated_note_height(note, sizes, width, false),
+                |_, note| marking(opening_thread(note_row(note, &context), note.id, &context), note.id, &context),
+            );
+            let under = cosmic::widget::Space::new().width(Length::Fill).height(Length::Fixed(2_000.0));
+            let place = std::cell::Cell::new(position);
+            let view = list_scroller(&place, cosmic::widget::Column::new().push(list).push(under));
+            let mut renderer = crate::views::components::testing::renderer();
+            let mut interface = UserInterface::build(view, Size::new(WIDTH, 300.0), Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            let told = Event::Window(window::Event::RedrawRequested(at));
+            // A list that is new has itself drawn again at once, while it
+            // finds its place and how tall its rows are: told twice, as
+            // it then is.
+            let mut tell = || {
+                interface
+                    .update(
+                        std::slice::from_ref(&told),
+                        mouse::Cursor::Unavailable,
+                        &mut renderer,
+                        &mut clipboard::Null,
+                        &mut messages,
+                    )
+                    .0
+            };
+            let _ = tell();
+            let state = tell();
+            assert!(messages.is_empty(), "nothing is said for it: {messages:?}");
+            let State::Updated { redraw_request, .. } = state else {
+                panic!("the view is as it was");
+            };
+            let theme = cosmic::Theme::dark();
+            let drawn = Drawn { icon_color: Color::WHITE, text_color: Color::WHITE, scale_factor: 1.0 };
+            interface.draw(&mut renderer, &theme, &drawn, mouse::Cursor::Unavailable);
+            let pixels = renderer.screenshot(Size::new(WIDTH as u32, 300), 1.0, Color::BLACK);
+            let colour = pixels.chunks_exact(4).find_map(|pixel| [RED, GREEN].into_iter().find(|colour| pixel == colour));
+            (redraw_request, colour)
+        };
+
+        // Whichever frame's turn it is now, that one is drawn, and the
+        // list is to be drawn again when the other's comes.
+        // (Counted from when a picture that moves was first told the
+        // time, which is now.)
+        let _ = shown(&moving, 0.0, Instant::now());
+        let now = Instant::now();
+        let (again, first) = shown(&moving, 0.0, now);
+        let RedrawRequest::At(next) = again else {
+            panic!("it asks to be drawn again: {again:?}");
+        };
+        assert!(next > now && next <= now + Duration::from_millis(600), "{:?}", next - now);
+        let (after, second) = shown(&moving, 0.0, next);
+        assert!(first.is_some() && second.is_some());
+        assert_ne!(first, second, "the other frame, when its turn has come");
+        let RedrawRequest::At(then) = after else {
+            panic!("and again: {after:?}");
+        };
+        // For as long as that frame shows; and once round is a second,
+        // whichever frame it started at.
+        let shows = if second == Some(RED) { 400 } else { 600 };
+        assert_eq!(then - next, Duration::from_millis(shows));
+        assert_eq!(shown(&moving, 0.0, now + Duration::from_millis(1_000)).1, first);
+
+        // Scrolled out of view, it asks for nothing; and neither does a
+        // picture that does not move.
+        assert_eq!(shown(&moving, 1_500.0, now).0, RedrawRequest::Wait);
+        assert_eq!(shown(&still, 0.0, now).0, RedrawRequest::Wait);
+    }
+
     /// A store in which the picture at `url`, of `size` pixels, has arrived.
     fn images_with(url: &str, (width, height): (u32, u32)) -> ImageStore {
         let mut images = no_images();
         let request = ImageRequest { url: url.to_string(), shape: ImageShape::Original };
         images.begin(&request);
         let pixels = vec![0; width as usize * height as usize * 4];
-        images.finish(request, Ok(LoadedImage { handle: Handle::from_rgba(width, height, pixels), width, height }));
+        images.finish(request, Ok(LoadedImage::still(Handle::from_rgba(width, height, pixels), width, height)));
         images
     }
 

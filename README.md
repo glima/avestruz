@@ -65,7 +65,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Seen on** — which relays a note was seen on.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
 - **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture.
-- **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row.
+- **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking and speed.

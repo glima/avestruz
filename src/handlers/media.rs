@@ -80,7 +80,9 @@ const PASTED_NAME: &str = "pasted";
 /// of it, and it is the text that is meant.
 const FILE_LIST: &str = "text/uri-list";
 const TEXTS: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
-const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+/// Of the pictures, a GIF first: what offers one offers the picture as it
+/// moves, and beside it, often, one frame of it as a PNG.
+const PICTURES: [&str; 4] = ["image/gif", "image/png", "image/jpeg", "image/webp"];
 
 /// What was on the clipboard when Ctrl+V was pressed in the composer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -630,6 +632,9 @@ mod tests {
         let place = |kind: &str| wanted.iter().position(|allowed| allowed == kind).unwrap();
         assert!(place(FILE_LIST) < place("text/plain;charset=utf-8"));
         assert!(place("text/plain") < place("image/png"));
+        // And a picture as it moves before one frame of it.
+        assert!(place("text/plain") < place("image/gif"));
+        assert!(place("image/gif") < place("image/png"));
     }
 
     #[test]
