@@ -435,6 +435,16 @@ pub enum Message {
     ViaLoaded { address: HandlerAddress, asked: bool, said: Option<Box<Profile>> },
     /// Put what a client says of itself away
     CloseVia,
+    /// The count of the relays this note was seen on was pressed: show which they are under it, or put that away
+    ToggleSeenOn(EventId),
+    /// A click beside the relays a note was seen on: put them away
+    CloseSeenOn,
+    /// A relay was pressed, among those a note was seen on: show the notes it got last, on a page of its own
+    OpenRelay(RelayUrl),
+    /// The end of the notes of the relay this page shows is near: ask it for the ones before
+    LoadOlderRelayNotes(u64),
+    /// The relay this page shows sent the notes before the oldest on show, for the showing of it this numbers, or didn't
+    OlderRelayNotesLoaded { page: u64, serial: u64, result: Result<Vec<Note>, FetchError> },
     /// Ctrl+Shift+S: take a picture of the popup
     TakeScreenshot,
     /// The renderer handed over what it drew of the popup, to be written to a file

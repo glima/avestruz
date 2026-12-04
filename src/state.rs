@@ -456,6 +456,23 @@ pub enum SearchProgress {
     Failed(String),
 }
 
+/// Where a page of a relay's notes is with the notes before the oldest
+/// it shows: the relay is asked for them as the end of the list comes
+/// near, unless it is being asked or there is no use asking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RelayOlder {
+    /// They can be asked for.
+    #[default]
+    Unasked,
+    /// They are being asked for.
+    Asking,
+    /// The relay had none: the list says it ends there.
+    Ended,
+    /// The relay could not be asked, which was said: not again, until
+    /// the relay is shown anew.
+    Failed,
+}
+
 /// A search for people and notes, as its page keeps it. None of it is
 /// written anywhere: what was searched for is gone when the page is.
 pub struct SearchPage {
@@ -469,10 +486,13 @@ pub struct SearchPage {
     pub serial: u64,
     pub words: Option<String>,
     /// The relay whose latest notes are on show, if it was a relay's
-    /// address that was typed, and what the relay says of itself, once it
-    /// has.
+    /// address that was typed, or a relay a note was seen on that was
+    /// pressed, and what the relay says of itself, once it has.
     pub relay: Option<RelayUrl>,
     pub relay_info: Option<RelayInfo>,
+    /// Whether the relay can be asked for the notes before the oldest on
+    /// show.
+    pub relay_older: RelayOlder,
     /// The name at a domain that is being asked of its domain.
     pub naming: Option<String>,
     /// Whether the people found are on show, or the notes.
@@ -507,6 +527,7 @@ impl SearchPage {
             words: None,
             relay: None,
             relay_info: None,
+            relay_older: RelayOlder::default(),
             naming: None,
             what: SearchFor::default(),
             people_progress: SearchProgress::default(),
@@ -1152,6 +1173,9 @@ pub struct AppModel {
     pub who_menu: Option<WhoMenu>,
     /// What the client a note was written with says of itself is on show.
     pub via_menu: Option<ViaMenu>,
+    /// The note the relays it was seen on are on show of, under the count
+    /// of them, if one's are.
+    pub seen_menu: Option<EventId>,
     /// The emoji offered first to react with: the ones used most (see
     /// [`crate::emoji::suggested`]), as the settings have them now.
     pub reaction_suggestions: Vec<String>,

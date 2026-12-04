@@ -17,11 +17,12 @@ use crate::messages::Message;
 use crate::nostr::models::{Note, display_name, short_npub};
 use crate::nostr::relay_lists::NIP_SEARCH;
 use crate::nostr::search::SearchFor;
-use crate::state::{AppModel, SearchPage, SearchProgress};
+use crate::state::{AppModel, RelayOlder, SearchPage, SearchProgress};
 use crate::views::components::note_row::relay_name;
 use crate::views::components::{
     VirtualList, avatar, estimated_note_height, list_scroller, marking, note_row, opening_thread, status_line,
 };
+use crate::views::feed::LOAD_OLDER_WITHIN;
 
 /// How wide someone's picture is among the people found: as in a note's
 /// row.
@@ -128,7 +129,20 @@ impl AppModel {
             move |note, width| estimated_note_height(note, sizes, width, context.expanded.has(&note.id)),
             move |_index, note| marking(opening_thread(note_row(note, &context), note.id, &context), note.id, &context),
         );
-        list_scroller(&page.notes_position, list)
+        // A relay's notes go on as far as the relay has them: the ones
+        // before are asked for as the end of the list comes near, and
+        // the list says when there are no more.
+        let older = page.relay.as_ref().map(|_| page.relay_older);
+        let list = match older {
+            Some(RelayOlder::Unasked) => list.on_near_end(LOAD_OLDER_WITHIN, Message::LoadOlderRelayNotes(page.id)),
+            _ => list,
+        };
+        let end = match older {
+            Some(RelayOlder::Asking) => Some(status_line(fl!("feed-loading-older"))),
+            Some(RelayOlder::Ended) => Some(status_line(fl!("search-relay-end"))),
+            _ => None,
+        };
+        list_scroller(&page.notes_position, widget::Column::new().push(list).push_maybe(end))
     }
 
     /// What is under where the search is typed: what was found, or why

@@ -587,7 +587,7 @@ impl AppModel {
     /// over the list, if one is; the popup itself otherwise, as a click
     /// outside it would, with everything in it kept as it is.
     pub fn handle_escape(&mut self) -> Task<cosmic::Action<Message>> {
-        let who = self.who_menu.take().is_some() | self.via_menu.take().is_some();
+        let who = self.who_menu.take().is_some() | self.via_menu.take().is_some() | self.seen_menu.take().is_some();
         if who || self.repost_menu.is_some() || self.reaction_menu.is_some() || self.menu_open || self.videos.speed_menu() {
             self.repost_menu = None;
             self.reaction_menu = None;
@@ -626,6 +626,7 @@ impl AppModel {
         self.reaction_menu = None;
         self.who_menu = None;
         self.via_menu = None;
+        self.seen_menu = None;
         self.menu_open = false;
         self.share_copied = None;
         self.picture_copied = None;
@@ -698,6 +699,7 @@ impl AppModel {
         // to get here: the list of them is not there to come back to.
         self.who_menu = None;
         self.via_menu = None;
+        self.seen_menu = None;
         Task::batch([kept, scroll_list_to(0.0)])
     }
 

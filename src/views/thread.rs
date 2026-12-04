@@ -205,6 +205,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,

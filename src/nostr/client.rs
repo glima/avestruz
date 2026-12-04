@@ -2561,11 +2561,13 @@ impl NostrService {
     }
 
     /// The notes `relay` got last, as rows show them, the newest first:
-    /// what a relay is like, for whoever typed its address. The account's
-    /// own word, as its search relays are; and as with those, a relay it
-    /// has blocked is not connected to.
-    pub async fn relay_notes(&self, relay: &RelayUrl) -> Result<Vec<Note>, FetchError> {
-        let answers = self.ask_named(std::slice::from_ref(relay), search::latest_notes()).await?;
+    /// what a relay is like, for whoever typed its address or pressed it
+    /// where a note was seen on it. Or, with `until`, the last of those
+    /// written then or before: the page after the one that ended there.
+    /// The account's own word, as its search relays are; and as with
+    /// those, a relay it has blocked is not connected to.
+    pub async fn relay_notes(&self, relay: &RelayUrl, until: Option<u64>) -> Result<Vec<Note>, FetchError> {
+        let answers = self.ask_named(std::slice::from_ref(relay), search::latest_notes(until)).await?;
         let mut events: Vec<Event> = answers.into_iter().flatten().filter(|event| NOTE_KINDS.contains(&event.kind)).collect();
         events.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| a.id.cmp(&b.id)));
         let notes = events.into_iter().map(Note::from).collect();
@@ -4054,9 +4056,15 @@ mod tests {
             // A relay's own notes, for whoever names it: the newest first.
             let later = note_by(&author, "later, on the same relay", 500, vec![]);
             relays[2].add_event(later.clone()).await.unwrap();
-            let on_relay = service.relay_notes(&urls[2]).await.unwrap();
+            let on_relay = service.relay_notes(&urls[2], None).await.unwrap();
             assert_eq!(ids(&on_relay).first(), Some(&later.id));
             assert_eq!(on_relay.len(), 2);
+            // And those before a moment, for the page after one that
+            // ended there: that moment's own among them.
+            let before = service.relay_notes(&urls[2], Some(499)).await.unwrap();
+            assert_eq!(before.len(), 1);
+            assert!(before.iter().all(|note| note.id != later.id));
+            assert_eq!(ids(&service.relay_notes(&urls[2], Some(500)).await.unwrap()).first(), Some(&later.id));
 
             // Nothing found is no error; nobody to ask is.
             let Found::Notes(none) = service.search(&searched, "nothing says this", SearchFor::Notes).await.unwrap() else {

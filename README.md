@@ -62,7 +62,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
 - **Copying a picture** — a right click on a picture in a note puts it on the clipboard.
 - **Share links** — a link to a note that anyone can open in a browser: a click copies it, a right click opens it.
-- **Seen on** — which relays a note was seen on.
+- **Seen on** — which relays a note was seen on, listed with a click on the count; a click on one of them browses the notes that relay has.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
 - **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture.
 - **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move.

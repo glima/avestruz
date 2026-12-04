@@ -200,6 +200,7 @@ impl AppModel {
             repost_menu: self.repost_menu,
             who: self.who_menu.as_ref(),
             via: self.via_menu.as_ref(),
+            seen: self.seen_menu,
             reacting: Reacting { menu: self.reaction_menu.as_ref(), suggested: &self.reaction_suggestions },
             expanded,
             marked,

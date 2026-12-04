@@ -283,7 +283,8 @@ impl AppModel {
             || self.repost_menu.is_some()
             || self.reaction_menu.is_some()
             || self.who_menu.is_some()
-            || self.via_menu.is_some();
+            || self.via_menu.is_some()
+            || self.seen_menu.is_some();
         self.popup.is_some() && !over_the_list
     }
 

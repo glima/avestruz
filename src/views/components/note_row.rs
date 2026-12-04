@@ -183,6 +183,8 @@ pub struct RowContext<'a> {
     /// What the client a note was written with says of itself, if that
     /// is on show.
     pub via: Option<&'a ViaMenu>,
+    /// The note the relays it was seen on are on show of, if one's are.
+    pub seen: Option<EventId>,
     /// What there is to react with, and whether it is on offer.
     pub reacting: Reacting<'a>,
     /// The long notes whose rows show all they say.
@@ -210,6 +212,7 @@ impl RowContext<'_> {
         self.repost_menu.is_some()
             || self.who.is_some()
             || self.via.is_some()
+            || self.seen.is_some()
             || self.reacting.menu.is_some()
             || self.menu_open
             || self.videos.speed_menu()
@@ -1063,20 +1066,56 @@ pub fn relay_name(relay: &RelayUrl) -> &str {
     address.split_once("://").map_or(address, |(_, name)| name).trim_end_matches('/')
 }
 
-/// How many relays a note was seen on, for the right end of its line of
-/// actions: nothing to press, and which relays they were for whoever
-/// points at it. Set as an action is, so that it lines up with them.
-fn seen_on<'a>(relays: &[RelayUrl], color: Color, sizes: RowSizes) -> Element<'a, Message> {
-    let picture = icon::icon(relays_icon())
-        .size(sizes.action_icon())
-        .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(color) }));
-    let count = text(compact_count(relays.len() as u64)).size(sizes.action_text()).class(cosmic::theme::Text::Color(color));
-    let shown = container(widget::Row::new().push(picture).push(count).spacing(NOTE_ACTION_GAP).align_y(Alignment::Center))
-        .padding(NOTE_ACTION_PADDING);
+/// How wide the list of the relays a note was seen on is, how tall each
+/// of its lines, and how tall the list may be: past that it scrolls.
+const SEEN_WIDTH: f32 = 240.0;
+const SEEN_ROW_HEIGHT: f32 = 28.0;
+const SEEN_MAX_HEIGHT: f32 = 8.0 * SEEN_ROW_HEIGHT;
 
-    let named = relays.iter().map(|relay| format!("\n{}", relay_name(relay)));
-    let said = std::iter::once(fl!("note-seen-on", count = relays.len())).chain(named).collect::<String>();
-    widget::tooltip(shown, text(said).size(12), widget::tooltip::Position::Top).into()
+/// The relays a note was seen on, under the count of them: how many, and
+/// each on a line, by its address without the scheme. A press on one
+/// shows the notes that relay got last, on a page of its own.
+fn seen_menu<'a>(relays: &[RelayUrl]) -> Element<'a, Message> {
+    let title =
+        container(text(fl!("note-seen-on", count = relays.len())).size(12).font(cosmic::font::bold()).wrapping(Wrapping::None))
+            .padding([4, 8]);
+    let lines = relays.iter().fold(widget::Column::new(), |lines, relay| {
+        // Cut where the list ends: an address is as long as it likes.
+        let name =
+            container(text(relay_name(relay).to_string()).size(13).wrapping(Wrapping::None)).width(Length::Fill).clip(true);
+        let line = menu_button(vec![name.into()]).height(Length::Fixed(SEEN_ROW_HEIGHT)).padding([2, 8]);
+        lines.push(line.on_press(Message::OpenRelay(relay.clone())))
+    });
+    let lines = container(widget::scrollable(lines)).max_height(SEEN_MAX_HEIGHT);
+    container(widget::Column::new().push(title).push(lines))
+        .padding(4)
+        .width(Length::Fixed(SEEN_WIDTH))
+        .class(cosmic::theme::Container::Dropdown)
+        .into()
+}
+
+/// How many relays `note` was seen on, the `relays`, for the right end of
+/// its line of actions, set as an action is so that it lines up with
+/// them. A press on it shows which relays they were under it, over the
+/// list, where it takes no room, and over it where there is none under;
+/// a press on it again, or anywhere else, puts them away.
+fn seen_on<'a>(note: &Note, relays: &[RelayUrl], color: Color, context: &RowContext<'a>) -> Element<'a, Message> {
+    let count = action_button(
+        relays_icon(),
+        relays.len() as u64,
+        color,
+        fl!("note-seen-on", count = relays.len()),
+        Some(Message::ToggleSeenOn(note.id)),
+        context.sizes,
+    );
+    // From its left edge, as the lists under the other counts are: the
+    // popup keeps what does not fit to its right inside itself.
+    let under = Point::new(0.0, action_height(context.sizes) + MENU_GAP);
+    let count = popover(count).position(Position::Point(under)).on_close(Message::CloseSeenOn);
+    match context.seen == Some(note.id) {
+        true => count.popup(seen_menu(relays)).into(),
+        false => count.into(),
+    }
 }
 
 /// How wide the room is that is kept at the right end of a line of
@@ -1183,9 +1222,15 @@ fn note_actions<'a>(note: &Note, context: &RowContext<'a>) -> Element<'a, Messag
         .push(share_action(note, context, dim))
         .push_maybe(bookmark_action(note, context, dim))
         .push(
-            container(widget::Row::new().push_maybe(
-                context.seen_on.get(&note.id).filter(|relays| !relays.is_empty()).map(|relays| seen_on(relays, dim, sizes)),
-            ))
+            container(
+                widget::Row::new().push_maybe(
+                    context
+                        .seen_on
+                        .get(&note.id)
+                        .filter(|relays| !relays.is_empty())
+                        .map(|relays| seen_on(note, relays, dim, context)),
+                ),
+            )
             .width(Length::Fixed(seen_on_width(sizes)))
             .align_x(Alignment::End),
         )
@@ -1442,8 +1487,8 @@ fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
 #[cfg(test)]
 mod tests {
     use super::{
-        Bookmarking, NOTE_ACTION_WIDTH, NOTE_SPACING, NoteLink, Reacting, RowContext, RowSizes, estimated_note_height,
-        fold_height, note_being_written, note_row, opening_thread, relay_name, seen_on_width,
+        Bookmarking, NOTE_ACTION_WIDTH, NOTE_SPACING, NoteLink, Reacting, RowContext, RowSizes, SEEN_WIDTH,
+        estimated_note_height, fold_height, note_being_written, note_row, opening_thread, relay_name, seen_on_width,
     };
     use crate::emoji::Group;
     use crate::http::Unfetched;
@@ -1609,6 +1654,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded,
             marked: None,
@@ -1686,6 +1732,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -1908,6 +1955,7 @@ mod tests {
             repost_menu: menu_open.then_some(RepostMenu::of(note.id)),
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2217,6 +2265,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2369,8 +2418,22 @@ mod tests {
         button: mouse::Button,
         x: f32,
     ) -> Vec<Message> {
+        pressed_down_seen(note, who, via, (&[], false), button, x)
+    }
+
+    /// As [`pressed_down_showing`], in a row whose note was seen on the
+    /// relays `seen` has, which are on show under the count of them if
+    /// it says so.
+    fn pressed_down_seen(
+        note: &Note,
+        who: Option<&WhoMenu>,
+        via: Option<&ViaMenu>,
+        seen: (&[RelayUrl], bool),
+        button: mouse::Button,
+        x: f32,
+    ) -> Vec<Message> {
         let (profiles, images, previews) = (HashMap::new(), no_images(), no_previews());
-        let (engagement, seen_on) = (HashMap::new(), HashMap::new());
+        let (engagement, seen_on) = (HashMap::new(), HashMap::from([(note.id, seen.0.to_vec())]));
         let (videos, expanded) = (Videos::default(), Expanded::default());
         let context = RowContext {
             profiles: &profiles,
@@ -2385,6 +2448,7 @@ mod tests {
             repost_menu: None,
             who,
             via,
+            seen: seen.1.then_some(note.id),
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2463,6 +2527,43 @@ mod tests {
             let came = pressed_down(&said, Some(&empty), mouse::Button::Left, across(3.0) + 40.0);
             assert!(!came.iter().any(|message| matches!(message, Message::OpenProfile(_))), "{came:?}");
         }
+    }
+
+    #[test]
+    fn a_press_on_the_count_of_relays_lists_them_and_one_on_a_relay_opens_it() {
+        let said = note("worth a look");
+        let relay = |name: &str| RelayUrl::parse(&format!("wss://{name}.example.com")).unwrap();
+        let relays = [relay("r1"), relay("r2"), relay("r3")];
+        let pressed = |open: bool, x: f32| pressed_down_seen(&said, None, None, (&relays, open), mouse::Button::Left, x);
+        // The count is at the right end of the line of actions.
+        let count = WIDTH - 14.0;
+
+        // Put away: a press on the count asks for the list, and nothing
+        // else there does. Pointing at it lists nothing to press.
+        let came = pressed(false, count);
+        let asked = |message: &&Message| matches!(message, Message::ToggleSeenOn(note) if *note == said.id);
+        assert!(came.iter().any(|message| asked(&message)), "{came:?}");
+        assert!(!came.iter().any(|message| matches!(message, Message::OpenRelay(_))), "{came:?}");
+
+        // On show, under the count and no further right than the row:
+        // every relay is there to press, in the order they are in, and a
+        // press on one asks for that relay. One anywhere else puts the
+        // list away, and opens no thread.
+        let came = pressed(true, WIDTH - SEEN_WIDTH / 2.0);
+        let mut opened: Vec<&RelayUrl> = came
+            .iter()
+            .filter_map(|message| match message {
+                Message::OpenRelay(relay) => Some(relay),
+                _ => None,
+            })
+            .collect();
+        opened.dedup();
+        assert_eq!(opened, relays.iter().collect::<Vec<_>>(), "{came:?}");
+        assert!(came.iter().any(|message| matches!(message, Message::CloseSeenOn)), "{came:?}");
+        assert!(!came.iter().any(|message| matches!(message, Message::OpenThread(..))), "{came:?}");
+        // And a press on the count again is what puts it away.
+        let came = pressed(true, count);
+        assert!(came.iter().any(|message| asked(&message)), "{came:?}");
     }
 
     #[test]
@@ -2545,6 +2646,7 @@ mod tests {
                 repost_menu: None,
                 who: None,
                 via: None,
+                seen: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -2614,6 +2716,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -2812,6 +2915,7 @@ mod tests {
                 repost_menu: None,
                 who: None,
                 via: None,
+                seen: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -2868,6 +2972,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting { menu, suggested: &suggested },
             expanded: &expanded,
             marked: None,
@@ -2926,7 +3031,7 @@ mod tests {
     fn an_open_menu_and_the_relays_a_note_was_seen_on_take_no_room_in_its_row() {
         let said = note("worth passing on");
         let relay = |name: &str| RelayUrl::parse(&format!("wss://{name}.example.com")).unwrap();
-        let height = |menu_open: bool, seen: usize| {
+        let height_showing = |menu_open: bool, seen: usize, listed: bool| {
             let renderer = crate::views::components::testing::renderer();
             let (profiles, images, previews, engagement) = (HashMap::new(), no_images(), no_previews(), HashMap::new());
             let seen_on = HashMap::from([(said.id, (0..seen).map(|number| relay(&format!("r{number}"))).collect())]);
@@ -2945,6 +3050,7 @@ mod tests {
                 repost_menu: menu_open.then_some(RepostMenu::of(said.id)),
                 who: None,
                 via: None,
+                seen: listed.then_some(said.id),
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -2959,11 +3065,15 @@ mod tests {
             let limits = layout::Limits::new(Size::ZERO, Size::new(WIDTH, f32::INFINITY));
             element.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
         };
+        let height = |menu_open: bool, seen: usize| height_showing(menu_open, seen, false);
         let plain = height(false, 0);
         assert_eq!(height(true, 0), plain, "nothing in the list moves when the menu opens");
         // Nor when it is found out where a note is.
         assert_eq!(height(false, 3), plain);
         assert_eq!(height(false, 12), plain);
+        // Nor when which relays those are is listed under the count.
+        assert_eq!(height_showing(false, 3, true), plain);
+        assert_eq!(height_showing(false, 12, true), plain);
     }
 
     #[test]
@@ -3007,6 +3117,7 @@ mod tests {
                 repost_menu: None,
                 who: None,
                 via: None,
+                seen: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -3130,6 +3241,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -3210,6 +3322,7 @@ mod tests {
                 repost_menu: None,
                 who: None,
                 via: None,
+                seen: None,
                 reacting: Reacting::NONE,
                 expanded: &expanded,
                 marked: None,
@@ -3439,6 +3552,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,
@@ -3518,6 +3632,7 @@ mod tests {
             repost_menu: None,
             who: None,
             via: None,
+            seen: None,
             reacting: Reacting::NONE,
             expanded: &expanded,
             marked: None,

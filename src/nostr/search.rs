@@ -18,7 +18,7 @@
 
 use std::collections::HashSet;
 
-use nostr_sdk::prelude::{Event, EventId, Filter, FromBech32, Kind, Nip19, PublicKey, RelayUrl};
+use nostr_sdk::prelude::{Event, EventId, Filter, FromBech32, Kind, Nip19, PublicKey, RelayUrl, Timestamp};
 
 use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
 use crate::nostr::content::short_reference;
@@ -129,9 +129,15 @@ fn named(words: &str) -> Typed {
 }
 
 /// The filter that asks a relay for the notes it got last: what it has,
-/// for whoever wants to see what a relay is like.
-pub fn latest_notes() -> Filter {
-    Filter::new().kinds([Kind::TextNote, Kind::Comment]).limit(NOTES_LIMIT)
+/// for whoever wants to see what a relay is like. Or for the last of
+/// those written at `until` or before, in seconds since the Unix epoch:
+/// the next page of them.
+pub fn latest_notes(until: Option<u64>) -> Filter {
+    let page = Filter::new().kinds([Kind::TextNote, Kind::Comment]).limit(NOTES_LIMIT);
+    match until {
+        Some(until) => page.until(Timestamp::from_secs(until)),
+        None => page,
+    }
 }
 
 /// The filter that asks a relay that searches for what `words` find of

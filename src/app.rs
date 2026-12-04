@@ -242,6 +242,7 @@ impl cosmic::Application for AppModel {
             reaction_menu: None,
             who_menu: None,
             via_menu: None,
+            seen_menu: None,
             reaction_suggestions,
             share_copied: None,
             picture_copied: None,
@@ -860,6 +861,17 @@ impl AppModel {
                 self.via_menu = None;
                 Task::none()
             }
+            Message::ToggleSeenOn(note) => {
+                self.handle_toggle_seen_on(note);
+                Task::none()
+            }
+            Message::CloseSeenOn => {
+                self.seen_menu = None;
+                Task::none()
+            }
+            Message::OpenRelay(relay) => self.handle_open_relay(relay),
+            Message::LoadOlderRelayNotes(page) => self.handle_load_older_relay_notes(page),
+            Message::OlderRelayNotesLoaded { page, serial, result } => self.handle_older_relay_notes_loaded(page, serial, result),
             Message::TakeScreenshot => self.handle_take_screenshot(),
             Message::ScreenshotTaken(taken) => {
                 self.handle_screenshot_taken(taken);

@@ -377,6 +377,7 @@ search-no-such-name = Nobody goes by { $name } there, or the domain did not answ
 search-relay-people = A relay's address shows the notes it got last. Search for people by name.
 search-relay-searches = searches (NIP-50)
 search-relay-no-search = does not say it searches
+search-relay-end = That is everything this relay has.
 follow-no-list-elsewhere = None of your relays has a contact list of yours. Open their profile to follow them all the same.
 search-secret = That is a secret key. It was not sent anywhere, and has been cleared.
 

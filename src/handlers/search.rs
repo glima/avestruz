@@ -32,9 +32,17 @@ use crate::nostr::nip05;
 use crate::nostr::relay_info::{self, RelayInfo};
 use crate::nostr::relay_lists::{Kept, Section};
 use crate::nostr::search::{self, Found, SearchFor, Typed};
-use crate::state::{AppModel, Page, SearchPage, SearchProgress};
+use crate::state::{AppModel, Page, RelayOlder, SearchPage, SearchProgress};
 use crate::views::components::RowHeights;
 use crate::views::search::search_input_id;
+
+/// Those of `page`, a page of a relay's notes, that `known`, the notes
+/// on show, have not: what goes under them, in the order it came.
+fn older_than_known(known: &[Note], page: Vec<Note>) -> Vec<Note> {
+    let known: HashSet<EventId> = known.iter().map(|note| note.id).collect();
+    let mut seen = HashSet::new();
+    page.into_iter().filter(|note| !known.contains(&note.id) && seen.insert(note.id)).collect()
+}
 
 impl AppModel {
     /// The search page `id`, if that page is still open.
@@ -133,6 +141,7 @@ impl AppModel {
         page.words = None;
         page.relay = None;
         page.relay_info = None;
+        page.relay_older = RelayOlder::default();
         page.naming = None;
         page.people.clear();
         page.notes.clear();
@@ -161,7 +170,7 @@ impl AppModel {
 
         let notes = {
             let relay = relay.clone();
-            Task::perform(async move { service.relay_notes(&relay).await.map(Found::Notes) }, move |result| {
+            Task::perform(async move { service.relay_notes(&relay, None).await.map(Found::Notes) }, move |result| {
                 cosmic::Action::App(Message::SearchFound { page: id, serial, what: SearchFor::Notes, result })
             })
         };
@@ -169,6 +178,100 @@ impl AppModel {
             cosmic::Action::App(Message::RelayInfoLoaded { page: id, serial, info })
         });
         Task::batch([notes, info, scroll_list_to(0.0)])
+    }
+
+    /// The count of the relays the note `note` was seen on was pressed:
+    /// show which they are under it, or put that away if it is showing.
+    /// Any other menu over the list is put away.
+    pub fn handle_toggle_seen_on(&mut self, note: EventId) {
+        self.repost_menu = None;
+        self.reaction_menu = None;
+        self.who_menu = None;
+        self.via_menu = None;
+        self.seen_menu = if self.seen_menu == Some(note) { None } else { Some(note) };
+    }
+
+    /// A relay was pressed, among those a note was seen on: show the
+    /// notes it got last on a page of its own, over whatever is on show,
+    /// as its address typed on a search page does. The page is a search
+    /// page, with the address where the search is typed: another relay,
+    /// or anything else, can be asked for from there. Not if the page on
+    /// show is of that relay already.
+    pub fn handle_open_relay(&mut self, relay: RelayUrl) -> Task<cosmic::Action<Message>> {
+        self.seen_menu = None;
+        if self.account.is_none() || self.search_on_top().is_some_and(|page| page.relay.as_ref() == Some(&relay)) {
+            return Task::none();
+        }
+        self.feeds_made += 1;
+        let id = self.feeds_made;
+        let mut page = SearchPage::new(id);
+        page.typed = relay.to_string();
+        let opened = self.open_page(Page::Search(Box::new(page)));
+        // Which relays search is asked as for any search page: what is
+        // typed there next may be words.
+        let lists = self.load_relay_lists(&[Section::Search]);
+        Task::batch([opened, lists, self.show_relay(id, relay)])
+    }
+
+    /// The end of the notes of the relay the search page `id` shows is
+    /// near: ask the relay for the ones before the oldest on show.
+    /// Unless that is being asked, or there is no use asking (see
+    /// [`RelayOlder`]).
+    pub fn handle_load_older_relay_notes(&mut self, id: u64) -> Task<cosmic::Action<Message>> {
+        let Some(service) = self.nostr.clone() else {
+            return Task::none();
+        };
+        let Some(page) = self.search_page_mut(id) else {
+            return Task::none();
+        };
+        let waits = page.relay_older != RelayOlder::Unasked || page.notes_progress != SearchProgress::Found;
+        let (Some(relay), false) = (page.relay.clone(), waits) else {
+            return Task::none();
+        };
+        // That second's own come again, and are known: a relay may have
+        // more of it than the page before brought.
+        let Some(until) = page.notes.iter().map(|note| note.created_at).min() else {
+            return Task::none();
+        };
+        page.relay_older = RelayOlder::Asking;
+        let serial = page.serial;
+        Task::perform(async move { service.relay_notes(&relay, Some(until)).await }, move |result| {
+            cosmic::Action::App(Message::OlderRelayNotesLoaded { page: id, serial, result })
+        })
+    }
+
+    /// The relay the search page `id` shows sent the notes before the
+    /// oldest on show, for the showing of it numbered `serial`; or didn't.
+    /// They go under what is there: nothing above them moves. With none
+    /// that is new, the relay has no more, and is not asked again; nor is
+    /// it after it could not be asked, which is said, until it is shown
+    /// anew.
+    pub fn handle_older_relay_notes_loaded(
+        &mut self,
+        id: u64,
+        serial: u64,
+        result: Result<Vec<Note>, FetchError>,
+    ) -> Task<cosmic::Action<Message>> {
+        let Some(page) = self.search_page_mut(id).filter(|page| page.serial == serial) else {
+            return Task::none();
+        };
+        match result {
+            Ok(notes) => {
+                let older = older_than_known(&page.notes, notes);
+                tracing::debug!("relay: {} older note(s)", older.len());
+                page.relay_older = if older.is_empty() { RelayOlder::Ended } else { RelayOlder::Unasked };
+                let people: Vec<PublicKey> = older.iter().flat_map(Note::people).collect();
+                let ids: Vec<EventId> = older.iter().map(|note| note.id).collect();
+                page.notes.extend(older);
+                Task::batch([self.look_up_people(people), self.look_up_engagement(ids)])
+            }
+            Err(e) => {
+                tracing::warn!("the relay could not be asked for older notes: {e:?}");
+                page.relay_older = RelayOlder::Failed;
+                self.error_message = Some(fetch_error_text(e));
+                Task::none()
+            }
+        }
     }
 
     /// The relay the search page `id` shows said what it is, or didn't.
@@ -260,5 +363,31 @@ impl AppModel {
                 Task::none()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind};
+
+    use super::older_than_known;
+    use crate::nostr::models::Note;
+
+    #[test]
+    fn a_page_of_a_relays_notes_adds_only_what_is_not_on_show() {
+        let keys = Keys::generate();
+        let said = |words: &str| Note::from(EventBuilder::new(Kind::TextNote, words).finalize(&keys).unwrap());
+        let (first, second, third) = (said("first"), said("second"), said("third"));
+        let ids = |notes: &[Note]| notes.iter().map(|note| note.id).collect::<Vec<_>>();
+
+        // The page starts with the second the last one ended with: what
+        // is on show of it comes again, and is left out. So is what the
+        // relay sends twice.
+        let known = [first.clone(), second.clone()];
+        let page = vec![second.clone(), third.clone(), third.clone()];
+        assert_eq!(ids(&older_than_known(&known, page)), [third.id]);
+        // Nothing new: the relay has no more.
+        assert!(older_than_known(&known, vec![second, first]).is_empty());
+        assert!(older_than_known(&known, Vec::new()).is_empty());
     }
 }

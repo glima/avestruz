@@ -43,6 +43,7 @@ impl AppModel {
         self.repost_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
+        self.seen_menu = None;
         if self.via_menu.take().is_some_and(|menu| menu.note == note) {
             return Task::none();
         }

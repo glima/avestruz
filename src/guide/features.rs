@@ -449,7 +449,9 @@
 //! profile of whoever the domain says it is opens. The address of a relay
 //! said in full (`wss://…`) shows the notes that relay got last, under
 //! what it says of itself (NIP-11): its name, a line about it, and whether
-//! it searches. An `nsec` or a `bunker://` address is cleared and sent
+//! it searches. The notes before those are asked of the relay as the end
+//! of the list comes near, a page at a time, until it has no more, which
+//! the list says. An `nsec` or a `bunker://` address is cleared and sent
 //! nowhere. Nothing of a search is kept: there are no recent searches,
 //! the words are not written to the journal at any level, and what was
 //! typed and found is gone when the page is left. What is found is kept
@@ -804,11 +806,17 @@
 //! # Seen on
 //!
 //! at the right end of the line under a note, how many relays
-//! it was seen on, and which, for whoever points at it: every relay that
-//! sent the note since the applet started, and those that took one written
-//! here. Each relay is asked whether it has the notes on show.
+//! it was seen on: every relay that sent the note since the applet
+//! started, and those that took one written here. Each relay is asked
+//! whether it has the notes on show. A press on the count lists which
+//! relays they are under it, over the list, where it takes no room; a
+//! press on it again, one anywhere else, or Escape puts the list away.
+//! A press on one of the relays opens a page of the notes that relay got
+//! last, whoever wrote them: the page its address typed in
+//! [search](#search) shows.
 //!
-//! Where: [`crate::nostr::sightings`].
+//! Where: [`crate::nostr::sightings`], and
+//! [`handle_open_relay`](crate::state::AppModel::handle_open_relay).
 //!
 //! # Zapping
 //!
