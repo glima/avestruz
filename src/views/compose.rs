@@ -37,7 +37,7 @@ use crate::messages::Message;
 use crate::nostr::compose::Target;
 use crate::nostr::models::{Note, Profile, display_name};
 use crate::state::{AppModel, Composer, Preview, Upload};
-use crate::views::components::{LIST_SCROLL_ID, avatar, note_being_written};
+use crate::views::components::{LIST_SCROLL_ID, avatar, choices, note_being_written};
 
 /// The editor the text is written in.
 pub static COMPOSE_EDITOR_ID: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
@@ -201,7 +201,7 @@ impl AppModel {
         };
         // Two choices, one of them always made: writing it, and looking at
         // how it would show.
-        let tabs = widget::segmented_control::horizontal(&self.compose_tabs)
+        let tabs = choices(&self.compose_tabs)
             .on_activate(Message::SelectComposeTab)
             .minimum_button_width(COMPOSE_TAB_WIDTH)
             .width(Length::Shrink);

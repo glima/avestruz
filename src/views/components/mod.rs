@@ -74,7 +74,7 @@ pub mod virtual_list;
 pub use avatar::avatar;
 pub use badge::{count_badge, dot_badge};
 pub use card::{CARD_BORDER, CARD_RADIUS, card_style};
-pub use chip::chip;
+pub use chip::{chip, choices};
 pub use constants::{
     LIST_MAX_WIDTH, LIST_PADDING_LEFT, LIST_PADDING_RIGHT, LIST_SCROLL_ID, POPUP_MAX_HEIGHT_UNMEASURED, POPUP_MAX_WIDTH,
     POPUP_MIN_HEIGHT, POPUP_MIN_WIDTH,

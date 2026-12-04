@@ -23,8 +23,8 @@ use crate::nostr::feed::FeedMode;
 use crate::nostr::models::{Note, display_name};
 use crate::state::{AppModel, FeedState};
 use crate::views::components::{
-    MENU_GAP, VirtualList, avatar, bell_icon, bookmark_icon, count_badge, estimated_note_height, list_scroller_holding, marking,
-    menu, menu_height, note_row, opening_thread, status_line,
+    MENU_GAP, VirtualList, avatar, bell_icon, bookmark_icon, choices, count_badge, estimated_note_height, list_scroller_holding,
+    marking, menu, menu_height, note_row, opening_thread, status_line,
 };
 
 /// How close to its end, in pixels, a list of notes is scrolled before the
@@ -90,7 +90,7 @@ impl AppModel {
     /// of notes. A segmented control: a few choices, one of them always
     /// made, and seen at a glance.
     pub(crate) fn view_feed_modes(&self) -> Element<'_, Message> {
-        widget::segmented_control::horizontal(&self.feed_modes)
+        choices(&self.feed_modes)
             .on_activate(Message::SelectFeedMode)
             .minimum_button_width(FEED_MODE_WIDTH)
             .width(Length::Shrink)

@@ -19,7 +19,7 @@ use crate::messages::Message;
 use crate::nostr::notifications::{Notifications, Tab};
 use crate::state::{AppModel, NotificationsPage};
 use crate::views::components::{
-    Showing, VirtualList, estimated_notification_height, list_scroller, marking, notification_row, status_line,
+    Showing, VirtualList, choices, estimated_notification_height, list_scroller, marking, notification_row, status_line,
 };
 use crate::views::feed::LOAD_OLDER_WITHIN;
 
@@ -38,7 +38,7 @@ impl AppModel {
 
     /// The choice of which notifications show, in the middle of its line.
     fn view_notification_tabs(&self) -> Element<'_, Message> {
-        let tabs = widget::segmented_control::horizontal(&self.notification_tabs)
+        let tabs = choices(&self.notification_tabs)
             .on_activate(Message::SelectNotificationsTab)
             .minimum_button_width(TAB_WIDTH)
             .width(Length::Shrink);
