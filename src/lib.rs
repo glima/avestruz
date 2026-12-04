@@ -55,6 +55,7 @@
 //! | [`nostr`] | Everything that speaks Nostr: relays, the store, the account, events |
 //! | [`config`] | The settings |
 //! | [`http`], [`images`], [`previews`], [`requests`] | Everything fetched from the web |
+//! | [`disk_cache`] | What of it is kept on disk between runs: avatars |
 //! | [`emoji`] | The emoji to react with: the ones used most, and all there are |
 //! | [`fonts`] | Which fonts emoji are drawn with: none whose colour glyphs can't be drawn, and the ones for emoji before any other |
 //! | [`video`] | The videos notes link to, played in their rows |
@@ -83,6 +84,7 @@
 pub mod app;
 pub mod button;
 pub mod config;
+pub mod disk_cache;
 pub mod drafts;
 pub mod emoji;
 pub mod fonts;

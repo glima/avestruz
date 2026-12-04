@@ -834,8 +834,12 @@
 //! names and pictures from profiles, looked up in the event
 //! store first and on the relays second. Until a picture loads, and for
 //! people who have none, a disc in a colour of their own with their initial.
+//! A picture that was fetched is kept on disk, as it is shown, and is
+//! there at the next start with nobody asked; after a week it is asked
+//! for again, in case another is at the same address by then.
 //!
-//! Where: [`crate::views::components::avatar`](mod@crate::views::components::avatar), [`crate::images`].
+//! Where: [`crate::views::components::avatar`](mod@crate::views::components::avatar), [`crate::images`],
+//! [`crate::disk_cache`].
 //!
 //! # Note content
 //!

@@ -34,8 +34,18 @@
 //! a hundred megabytes and more, so such are decoded one at a time, and
 //! made smaller before anything else is done with them (see
 //! [`shrunk`]). A
-//! dropped picture is fetched again if it comes back into view; there is no
-//! disk cache yet.
+//! dropped picture is fetched again if it comes back into view.
+//!
+//! Avatars are kept on disk as well, as they are shown: round, and at the
+//! size they are kept at (see [`crate::disk_cache`]). There are many,
+//! they are small, and the same ones are on show at every start. One
+//! that is there and fresh is shown with nobody asked. One that is stale
+//! is asked for again, and written anew; if nobody answers, the stale
+//! one shows, and is asked for again another time. One the server says
+//! it has no more is forgotten. A new picture at a new address is
+//! another picture, asked for as soon as the profile that names it is
+//! here. Nothing else is kept on disk: the pictures in notes are large
+//! and few are seen twice.
 //!
 //! A picture that moves (a GIF, an animated WebP or PNG) in a note is
 //! kept as its frames, each as long as it says it shows (see
@@ -54,7 +64,9 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     url["An address, and the shape wanted"] --> fetch["Fetched: https only, so many bytes at the most"]
+//!     url["An address, and the shape wanted"] --> disk{"An avatar, on disk and fresh?"}
+//!     disk -->|"yes"| keep
+//!     disk -->|"no"| fetch["Fetched: https only, so many bytes at the most"]
 //!     fetch --> decode["Decoded off the main thread, unless it would decode too large"]
 //!     decode --> shape{"The shape wanted"}
 //!     shape -->|"Original"| size
@@ -64,7 +76,7 @@
 //!     circle --> size
 //!     strip --> size
 //!     thumb --> size["Made the size it is shown at, in the screen's pixels"]
-//!     size --> keep["Kept, by address and shape"]
+//!     size -->|"an avatar is written to disk"| keep["Kept, by address and shape"]
 //!     keep --> budget{"Over the budget of decoded bytes?"}
 //!     budget -->|"yes"| drop["The ones least recently shown are dropped, until it is met"]
 //!     budget -->|"no"| done["Shown"]
@@ -96,10 +108,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use cosmic::widget::image::Handle;
 use tokio::sync::mpsc;
 
+use crate::disk_cache::DiskCache;
 use crate::http::{self, Unfetched};
 use crate::requests::Requests;
 use crate::views::components::{LIST_MAX_WIDTH, POPUP_MAX_WIDTH};
@@ -595,16 +609,127 @@ fn animated(bytes: &[u8], max_decoded_bytes: u64, max_bytes: usize) -> Option<Lo
     }
 }
 
-/// Fetch and decode the picture `request` asks for, for a screen of `scale`
-/// pixels to the point.
+/// What a file that keeps an avatar starts with: what it is, and which
+/// way of writing one this is.
+const KEPT_MAGIC: &[u8; 4] = b"AVT1";
+
+/// How many pixels across the largest avatar a file may keep is: past
+/// what any screen makes one.
+const KEPT_LARGEST_SIDE: u32 = 1024;
+
+/// What the picture `request` asks for is kept on disk as, for a screen
+/// of `scale` pixels to the point, if such are kept on disk: its address
+/// and how many pixels across it is made at the most, since the same
+/// avatar made for another screen is another file. Only avatars are.
+fn kept_as(request: &ImageRequest, scale: f32) -> Option<String> {
+    let side = (request.shape.widest() * scale).round().max(1.0) as u32;
+    (request.shape == ImageShape::Circle).then(|| format!("{side} {}", request.url))
+}
+
+/// `loaded`, as the file that keeps it: how large the picture is, and
+/// the pixels kept of it as a PNG. `None` of one whose pixels are not at
+/// hand, or that moves.
+fn kept_file(loaded: &LoadedImage) -> Option<Vec<u8>> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let (None, Handle::Rgba { width, height, pixels, .. }) = (&loaded.animation, &loaded.handle) else {
+        return None;
+    };
+    let pixels = image::RgbaImage::from_raw(*width, *height, pixels.to_vec())?;
+    let mut file = KEPT_MAGIC.to_vec();
+    file.extend(loaded.width.to_le_bytes());
+    file.extend(loaded.height.to_le_bytes());
+    let encoder = PngEncoder::new_with_quality(&mut file, CompressionType::Default, FilterType::Adaptive);
+    image::DynamicImage::ImageRgba8(pixels).write_with_encoder(encoder).ok()?;
+    Some(file)
+}
+
+/// The picture the file `file` keeps (see [`kept_file`]). `None` of
+/// anything else: a file is what whoever can write there made it, and
+/// one that is not what is written here was not there.
+fn from_kept_file(file: &[u8]) -> Option<LoadedImage> {
+    let rest = file.strip_prefix(KEPT_MAGIC)?;
+    let (width, rest) = rest.split_first_chunk::<4>()?;
+    let (height, png) = rest.split_first_chunk::<4>()?;
+    let mut reader = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(KEPT_LARGEST_SIDE);
+    limits.max_image_height = Some(KEPT_LARGEST_SIDE);
+    limits.max_alloc = Some(u64::from(KEPT_LARGEST_SIDE) * u64::from(KEPT_LARGEST_SIDE) * 4);
+    reader.limits(limits);
+    let pixels = reader.decode().ok()?.into_rgba8();
+    let (across, down) = pixels.dimensions();
+    let (width, height) = (u32::from_le_bytes(*width), u32::from_le_bytes(*height));
+    Some(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width.max(1), height.max(1)))
+}
+
+/// What is shown of a picture that was kept on disk but is stale, `stale`,
+/// now that it was asked for again and `fetched` came of it; and whether
+/// what is on disk is to be forgotten.
+///
+/// What came is what shows. If nobody answered, or whoever did could not
+/// just then, the stale one shows, and stays to be asked for again
+/// another time. If the answer was no, or was no picture, it is gone.
+fn settled(stale: Option<LoadedImage>, fetched: Result<LoadedImage, Unfetched>) -> (Result<LoadedImage, Unfetched>, bool) {
+    match (fetched, stale) {
+        (Ok(fetched), _) => (Ok(fetched), false),
+        (Err(why), Some(stale)) if why.passing => (Ok(stale), false),
+        (Err(why), _) => {
+            let forget = !why.passing;
+            (Err(why), forget)
+        }
+    }
+}
+
+/// Fetch and decode what is at `url` as a picture of the shape `shape`,
+/// for a screen of `scale` pixels to the point.
+async fn fetch_from_web(http: &reqwest::Client, url: &str, shape: ImageShape, scale: f32) -> Result<LoadedImage, Unfetched> {
+    let bytes = http::get_or_why(http, url, MAX_DOWNLOAD_BYTES).await?;
+    let decoded = tokio::task::spawn_blocking(move || decode(&bytes, shape, MAX_DECODED_BYTES, scale)).await;
+    decoded.map_err(|e| e.to_string()).and_then(|decoded| decoded).map_err(Unfetched::for_good)
+}
+
+/// The picture `request` asks for, for a screen of `scale` pixels to the
+/// point: from `disk`, if it is an avatar that is kept there and fresh;
+/// fetched and decoded otherwise, and an avatar then kept there (see the
+/// [module](self)).
 ///
 /// What could not be fetched may be there later; what was fetched and is
 /// no picture that can be shown will not be one then either.
-pub async fn fetch(http: reqwest::Client, request: ImageRequest, scale: f32) -> Result<LoadedImage, Unfetched> {
-    let ImageRequest { url, shape } = request;
-    let bytes = http::get_or_why(&http, &url, MAX_DOWNLOAD_BYTES).await?;
-    let decoded = tokio::task::spawn_blocking(move || decode(&bytes, shape, MAX_DECODED_BYTES, scale)).await;
-    decoded.map_err(|e| e.to_string()).and_then(|decoded| decoded).map_err(Unfetched::for_good)
+pub async fn fetch(
+    http: reqwest::Client,
+    disk: Arc<DiskCache>,
+    request: ImageRequest,
+    scale: f32,
+) -> Result<LoadedImage, Unfetched> {
+    let Some(kept_as) = kept_as(&request, scale) else {
+        return fetch_from_web(&http, &request.url, request.shape, scale).await;
+    };
+    // Files are read and written off the main thread, as pictures are
+    // decoded: a disk may take its time.
+    let read = {
+        let (disk, kept_as) = (disk.clone(), kept_as.clone());
+        tokio::task::spawn_blocking(move || {
+            let kept = disk.read(&kept_as, SystemTime::now())?;
+            Some((from_kept_file(&kept.bytes)?, kept.fresh))
+        })
+    };
+    let stale = match read.await.ok().flatten() {
+        Some((kept, true)) => return Ok(kept),
+        Some((kept, false)) => Some(kept),
+        None => None,
+    };
+    let fetched = fetch_from_web(&http, &request.url, request.shape, scale).await;
+    let came = fetched.is_ok();
+    let (shown, forget) = settled(stale, fetched);
+    let keep = shown.as_ref().ok().filter(|_| came).cloned();
+    let _ = tokio::task::spawn_blocking(move || match keep.as_ref().and_then(kept_file) {
+        Some(file) => disk.write(&kept_as, &file),
+        None if forget => disk.forget(&kept_as),
+        None => {}
+    })
+    .await;
+    shown
 }
 
 /// `picture` as a PNG, written quickly rather than small: it is on its
@@ -779,6 +904,7 @@ mod tests {
         ImageRequest, ImageShape, ImageState, ImageStore, LARGEST_AVATAR, LoadedImage, MAX_DECODED_BYTES, MAX_IN_FLIGHT,
         STRIP_ASPECT, THUMBNAIL_ASPECT, animated, as_png, circle, decode, middle, shown_as_png, shrunk, sized,
     };
+    use super::{KEPT_LARGEST_SIDE, fetch, from_kept_file, kept_as, kept_file, settled};
     use crate::http::Unfetched;
     use crate::views::components::LIST_MAX_WIDTH;
     use cosmic::widget::image::Handle;
@@ -1281,5 +1407,130 @@ mod tests {
         // And what is no picture that moves is none.
         assert!(animated(b"not a picture", MAX_DECODED_BYTES, 10 * frame).is_none());
         assert!(LoadedImage::moving(vec![(Handle::from_rgba(1, 1, vec![0; 4]), 100)], 1, 1).is_none());
+    }
+
+    /// The pixels kept of `loaded`.
+    fn pixels(loaded: &LoadedImage) -> Vec<u8> {
+        match &loaded.handle {
+            Handle::Rgba { pixels, .. } => pixels.to_vec(),
+            _ => panic!("its pixels are kept"),
+        }
+    }
+
+    #[test]
+    fn an_avatar_is_read_back_from_its_file_as_it_was_shown() {
+        // Larger than it is kept, and not square: cut, made round and
+        // made smaller, which is what the file is to save doing again.
+        let avatar = decode(&png(300, 200), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert_eq!(kept(&avatar), (64, 64));
+        let file = kept_file(&avatar).unwrap();
+        let read = from_kept_file(&file).unwrap();
+        assert_eq!((read.width, read.height), (avatar.width, avatar.height));
+        assert_eq!(kept(&read), kept(&avatar));
+        assert_eq!(pixels(&read), pixels(&avatar));
+        assert!(read.animation.is_none());
+        assert!(file.len() < pixels(&avatar).len(), "smaller on disk than in memory: {}", file.len());
+
+        // A file that is anything else was not there: another's, cut
+        // short, with something else in it, or a picture far too large.
+        assert!(from_kept_file(b"").is_none());
+        assert!(from_kept_file(&png(4, 4)).is_none());
+        assert!(from_kept_file(&file[..file.len() / 2]).is_none());
+        assert!(from_kept_file(&[&file[..12], b"no picture"].concat()).is_none());
+        let huge = [&file[..12], &png(KEPT_LARGEST_SIDE + 1, 2)[..]].concat();
+        assert!(from_kept_file(&huge).is_none());
+
+        // One that moves is not kept this way.
+        let moving = animated(&gif(4, &[([255, 0, 0], 100), ([0, 255, 0], 100)]), MAX_DECODED_BYTES, 1_000_000).unwrap();
+        assert!(kept_file(&moving).is_none());
+    }
+
+    #[test]
+    fn only_avatars_are_kept_on_disk_and_one_made_for_another_screen_is_another_file() {
+        let asked = |shape: ImageShape| ImageRequest { url: "https://example.com/a.jpg".to_string(), shape };
+        assert_eq!(kept_as(&asked(ImageShape::Circle), 1.0).as_deref(), Some("64 https://example.com/a.jpg"));
+        assert_eq!(kept_as(&asked(ImageShape::Circle), 2.0).as_deref(), Some("128 https://example.com/a.jpg"));
+        for other in [ImageShape::Original, ImageShape::Strip, ImageShape::Thumbnail] {
+            assert_eq!(kept_as(&asked(other), 1.0), None);
+        }
+    }
+
+    #[test]
+    fn a_stale_avatar_shows_when_nobody_answers_and_goes_when_the_answer_is_no() {
+        let failed = |passing: bool| Err(Unfetched { reason: "why".into(), passing });
+        let side = |settled: &(Result<LoadedImage, Unfetched>, bool)| settled.0.as_ref().map(|shown| shown.width).ok();
+
+        // What came is what shows, whatever was kept.
+        let came = settled(Some(picture(1)), Ok(picture(2)));
+        assert_eq!((side(&came), came.1), (Some(2), false));
+        // Nobody answered: the stale one, which stays for another time.
+        let unreached = settled(Some(picture(1)), failed(true));
+        assert_eq!((side(&unreached), unreached.1), (Some(1), false));
+        // The answer was no: nothing shows, and what was kept goes.
+        let gone = settled(Some(picture(1)), failed(false));
+        assert_eq!((side(&gone), gone.1), (None, true));
+        // With nothing kept, a failure is the failure it was.
+        let nothing = settled(None, failed(true));
+        assert!(matches!(&nothing, (Err(why), false) if why.passing));
+    }
+
+    #[test]
+    fn an_avatar_on_disk_is_shown_with_nobody_asked_and_asked_for_again_once_stale() {
+        use crate::disk_cache::DiskCache;
+        use std::sync::Arc;
+        use std::time::{Duration, SystemTime};
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let directory = std::env::temp_dir().join(format!("avestruz-test-{}-avatars", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let day = Duration::from_secs(24 * 60 * 60);
+        let disk = Arc::new(DiskCache::at(directory.clone(), 7 * day, 30 * day, 1_000_000));
+        // Nothing listens there, so whatever shows came from the disk.
+        let unreached = |shape: ImageShape| ImageRequest { url: "https://127.0.0.1:9/avatar.jpg".to_string(), shape };
+        let avatar = unreached(ImageShape::Circle);
+        let kept_as = kept_as(&avatar, 1.0).unwrap();
+        let file = kept_file(&decode(&png(300, 200), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap()).unwrap();
+        let aged = |days: u32| {
+            disk.write(&kept_as, &file);
+            let path = std::fs::read_dir(&directory).unwrap().next().unwrap().unwrap().path();
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - days * day).unwrap();
+        };
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let http = crate::http::client();
+            let fetch = |request: ImageRequest, scale: f32| fetch(http.clone(), disk.clone(), request, scale);
+
+            // Not there: it is asked for, and nobody answers.
+            assert!(fetch(avatar.clone(), 1.0).await.is_err_and(|why| why.passing));
+            // There and fresh: shown, with nobody asked.
+            aged(1);
+            assert_eq!(fetch(avatar.clone(), 1.0).await.map(|shown| kept(&shown)).ok(), Some((64, 64)));
+            // Made for another screen, or wanted in another shape, it is
+            // not what is there.
+            assert!(fetch(avatar.clone(), 2.0).await.is_err());
+            assert!(fetch(unreached(ImageShape::Original), 1.0).await.is_err());
+            // Stale: asked for again. Nobody answers, so it shows all the
+            // same, and stays there.
+            aged(10);
+            assert!(fetch(avatar.clone(), 1.0).await.is_ok());
+            assert!(disk.read(&kept_as, SystemTime::now()).is_some_and(|kept| !kept.fresh));
+            // What is in a file that is not one of these was not there.
+            disk.write(&kept_as, b"something else");
+            assert!(fetch(avatar.clone(), 1.0).await.is_err());
+
+            // The answer is no (an address that is not fetched): what
+            // was kept of it, stale, goes.
+            let refused = ImageRequest { url: "http://127.0.0.1:9/avatar.jpg".to_string(), shape: ImageShape::Circle };
+            let refused_as = super::kept_as(&refused, 1.0).unwrap();
+            disk.write(&refused_as, &file);
+            for kept in std::fs::read_dir(&directory).unwrap() {
+                let old = SystemTime::now() - 10 * day;
+                std::fs::File::options().write(true).open(kept.unwrap().path()).unwrap().set_modified(old).unwrap();
+            }
+            assert!(fetch(refused, 1.0).await.is_err_and(|why| !why.passing));
+            assert!(disk.read(&refused_as, SystemTime::now()).is_none());
+        });
+        let _ = std::fs::remove_dir_all(directory);
     }
 }

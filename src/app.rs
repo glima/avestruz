@@ -28,7 +28,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::iced::Subscription;
@@ -44,6 +44,7 @@ use tokio::sync::Mutex;
 
 use crate::button;
 use crate::config::Config;
+use crate::disk_cache::DiskCache;
 use crate::drafts::{self, Drafts};
 use crate::emoji;
 use crate::fl;
@@ -264,6 +265,7 @@ impl cosmic::Application for AppModel {
             videos: Videos::default(),
             preview_requests: Arc::new(Mutex::new(preview_requests)),
             http: http::client(),
+            avatars_kept: Arc::new(DiskCache::of_avatars()),
             error_message: None,
             trust: Trust::default(),
             available_update: None,
@@ -276,7 +278,19 @@ impl cosmic::Application for AppModel {
         let keeper = app.keep_what_is_copied();
         let measured = app.measure_screen_soon();
         let update = app.check_for_update_if_asked_to();
-        (app, Task::batch([keeper, open_task, restore_task, draft_task, measured, update]))
+        // What was kept on disk and not asked for in a long time goes,
+        // once a run, and off the main thread.
+        let swept = {
+            let disk = app.avatars_kept.clone();
+            Task::future(async move {
+                let swept = tokio::task::spawn_blocking(move || disk.sweep(SystemTime::now())).await;
+                if let Ok((gone, bytes)) = swept {
+                    tracing::debug!("avatars kept on disk: {gone} taken out, {} KiB stay", bytes / 1024);
+                }
+            })
+            .discard()
+        };
+        (app, Task::batch([keeper, open_task, restore_task, draft_task, measured, update, swept]))
     }
 
     /// Escape, pressed where nothing in the popup had a use for it of its

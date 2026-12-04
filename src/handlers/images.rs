@@ -147,11 +147,11 @@ impl AppModel {
         if !self.images.begin(&request) {
             return Task::none();
         }
-        let http = self.http.clone();
+        let (http, disk) = (self.http.clone(), self.avatars_kept.clone());
         let scale = self.screen_scale();
         Task::perform(
             async move {
-                let result = images::fetch(http, request.clone(), scale).await;
+                let result = images::fetch(http, disk, request.clone(), scale).await;
                 (request, result)
             },
             |(request, result)| cosmic::Action::App(Message::ImageLoaded(request, result)),

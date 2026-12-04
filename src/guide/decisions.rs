@@ -406,7 +406,7 @@
 //! - The account's own repost at the top of its feed as soon as it is
 //!   made: it is there the next time the feed is looked at.
 //! - A live subscription, in place of looking on a timer.
-//! - Pictures kept on disk; animated pictures.
+//! - The pictures in notes kept on disk: only avatars are.
 //! - A video larger than its row: full screen, or a window of its own.
 //! - YouTube in more than its smallest size, which takes playing
 //!   pictures and sound from two streams; its playlists.

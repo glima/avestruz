@@ -39,6 +39,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use cosmic::iced::task;
@@ -48,6 +49,7 @@ use cosmic::widget::{segmented_button, text_editor};
 use nostr_sdk::prelude::{Event, EventId, PublicKey, RelayUrl, Tag, Url};
 
 use crate::config::Config;
+use crate::disk_cache::DiskCache;
 use crate::drafts::Drafts;
 use crate::emoji::Group;
 use crate::images::{ImageRequest, ImageStore};
@@ -1235,6 +1237,9 @@ pub struct AppModel {
     pub videos: Videos,
     /// The HTTP client everything from the web is fetched with.
     pub http: reqwest::Client,
+    /// The avatars kept on disk, so that they are not fetched at every
+    /// start (see [`crate::disk_cache`]).
+    pub avatars_kept: Arc<DiskCache>,
 
     /// Something went wrong that the user should know about.
     pub error_message: Option<String>,

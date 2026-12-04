@@ -64,7 +64,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Share links** — a link to a note that anyone can open in a browser: a click copies it, a right click opens it.
 - **Seen on** — which relays a note was seen on, listed with a click on the count; a click on one of them browses the notes that relay has.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
-- **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture.
+- **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture. Pictures are kept on disk, so they are not fetched again at every start.
 - **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
@@ -231,6 +231,7 @@ between runs, and changes at once. `RUST_LOG`, when set, has the say instead
 | Drafts | The event store, encrypted, as that relay took them |
 | The draft of a new note, when that relay could not be given it | `~/.local/share/cosmic-applet-avestruz/draft.txt` |
 | Fonts of the applet's own, if any were put there | `~/.local/share/cosmic-applet-avestruz/fonts/` |
+| Avatars, as they are shown (fresh for 7 days, kept for 30, 64 MiB at the most; safe to delete) | `~/.cache/cosmic-applet-avestruz/avatars/` |
 | When each account last looked at its notifications | COSMIC config, with the settings |
 | Pictures of the popup, taken with Ctrl+Shift+S | The pictures folder, as `avestruz-<date>_<time>.png` |
 

@@ -428,6 +428,7 @@
 //!         keyring[("Keyring: nsec or bunker address, client keys")]
 //!         events[("Event store: every event a relay sent, and drafts")]
 //!         draft[("draft.txt: one draft, when all else failed")]
+//!         avatars[("Cache: avatars, as they are shown")]
 //!     end
 //!     subgraph memory["In memory, for as long as the applet runs"]
 //!         model["The model"]
@@ -436,6 +437,7 @@
 //!         seen["Which relay sent which note"]
 //!     end
 //!     model --- pictures
+//!     pictures --- avatars
 //!     model --- previews
 //!     model --- seen
 //! ```
@@ -450,6 +452,7 @@
 //! | The draft of a new note, when it could not be kept as an event | A text file beside the store | [`crate::drafts`] |
 //! | Fonts of the applet's own, if any were put there | A directory beside the store | Read at start, before the system's ([`crate::fonts`]) |
 //! | Pictures | Memory only | Up to [`DEFAULT_BUDGET_BYTES`](crate::images::DEFAULT_BUDGET_BYTES) decoded; the least recently shown go first |
+//! | Avatars | Files under the cache directory, as well | As they are shown, named by a hash of their address; fresh for a week, swept at start ([`crate::disk_cache`]) |
 //! | Link previews | Memory only | Asked once in a run |
 //! | The video that plays | Memory only | One at a time: its latest frame, and what GStreamer holds of it ([`crate::video`]) |
 //! | Which relays a note was seen on | Memory only | [`crate::nostr::sightings`] |
