@@ -1121,7 +1121,8 @@ fn seen_on<'a>(note: &Note, relays: &[RelayUrl], color: Color, context: &RowCont
 /// How wide the room is that is kept at the right end of a line of
 /// actions for how many relays the note was seen on: its icon and a count
 /// of two figures. Kept before that is known as after, so that the
-/// bookmark beside it stays where it is when it comes.
+/// bookmark beside it stays where it is when it comes. The icon is at
+/// its left, where it is in every row, however many figures follow.
 fn seen_on_width(sizes: RowSizes) -> f32 {
     let count = 2.0 * f32::from(sizes.action_text()) * FIGURE_WIDTH_PER_SIZE;
     2.0 * f32::from(NOTE_ACTION_PADDING[1]) + f32::from(sizes.action_icon()) + NOTE_ACTION_GAP + count
@@ -1162,6 +1163,31 @@ fn bookmark_action<'a>(note: &Note, context: &RowContext<'a>, dim: Color) -> Opt
     };
     let color = if bookmarked { context.accent } else { dim };
     Some(action_button(bookmark_icon(bookmarked), 0, color, tooltip, Some(Message::Bookmark(note.id)), context.sizes))
+}
+
+/// What is at the right end of a note's line of actions: copying a link
+/// to the note, bookmarking it, and how many relays it was seen on, once
+/// that is known.
+///
+/// They are set as the actions at the left are: each in a cell with its
+/// icon at the cell's left, the cells one after another, so that the
+/// icons are as far apart at this end as at the other, and in the same
+/// place in every row. The last cell is the room kept for the relays
+/// (see [`seen_on_width`]), which ends at the row's edge: its count
+/// grows towards it. Where the row is too narrow for cells that wide,
+/// the first two are as wide as there is room for.
+fn actions_at_the_end<'a>(note: &Note, context: &RowContext<'a>, dim: Color) -> Element<'a, Message> {
+    let sizes = context.sizes;
+    let cell = |action: Element<'a, Message>| container(action).width(Length::Fill).max_width(NOTE_ACTION_WIDTH);
+    let bookmark = bookmark_action(note, context, dim);
+    let cells = if bookmark.is_some() { 2.0 } else { 1.0 };
+    let seen = context.seen_on.get(&note.id).filter(|relays| !relays.is_empty());
+    let seen = container(widget::Row::new().push_maybe(seen.map(|relays| seen_on(note, relays, dim, context))))
+        .width(Length::Fixed(seen_on_width(sizes)));
+    let actions = widget::Row::new().push(cell(share_action(note, context, dim))).push_maybe(bookmark.map(cell)).push(seen);
+    // No wider than the cells are at their widest, and at the row's end.
+    let widest = cells * NOTE_ACTION_WIDTH + seen_on_width(sizes);
+    container(container(actions).max_width(widest)).width(Length::Fill).align_x(Alignment::End).into()
 }
 
 /// The line of actions under a note: answer it, repost or quote it, react
@@ -1218,22 +1244,7 @@ fn note_actions<'a>(note: &Note, context: &RowContext<'a>) -> Element<'a, Messag
             context,
             None,
         )))
-        .push(widget::Space::new().width(Length::Fill))
-        .push(share_action(note, context, dim))
-        .push_maybe(bookmark_action(note, context, dim))
-        .push(
-            container(
-                widget::Row::new().push_maybe(
-                    context
-                        .seen_on
-                        .get(&note.id)
-                        .filter(|relays| !relays.is_empty())
-                        .map(|relays| seen_on(note, relays, dim, context)),
-                ),
-            )
-            .width(Length::Fixed(seen_on_width(sizes)))
-            .align_x(Alignment::End),
-        )
+        .push(actions_at_the_end(note, context, dim))
         // As tall with counts as without: a count is taller than an icon,
         // and the first one to arrive must not make the row grow.
         .height(Length::Fixed(action_height(sizes)))
@@ -2318,8 +2329,7 @@ mod tests {
 
         // How fast it plays, between its sound and the way out, opens the
         // menu of speeds.
-        // (Under it, in the line of actions, is the note's share link.)
-        assert_eq!(down(&playing, at_speed), ["thread", "play", "speeds", "play", "thread", "share", "thread", ""]);
+        assert_eq!(down(&playing, at_speed), ["thread", "play", "speeds", "play", "thread", ""]);
         let mut choosing = videos_with(url, true);
         choosing.toggle_speed_menu();
         // With it open, a speed is there to choose; and a click beside
@@ -2535,8 +2545,9 @@ mod tests {
         let relay = |name: &str| RelayUrl::parse(&format!("wss://{name}.example.com")).unwrap();
         let relays = [relay("r1"), relay("r2"), relay("r3")];
         let pressed = |open: bool, x: f32| pressed_down_seen(&said, None, None, (&relays, open), mouse::Button::Left, x);
-        // The count is at the right end of the line of actions.
-        let count = WIDTH - 14.0;
+        // The count is at the right end of the line of actions, at the
+        // left of the room kept for it.
+        let count = WIDTH - seen_on_width(RowSizes::new(SIZE)) + 14.0;
 
         // Put away: a press on the count asks for the list, and nothing
         // else there does. Pointing at it lists nothing to press.
@@ -2596,8 +2607,9 @@ mod tests {
         let said = note("worth finding again");
         let (none, nowhere) = (Bookmarks::default(), HashMap::new());
         let known = Bookmarking::Known { bookmarks: &none, pending: None };
-        // The action is at the left of the room kept for the relays.
-        let x = WIDTH - seen_on_width(RowSizes::new(SIZE)) - 14.0;
+        // The action is in the cell before the room kept for the relays,
+        // at the cell's left, as the actions at the other end are.
+        let x = WIDTH - seen_on_width(RowSizes::new(SIZE)) - NOTE_ACTION_WIDTH + 14.0;
         let down = |bookmarking: Bookmarking<'_>, seen_on: &HashMap<EventId, Vec<RelayUrl>>| {
             clicked_down(x, |point| clicked_by(&said, &no_previews(), false, false, bookmarking, seen_on, point))
         };
@@ -2627,8 +2639,8 @@ mod tests {
         // Left of the bookmark, which is left of the room kept for the
         // relays; and at the left of that room for an account that keeps
         // no bookmarks.
-        let beside_bookmark = WIDTH - seen_on_width(sizes) - 14.0 - f32::from(sizes.action_icon()) - 12.0;
-        let alone = WIDTH - seen_on_width(sizes) - 14.0;
+        let beside_bookmark = WIDTH - seen_on_width(sizes) - 2.0 * NOTE_ACTION_WIDTH + 14.0;
+        let alone = WIDTH - seen_on_width(sizes) - NOTE_ACTION_WIDTH + 14.0;
         let down = |bookmarking: Bookmarking<'_>, copied: Option<EventId>, x: f32| {
             let (profiles, images, previews, videos) = (HashMap::new(), no_images(), no_previews(), Videos::default());
             let (engagement, seen_on) = (HashMap::new(), HashMap::new());
@@ -2753,6 +2765,18 @@ mod tests {
             for place in 0..4 {
                 let x = place as f32 * NOTE_ACTION_WIDTH;
                 assert!(parts.iter().any(|part| *part == (x, NOTE_ACTION_WIDTH)), "{at}, action {place}");
+            }
+            // The two before the relays' room are in cells as wide as
+            // those, one after the other up to that room, where the row
+            // has room for that; and as wide as each other where not.
+            let across = (NOTE_ACTION_WIDTH).min((width - 4.0 * NOTE_ACTION_WIDTH - room) / 2.0);
+            for place in [2.0, 1.0] {
+                let x = width - room - place * across;
+                let cell = |(at, wide): &(f32, f32)| (at - x).abs() < 0.01 && (wide - across).abs() < 0.01;
+                assert!(parts.iter().any(cell), "{at}, the cell {place} before the relays' room: {x}, {across}");
+            }
+            if width > 600.0 {
+                assert_eq!(across, NOTE_ACTION_WIDTH, "{at}");
             }
         }
     }
