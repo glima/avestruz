@@ -111,6 +111,7 @@ impl AppModel {
                 // One key to a box: these two are pressed together.
                 (&["Ctrl+Enter"], fl!("keys-publish")),
                 (&["Ctrl+P"], fl!("keys-preview")),
+                (&[":"], fl!("keys-emoji")),
                 (&["Backspace"], fl!("keys-leave-composer")),
                 (&["Esc"], fl!("keys-escape")),
                 (&["Ctrl+Shift+S"], fl!("keys-screenshot")),

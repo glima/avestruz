@@ -628,6 +628,15 @@ impl AppModel {
             Message::ComposePasted(pasted) => self.handle_compose_pasted(pasted),
             Message::ComposePastedText { text, from } => self.handle_compose_pasted_text(text, from),
             Message::PasteAs(meant) => self.handle_paste_as(meant),
+            Message::EmojiHintStep(step) => {
+                self.handle_emoji_hint_step(step);
+                Task::none()
+            }
+            Message::EmojiHintChoose(which) => self.handle_emoji_hint_choose(which),
+            Message::EmojiHintClose => {
+                self.handle_emoji_hint_close();
+                Task::none()
+            }
             Message::MediaUploaded { id, result } => self.handle_media_uploaded(id, result),
             Message::CancelUpload(id) => {
                 self.handle_cancel_upload(id);

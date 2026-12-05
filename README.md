@@ -44,7 +44,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Local store** — every event fetched from relays is kept in one local database, which is what lists are read from first; other people's notes are deleted from it after a month, or after the time you set.
 - **Built-in relay** — a relay inside Avestruz, over that same store, that nothing else can connect to; your drafts are saved through it, encrypted (NIP-37).
 - **Search** — people, notes and articles, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
-- **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing. Text pasted from a web page can go in as a quote, with the page's address under it.
+- **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing. Text pasted from a web page can go in as a quote, with the page's address under it. A colon and the start of an emoji's name (`:ta`) offers the emoji.
 - **Attaching** — pictures, videos and sounds, from the file chooser or the clipboard, sent to the account's media servers (Blossom).
 - **Metadata stripped** — location, date and camera details (EXIF, GPS, XMP) are removed from a picture before it is uploaded.
 - **Media servers** — a page for the account's Blossom server list (BUD-03); none is built in.

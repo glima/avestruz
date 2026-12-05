@@ -150,6 +150,7 @@
 //! | `.` | Show the notes that wait, as the button over the list does |
 //! | `?` | Show what the keys do |
 //! | Ctrl+P | In the composer: what is being written as it will show, and back to writing it |
+//! | `:` | In the composer, with two letters or more of an emoji's short code after it: offers the emoji; the arrows up and down mark one, Enter or Tab takes it, Esc puts them away |
 //! | Ctrl+Shift+S | Save a picture of the popup, as it shows, to your pictures folder (`avestruz-<date>_<time>.png`) |
 //!
 //! The note the keyboard is at has a short bar beside it, in the accent
@@ -504,6 +505,15 @@
 //! leaving the composer, or the popup, loses nothing, and a draft, of a
 //! new note, a reply or a quote, is still there after a restart: see **Its
 //! own relay**.
+//!
+//! An emoji is written by its short code, too: a colon and two letters
+//! or more of it (`:ta`) offers the emoji that may be meant in a list
+//! under the text, those whose code starts so first and of those the
+//! ones reacted with most; the arrows up and down mark one, Enter, Tab
+//! or a click takes it, and Esc puts the list away. A short code typed
+//! whole between two colons (`:tada:`) is its emoji at once. The short
+//! codes are GitHub's. A colon in a time, in an address or after a
+//! letter starts none ([`crate::handlers::completing`]).
 //!
 //! Text pasted from a page in a browser comes with the page's address,
 //! where the browser says it (Firefox and Chromium do, each in a kind of

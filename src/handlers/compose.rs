@@ -71,7 +71,7 @@ use std::time::{Duration, Instant};
 use cosmic::iced::widget::operation::focus;
 use cosmic::prelude::*;
 use cosmic::widget::segmented_button;
-use cosmic::widget::text_editor::{Action, Content, Motion};
+use cosmic::widget::text_editor::{Action, Content, Edit, Motion};
 use nostr_sdk::prelude::{EventId, PublicKey, Tag};
 
 use crate::drafts;
@@ -230,6 +230,7 @@ impl AppModel {
             rubbed: None,
             preview: None,
             pasting: None,
+            emoji: None,
         });
         self.compose_tabs.activate_position(WRITE_TAB);
         self.view_state = ViewState::Compose;
@@ -359,7 +360,11 @@ impl AppModel {
                 composer.error = None;
                 composer.rubbed = Some(Instant::now());
             }
+            // A colon that was typed may close an emoji's short code: see
+            // `handlers::completing`.
+            let closed = matches!(action, Action::Edit(Edit::Insert(':')));
             composer.content.perform(action);
+            self.complete_emoji(closed);
         }
     }
 
@@ -710,6 +715,7 @@ mod tests {
             rubbed: None,
             preview: None,
             pasting: None,
+            emoji: None,
         }
     }
 

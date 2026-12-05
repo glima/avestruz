@@ -51,7 +51,7 @@ use nostr_sdk::prelude::{Event, EventId, PublicKey, RelayUrl, Tag, Url};
 use crate::config::Config;
 use crate::disk_cache::DiskCache;
 use crate::drafts::Drafts;
-use crate::emoji::Group;
+use crate::emoji::{Completion, Group};
 use crate::images::{ImageRequest, ImageStore};
 use crate::nostr::account::{Account, CredentialError, Signer};
 use crate::nostr::blossom::{self, Sent};
@@ -794,6 +794,21 @@ pub struct Composer {
     /// [`crate::handlers::pasting`]). The text is not written to while
     /// it is.
     pub pasting: Option<Pasting>,
+    /// The emoji offered for the short code that is being typed where
+    /// the cursor is, if one is (see [`crate::handlers::completing`]).
+    pub emoji: Option<EmojiHint>,
+}
+
+/// The emoji offered for a short code that is being typed in the
+/// composer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmojiHint {
+    /// What is typed of the short code, after its colon.
+    pub typed: String,
+    /// The emoji it may be, the likeliest first: never none.
+    pub found: Vec<Completion>,
+    /// Which of them is marked: the one Enter takes.
+    pub at: usize,
 }
 
 /// Text pasted into what is being written, which the clipboard said was

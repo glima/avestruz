@@ -22,6 +22,7 @@
 //! |---|---|
 //! | [`auth`] | Signing in with a key, signing out, restoring the account at startup |
 //! | [`bookmarks`] | What the account has bookmarked, and bookmarking a note |
+//! | [`completing`] | The emoji offered while one is written by its short code, after a colon |
 //! | [`compose`] | Writing a note, a reply or a quote, keeping drafts, and publishing |
 //! | [`engagement`] | What was made of the notes on show, and liking and reposting them |
 //! | [`feed`] | Loading the feed and other lists of notes, paging into the past, and authors' profiles |
@@ -48,6 +49,7 @@
 
 pub mod auth;
 pub mod bookmarks;
+pub mod completing;
 pub mod compose;
 pub mod engagement;
 pub mod feed;

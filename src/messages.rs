@@ -351,6 +351,12 @@ pub enum Message {
     ComposePastedText { text: String, from: Option<String> },
     /// What was pasted from a page is meant as this: a quote of the page, the text alone, or nothing
     PasteAs(PasteAs),
+    /// An arrow was pressed while emoji are offered for what is typed after a colon: mark the next, or the one before
+    EmojiHintStep(Step),
+    /// One of the emoji offered was taken: the one at this place, or the one marked
+    EmojiHintChoose(Option<usize>),
+    /// Escape was pressed while emoji are offered: put them away
+    EmojiHintClose,
     /// The file so numbered is on a media server, or isn't
     MediaUploaded { id: u64, result: Result<Attachment, AttachFailure> },
     /// Call off the file so numbered, which is on its way

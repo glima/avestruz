@@ -102,6 +102,22 @@ pub fn menu_at<'a>(
     container(items).padding(MENU_PADDING).width(Length::Fixed(width)).class(cosmic::theme::Container::Dropdown).into()
 }
 
+/// A menu of `rows`, one under the other, `width` wide: each what it
+/// shows, set in a line, and what choosing it does. The keyboard is at
+/// the one that is `at`, which is shown as one the pointer is over.
+pub fn menu_of<'a>(
+    rows: impl IntoIterator<Item = (Vec<Element<'a, Message>>, Message)>,
+    at: Option<usize>,
+    width: f32,
+) -> Element<'a, Message> {
+    let rows = rows.into_iter().enumerate().fold(widget::Column::new(), |rows, (place, (shown, on_press))| {
+        let row = menu_button(shown);
+        let row = if at == Some(place) { row.class(at_the_keys()) } else { row };
+        rows.push(row.on_press(on_press))
+    });
+    container(rows).padding(MENU_PADDING).width(Length::Fixed(width)).class(cosmic::theme::Container::Dropdown).into()
+}
+
 #[cfg(test)]
 pub(crate) mod testing {
     use super::{Message, label};

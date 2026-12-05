@@ -25,8 +25,9 @@ use std::sync::LazyLock;
 use cosmic::Element;
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::keyboard::key::Named;
-use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Alignment, Border, Length};
+use cosmic::iced::widget::text::{Shaping, Wrapping};
+use cosmic::iced::{Alignment, Border, Length, Point};
+use cosmic::widget::popover::{Position, popover};
 use cosmic::widget::text_editor::{Binding, Catalog, KeyPress, Status, Style, text_editor};
 use cosmic::widget::{self, button, container, text};
 use nostr_sdk::prelude::PublicKey;
@@ -36,8 +37,8 @@ use crate::helpers::{relative_time, truncate_chars, unix_now};
 use crate::messages::Message;
 use crate::nostr::compose::Target;
 use crate::nostr::models::{Note, Profile, display_name};
-use crate::state::{AppModel, Composer, PasteAs, Pasting, Preview, Upload};
-use crate::views::components::{LIST_SCROLL_ID, avatar, choices, note_being_written};
+use crate::state::{AppModel, Composer, EmojiHint, PasteAs, Pasting, Preview, Step, Upload};
+use crate::views::components::{LIST_SCROLL_ID, MENU_GAP, avatar, choices, menu_of, note_being_written};
 
 /// The editor the text is written in.
 pub static COMPOSE_EDITOR_ID: LazyLock<widget::Id> = LazyLock::new(widget::Id::unique);
@@ -109,9 +110,27 @@ fn quoted_style() -> cosmic::theme::Container<'static> {
 /// (see [`crate::handlers::media`]); Backspace with nothing in the text
 /// (`empty`) for it to rub out leaves the composer (see
 /// [`crate::handlers::compose`]); and the rest is the editor's own.
-fn key_binding(press: KeyPress, empty: bool) -> Option<Binding<Message>> {
+///
+/// While emoji are offered for what is typed after a colon (`offered`),
+/// the keys that go through a list are theirs: the arrows up and down
+/// mark another, Enter or Tab takes the one marked, and Escape puts
+/// them away (see [`crate::handlers::completing`]).
+fn key_binding(press: KeyPress, empty: bool, offered: bool) -> Option<Binding<Message>> {
     if press.key == Key::Named(Named::Enter) && press.modifiers.command() {
         return Some(Binding::Custom(Message::Publish));
+    }
+    let plain = !press.modifiers.command() && !press.modifiers.alt() && !press.modifiers.shift();
+    if offered && plain && matches!(press.status, Status::Focused { .. }) {
+        let theirs = match press.key {
+            Key::Named(Named::ArrowDown) => Some(Message::EmojiHintStep(Step::Next)),
+            Key::Named(Named::ArrowUp) => Some(Message::EmojiHintStep(Step::Previous)),
+            Key::Named(Named::Enter | Named::Tab) => Some(Message::EmojiHintChoose(None)),
+            Key::Named(Named::Escape) => Some(Message::EmojiHintClose),
+            _ => None,
+        };
+        if let Some(theirs) = theirs {
+            return Some(Binding::Custom(theirs));
+        }
     }
     // Ctrl+P is the composer's, wherever the keyboard is: nothing of the
     // text's.
@@ -164,6 +183,29 @@ fn view_leaving<'a>() -> Element<'a, Message> {
         .push(answers)
         .spacing(8)
         .into()
+}
+
+/// How wide the list of the emoji offered for what is typed after a
+/// colon is, and how large each is shown in it.
+const EMOJI_HINT_WIDTH: f32 = 260.0;
+const EMOJI_HINT_SIZE: u16 = 16;
+
+/// The emoji offered for the short code that is being typed, `hint`:
+/// each with the short code that names it, the likeliest first, and the
+/// one Enter takes marked. A click on one takes that one.
+fn view_emoji_hint(hint: &EmojiHint) -> Element<'_, Message> {
+    let rows = hint.found.iter().enumerate().map(|(place, offered)| {
+        let shown: Vec<Element<'_, Message>> = vec![
+            text(offered.emoji).size(EMOJI_HINT_SIZE).shaping(Shaping::Advanced).into(),
+            widget::Space::new().width(8).into(),
+            container(text(format!(":{}:", offered.code)).size(13).wrapping(Wrapping::None))
+                .width(Length::Fill)
+                .clip(true)
+                .into(),
+        ];
+        (shown, Message::EmojiHintChoose(Some(place)))
+    });
+    menu_of(rows, Some(hint.at), EMOJI_HINT_WIDTH)
 }
 
 /// How much of the address of a page text was copied from the question
@@ -296,10 +338,18 @@ impl AppModel {
 
         // Not a blank line or a space: those are something to rub out.
         let empty = composer.content.text().is_empty();
+        // Asked whether it is kept as a draft, or what was pasted is
+        // meant as, the text is not written to: the keys are the
+        // answer's. Nor is it while how it would show is looked at.
+        let asked = composer.leaving || composer.pasting.is_some();
+        // The emoji offered for what is typed after a colon, while the
+        // text is what is written to.
+        let hint = composer.emoji.as_ref().filter(|_| !asked && composer.preview.is_none());
+        let offered = hint.is_some();
         let editor = text_editor(&composer.content)
             .id(COMPOSE_EDITOR_ID.clone())
             .placeholder(placeholder)
-            .key_binding(move |press| key_binding(press, empty))
+            .key_binding(move |press| key_binding(press, empty, offered))
             .style(editor_style)
             .size(14)
             .padding(8)
@@ -308,16 +358,21 @@ impl AppModel {
             .max_height(EDITOR_MAX_HEIGHT)
             // The menu would be a popup of its own, over a popup.
             .context_menu(false);
-        // Asked whether it is kept as a draft, or what was pasted is
-        // meant as, the text is not written to: the keys are the
-        // answer's.
-        let asked = composer.leaving || composer.pasting.is_some();
         let editor = if asked { editor } else { editor.on_action(Message::ComposeEdited) };
         // In its place, how it would show, while that is looked at.
         let editor: Element<'_, Message> = match &composer.preview {
             Some(preview) => self.view_preview(preview),
             None => editor.into(),
         };
+        // The emoji offered open under the text, from its left edge,
+        // over what is under it: they take no room, so nothing under
+        // the text moves as they come and go.
+        let under = popover(widget::Space::new().width(Length::Fill)).position(Position::Point(Point::new(0.0, MENU_GAP)));
+        let under = match hint {
+            Some(hint) => under.popup(view_emoji_hint(hint)),
+            None => under,
+        };
+        let editor: Element<'_, Message> = widget::Column::new().push(editor).push(under).into();
 
         let written = composer.content.text().trim().chars().count();
         // A quote needs nothing said: the note quoted is something to
@@ -383,6 +438,60 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
+    /// What the editor makes of `key`, pressed with `modifiers` while the
+    /// keyboard is in it, with emoji `offered` or not: the message it
+    /// sends in place of what the key does to the text, if it sends one.
+    fn bound(
+        key: cosmic::iced::keyboard::Key,
+        modifiers: cosmic::iced::keyboard::Modifiers,
+        offered: bool,
+    ) -> Option<crate::messages::Message> {
+        use cosmic::widget::text_editor::{Binding, KeyPress, Status};
+        let press = KeyPress {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: cosmic::iced::keyboard::key::Physical::Unidentified(
+                cosmic::iced::keyboard::key::NativeCode::Unidentified,
+            ),
+            modifiers,
+            text: None,
+            status: Status::Focused { is_hovered: false },
+        };
+        match super::key_binding(press, false, offered) {
+            Some(Binding::Custom(message)) => Some(message),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn while_emoji_are_offered_the_keys_that_go_through_a_list_are_theirs() {
+        use crate::messages::Message;
+        use crate::state::Step;
+        use cosmic::iced::keyboard::key::Named;
+        use cosmic::iced::keyboard::{Key, Modifiers};
+
+        let plain = Modifiers::empty();
+        let pressed = |named: Named, offered: bool| bound(Key::Named(named), plain, offered);
+        assert!(matches!(pressed(Named::ArrowDown, true), Some(Message::EmojiHintStep(Step::Next))));
+        assert!(matches!(pressed(Named::ArrowUp, true), Some(Message::EmojiHintStep(Step::Previous))));
+        assert!(matches!(pressed(Named::Enter, true), Some(Message::EmojiHintChoose(None))));
+        assert!(matches!(pressed(Named::Tab, true), Some(Message::EmojiHintChoose(None))));
+        assert!(matches!(pressed(Named::Escape, true), Some(Message::EmojiHintClose)));
+        // With none offered they are the text's, as ever.
+        for named in [Named::ArrowDown, Named::ArrowUp, Named::Enter, Named::Tab, Named::Escape] {
+            assert!(pressed(named, false).is_none(), "{named:?}");
+        }
+        // Ctrl+Enter publishes either way, and an arrow held with Shift
+        // still selects.
+        for offered in [false, true] {
+            assert!(matches!(bound(Key::Named(Named::Enter), Modifiers::CTRL, offered), Some(Message::Publish)));
+            assert!(bound(Key::Named(Named::ArrowDown), Modifiers::SHIFT, offered).is_none());
+        }
+        // The other keys go on writing.
+        assert!(pressed(Named::ArrowLeft, true).is_none());
+        assert!(pressed(Named::Backspace, true).is_none());
+    }
+
     use super::{EDITOR_MIN_HEIGHT, framed, plain_text};
     use crate::messages::Message;
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};

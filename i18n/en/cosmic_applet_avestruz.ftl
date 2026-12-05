@@ -194,6 +194,7 @@ keys-new = Show the new notes that wait
 keys-help = Show this list
 keys-publish = Publish what is being written
 keys-preview = See what is being written as it will show, and go back to writing it
+keys-emoji = While writing, with two letters or more of an emoji's name after it: offers the emoji (↑ ↓, Enter)
 keys-leave-composer = Leave what is being written: at once if nothing is, and after asking whether to keep it as a draft if something is. In the text it rubs out first
 keys-escape = Put a menu away, or close Avestruz
 keys-screenshot = Save a picture of Avestruz to your pictures folder
