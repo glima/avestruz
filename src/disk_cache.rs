@@ -215,10 +215,12 @@ mod tests {
     #[test]
     fn what_was_kept_is_read_back_and_is_fresh_for_a_while() {
         let (cache, directory) = cache("fresh", 1_000);
-        let now = SystemTime::now();
-        assert_eq!(cache.read("https://example.com/a.jpg", now), None);
+        assert_eq!(cache.read("https://example.com/a.jpg", SystemTime::now()), None);
 
+        // Now is after it was written: a file says when by a clock that
+        // is never ahead of the one that is read here.
         cache.write("https://example.com/a.jpg", b"a picture");
+        let now = SystemTime::now();
         let fresh = Kept { bytes: b"a picture".to_vec(), fresh: true };
         assert_eq!(cache.read("https://example.com/a.jpg", now), Some(fresh.clone()));
         assert_eq!(cache.read("https://example.com/a.jpg", now + 6 * DAY), Some(fresh));
