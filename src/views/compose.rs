@@ -28,7 +28,7 @@ use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::widget::text::{Shaping, Wrapping};
 use cosmic::iced::{Alignment, Border, Length, Point};
 use cosmic::widget::popover::{Position, popover};
-use cosmic::widget::text_editor::{Binding, Catalog, KeyPress, Status, Style, text_editor};
+use cosmic::widget::text_editor::{Binding, Catalog, KeyPress, Motion, Status, Style, text_editor};
 use cosmic::widget::{self, button, container, text};
 use nostr_sdk::prelude::PublicKey;
 
@@ -105,17 +105,70 @@ fn quoted_style() -> cosmic::theme::Container<'static> {
     })
 }
 
+/// How the text stands when a key is pressed in it, as far as what the
+/// key does goes by that.
+#[derive(Debug, Clone, Copy, Default)]
+struct Editing {
+    /// Nothing is in it: not a blank line or a space, which are
+    /// something to rub out.
+    empty: bool,
+    /// Emoji are offered for what is typed after a colon.
+    offered: bool,
+    /// The cursor is at the start of its line, or at its end.
+    line_start: bool,
+    line_end: bool,
+}
+
+/// What a key that moves or rubs out as it does where a command line is
+/// typed does in the editor, which has no such keys of its own: by the
+/// word with Alt (B and F move, Backspace and D rub out), and with Ctrl
+/// to an end of the line (E moves there, U and K rub out up to there),
+/// the word before (W, Backspace) or the word after (Delete).
+///
+/// Rubbing out is selecting and then deleting what is selected. At the
+/// end of the line there is nothing up to there to rub out, and what
+/// the editor would delete instead is the line break: nothing is done.
+fn command_line_binding(press: &KeyPress, editing: Editing) -> Option<Binding<Message>> {
+    let (alt, ctrl) = (press.modifiers.alt(), press.modifiers.control());
+    if press.modifiers.shift() || press.modifiers.logo() || alt == ctrl {
+        return None;
+    }
+    let rub_out = |up_to: Motion, back: bool| {
+        Binding::Sequence(vec![Binding::Select(up_to), if back { Binding::Backspace } else { Binding::Delete }])
+    };
+    let nothing = || Binding::Sequence(Vec::new());
+    // Whatever case it comes in: Caps Lock is no part of these.
+    let letter = press.key.to_latin(press.physical_key).map(|letter| letter.to_ascii_lowercase());
+    match (press.key.as_ref(), letter) {
+        (Key::Named(Named::Backspace), _) => Some(rub_out(Motion::WordLeft, true)),
+        (Key::Named(Named::Delete), _) if ctrl => Some(rub_out(Motion::WordRight, false)),
+        (_, Some('b')) if alt => Some(Binding::Move(Motion::WordLeft)),
+        (_, Some('f')) if alt => Some(Binding::Move(Motion::WordRight)),
+        (_, Some('d')) if alt => Some(rub_out(Motion::WordRight, false)),
+        (_, Some('w')) if ctrl => Some(rub_out(Motion::WordLeft, true)),
+        (_, Some('e')) if ctrl => Some(Binding::Move(Motion::End)),
+        (_, Some('u')) if ctrl && editing.line_start => Some(nothing()),
+        (_, Some('u')) if ctrl => Some(rub_out(Motion::Home, true)),
+        (_, Some('k')) if ctrl && editing.line_end => Some(nothing()),
+        (_, Some('k')) if ctrl => Some(rub_out(Motion::End, false)),
+        _ => None,
+    }
+}
+
 /// What the keys do in the editor: Ctrl+Enter publishes; pasting asks
 /// what is on the clipboard, which may be a file to attach and not text
 /// (see [`crate::handlers::media`]); Backspace with nothing in the text
-/// (`empty`) for it to rub out leaves the composer (see
-/// [`crate::handlers::compose`]); and the rest is the editor's own.
+/// for it to rub out leaves the composer (see
+/// [`crate::handlers::compose`]); some move and rub out as they do on a
+/// command line (see [`command_line_binding`]); and the rest is the
+/// editor's own.
 ///
-/// While emoji are offered for what is typed after a colon (`offered`),
+/// While emoji are offered for what is typed after a colon,
 /// the keys that go through a list are theirs: the arrows up and down
 /// mark another, Enter or Tab takes the one marked, and Escape puts
 /// them away (see [`crate::handlers::completing`]).
-fn key_binding(press: KeyPress, empty: bool, offered: bool) -> Option<Binding<Message>> {
+fn key_binding(press: KeyPress, editing: Editing) -> Option<Binding<Message>> {
+    let Editing { empty, offered, .. } = editing;
     if press.key == Key::Named(Named::Enter) && press.modifiers.command() {
         return Some(Binding::Custom(Message::Publish));
     }
@@ -139,6 +192,9 @@ fn key_binding(press: KeyPress, empty: bool, offered: bool) -> Option<Binding<Me
     }
     if empty && press.key == Key::Named(Named::Backspace) && matches!(press.status, Status::Focused { .. }) {
         return Some(Binding::Custom(Message::ComposerRubbedOut));
+    }
+    if let Some(binding) = command_line_binding(&press, editing).filter(|_| matches!(press.status, Status::Focused { .. })) {
+        return Some(binding);
     }
     match Binding::from_key_press(press) {
         Some(Binding::Paste) => Some(Binding::Custom(Message::ComposePaste)),
@@ -385,10 +441,15 @@ impl AppModel {
         // text is what is written to.
         let hint = composer.emoji.as_ref().filter(|_| !asked && composer.preview.is_none());
         let offered = hint.is_some();
+        // Where the cursor is on its line, for the keys that rub out up
+        // to an end of it.
+        let at = composer.content.cursor().position;
+        let line_end = composer.content.line(at.line).is_none_or(|line| at.column >= line.text.len());
+        let editing = Editing { empty, offered, line_start: at.column == 0, line_end };
         let editor = text_editor(&composer.content)
             .id(COMPOSE_EDITOR_ID.clone())
             .placeholder(placeholder)
-            .key_binding(move |press| key_binding(press, empty, offered))
+            .key_binding(move |press| key_binding(press, editing))
             .style(editor_style)
             .size(14)
             .padding(8)
@@ -505,9 +566,143 @@ mod tests {
             text: None,
             status: Status::Focused { is_hovered: false },
         };
-        match super::key_binding(press, false, offered) {
+        match super::key_binding(press, super::Editing { offered, ..super::Editing::default() }) {
             Some(Binding::Custom(message)) => Some(message),
             _ => None,
+        }
+    }
+
+    /// Do to `content` what `binding` says, as the editor would.
+    fn apply(binding: cosmic::widget::text_editor::Binding<Message>, content: &mut cosmic::widget::text_editor::Content) {
+        use cosmic::widget::text_editor::{Action, Binding, Edit};
+        match binding {
+            Binding::Sequence(bindings) => bindings.into_iter().for_each(|binding| apply(binding, content)),
+            Binding::Move(motion) => content.perform(Action::Move(motion)),
+            Binding::Select(motion) => content.perform(Action::Select(motion)),
+            Binding::Backspace => content.perform(Action::Edit(Edit::Backspace)),
+            Binding::Delete => content.perform(Action::Edit(Edit::Delete)),
+            Binding::Insert(c) => content.perform(Action::Edit(Edit::Insert(c))),
+            other => panic!("nothing these keys do: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_keys_of_a_command_line_move_and_rub_out_by_the_word_and_to_the_ends_of_the_line() {
+        use cosmic::iced::keyboard::key::Named;
+        use cosmic::iced::keyboard::{Key, Modifiers};
+        use cosmic::widget::text_editor::{Action, Binding, Content, KeyPress, Motion, Status};
+
+        // What `key`, pressed with `modifiers`, makes of `text` with the
+        // cursor after its first `at` characters, on its first line.
+        let pressed = |text: &str, at: usize, key: Key, modifiers: Modifiers| -> (String, String) {
+            let mut content = Content::with_text(text);
+            content.perform(Action::Move(Motion::DocumentStart));
+            for _ in 0..at {
+                content.perform(Action::Move(Motion::Right));
+            }
+            let position = content.cursor().position;
+            let line_end = content.line(position.line).is_none_or(|line| position.column >= line.text.len());
+            let editing = super::Editing { empty: false, offered: false, line_start: position.column == 0, line_end };
+            let press = KeyPress {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: cosmic::iced::keyboard::key::Physical::Unidentified(
+                    cosmic::iced::keyboard::key::NativeCode::Unidentified,
+                ),
+                modifiers,
+                text: None,
+                status: Status::Focused { is_hovered: false },
+            };
+            match super::key_binding(press, editing) {
+                Some(binding @ (Binding::Sequence(_) | Binding::Move(_))) => apply(binding, &mut content),
+                other => panic!("not a key of a command line: {other:?}"),
+            }
+            // What is left, and what a letter typed next comes after.
+            content.perform(Action::Edit(cosmic::widget::text_editor::Edit::Insert('|')));
+            let text = content.text();
+            let (before, after) = text.trim_end_matches('\n').split_once('|').unwrap();
+            (before.to_string(), after.to_string())
+        };
+        let letter = |letter: &str| Key::Character(letter.into());
+        let named = Key::Named;
+        let whole = |(before, after): (String, String)| format!("{before}{after}");
+        let text = "one two three\nfour";
+        let end_of_two = "one two".len();
+
+        // By the word: Alt+Backspace, Ctrl+Backspace and Ctrl+W rub out
+        // the one before the cursor, Alt+D and Ctrl+Delete the one after.
+        for (key, modifiers) in [
+            (named(Named::Backspace), Modifiers::ALT),
+            (named(Named::Backspace), Modifiers::CTRL),
+            (letter("w"), Modifiers::CTRL),
+        ] {
+            assert_eq!(pressed(text, end_of_two, key, modifiers), ("one ".to_string(), " three\nfour".to_string()));
+        }
+        for (key, modifiers) in [(letter("d"), Modifiers::ALT), (named(Named::Delete), Modifiers::CTRL)] {
+            assert_eq!(whole(pressed(text, "one ".len(), key, modifiers)), "one  three\nfour");
+        }
+        // Alt+B and Alt+F move by it, whatever case the letter comes in.
+        assert_eq!(pressed(text, end_of_two, letter("b"), Modifiers::ALT).0, "one ");
+        assert_eq!(pressed(text, end_of_two, letter("B"), Modifiers::ALT).0, "one ");
+        assert_eq!(pressed(text, "one ".len(), letter("f"), Modifiers::ALT).0, "one two");
+        // To the ends of the line: Ctrl+E goes to its end, Ctrl+U rubs
+        // out what is before the cursor on it and Ctrl+K what is after.
+        assert_eq!(pressed(text, 2, letter("e"), Modifiers::CTRL), ("one two three".to_string(), "\nfour".to_string()));
+        assert_eq!(pressed(text, end_of_two, letter("u"), Modifiers::CTRL), (String::new(), " three\nfour".to_string()));
+        assert_eq!(pressed(text, end_of_two, letter("k"), Modifiers::CTRL), ("one two".to_string(), "\nfour".to_string()));
+        // At that end of the line there is nothing to rub out, and the
+        // line break is not it.
+        assert_eq!(whole(pressed(text, "one two three".len(), letter("k"), Modifiers::CTRL)), text);
+        assert_eq!(whole(pressed(text, "one two three\n".len(), letter("u"), Modifiers::CTRL)), text);
+    }
+
+    #[test]
+    fn the_keys_the_text_keeps_are_not_those_of_a_command_line() {
+        use cosmic::iced::keyboard::key::Named;
+        use cosmic::iced::keyboard::{Key, Modifiers};
+        use cosmic::widget::text_editor::{Binding, KeyPress, Status};
+
+        let bound = |key: Key, modifiers: Modifiers, text: Option<&str>, focused: bool| {
+            let press = KeyPress {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: cosmic::iced::keyboard::key::Physical::Unidentified(
+                    cosmic::iced::keyboard::key::NativeCode::Unidentified,
+                ),
+                modifiers,
+                text: text.map(Into::into),
+                status: if focused { Status::Focused { is_hovered: false } } else { Status::Active },
+            };
+            super::key_binding(press, super::Editing::default())
+        };
+        let letter = |letter: &str| Key::Character(letter.into());
+        // A letter typed, a plain Backspace, and Ctrl+A, which selects
+        // everything, are what they were.
+        assert!(matches!(bound(letter("b"), Modifiers::empty(), Some("b"), true), Some(Binding::Insert('b'))));
+        assert!(matches!(bound(Key::Named(Named::Backspace), Modifiers::empty(), None, true), Some(Binding::Backspace)));
+        assert!(matches!(bound(letter("a"), Modifiers::CTRL, None, true), Some(Binding::SelectAll)));
+        // With Shift as well, or with both Alt and Ctrl, which is how
+        // some keyboards type a third letter on a key, they are no
+        // command.
+        assert!(!matches!(bound(letter("b"), Modifiers::ALT | Modifiers::SHIFT, None, true), Some(Binding::Move(_))));
+        assert!(!matches!(bound(letter("w"), Modifiers::ALT | Modifiers::CTRL, None, true), Some(Binding::Sequence(_))));
+        // Nor while the keyboard is not in the text.
+        assert!(bound(letter("w"), Modifiers::CTRL, None, false).is_none());
+        // Backspace in a text with nothing in it leaves, whatever is
+        // held with it.
+        let empty = super::Editing { empty: true, ..super::Editing::default() };
+        let press = |modifiers: Modifiers| KeyPress {
+            key: Key::Named(Named::Backspace),
+            modified_key: Key::Named(Named::Backspace),
+            physical_key: cosmic::iced::keyboard::key::Physical::Unidentified(
+                cosmic::iced::keyboard::key::NativeCode::Unidentified,
+            ),
+            modifiers,
+            text: None,
+            status: Status::Focused { is_hovered: false },
+        };
+        for modifiers in [Modifiers::empty(), Modifiers::ALT, Modifiers::CTRL] {
+            assert!(matches!(super::key_binding(press(modifiers), empty), Some(Binding::Custom(Message::ComposerRubbedOut))));
         }
     }
 

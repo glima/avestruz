@@ -150,6 +150,11 @@
 //! | `.` | Show the notes that wait, as the button over the list does |
 //! | `?` | Show what the keys do |
 //! | Ctrl+P | In the composer: what is being written as it will show, and back to writing it |
+//! | Alt+B, Alt+F | In the composer: back a word, forward a word |
+//! | Alt+Backspace, Ctrl+Backspace, Ctrl+W | In the composer: rub out the word before the cursor |
+//! | Alt+D, Ctrl+Delete | In the composer: rub out the word after the cursor |
+//! | Ctrl+U, Ctrl+K | In the composer: rub out up to the start of the line, or up to its end |
+//! | Ctrl+E | In the composer: to the end of the line |
 //! | `:` | In the composer, with two letters or more of an emoji's short code after it: offers the emoji; the arrows up and down mark one, Enter or Tab takes it, Esc puts them away |
 //! | Ctrl+Shift+S | Save a picture of the popup, as it shows, to your pictures folder (`avestruz-<date>_<time>.png`) |
 //!
@@ -505,6 +510,14 @@
 //! leaving the composer, or the popup, loses nothing, and a draft, of a
 //! new note, a reply or a quote, is still there after a restart: see **Its
 //! own relay**.
+//!
+//! The keys that move and rub out where a command line is typed do so
+//! in the text as well, which the editor has no keys of its own for: by
+//! the word with Alt, and to an end of the line with Ctrl (see the
+//! [keys](#from-the-keyboard)). Ctrl+A selects everything, as it does in any
+//! text. The fields of one line, where an address or what to search for
+//! is typed, are the toolkit's, and have its keys: Ctrl+Backspace and
+//! Ctrl+Delete rub out a word there, and the rest are not theirs.
 //!
 //! An emoji is written by its short code, too: a colon and two letters
 //! or more of it (`:ta`) offers the emoji that may be meant in a list
