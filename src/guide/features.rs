@@ -515,13 +515,20 @@
 //! codes are GitHub's. A colon in a time, in an address or after a
 //! letter starts none ([`crate::handlers::completing`]).
 //!
-//! Text pasted from a page in a browser comes with the page's address,
-//! where the browser says it (Firefox and Chromium do, each in a kind of
-//! its own on the clipboard). It is then asked what is meant, with the
-//! address shown: a quote (Enter), which is each line after a `>` and the
-//! address on a line under them, as a note shows a quote; the text alone
-//! (Backspace); or nothing (Esc). Text that is an address by itself, or
-//! that comes from anywhere else, is pasted as ever.
+//! Text pasted into a new note from a page in a browser comes with the
+//! page's address, where the browser says it (Firefox and Chromium do,
+//! each in a kind of its own on the clipboard). It is then asked what is
+//! meant, with the address shown: a highlight of that page (Enter); the
+//! text alone (Backspace); or nothing (Esc). As a highlight, the passage
+//! is not in the text: it shows over it, behind a bar, with the page it
+//! is from and a way to take it out again, and what is written is what
+//! is said of it, which may be nothing. What goes out is a highlight
+//! (NIP-84, kind 9802): the passage, the page as its source, and the
+//! text as its comment. The passage is kept with the draft. Text that is
+//! an address by itself, that comes from anywhere else, or that is
+//! pasted into a reply or a quote, is pasted as ever. Firefox says only
+//! the site a passage is from, not the page, until it is set to say more
+//! (`clipboard.copyFullSourceURL`, from Firefox 163).
 //!
 //! Where: [`crate::handlers::compose`], [`crate::nostr::compose`], [`crate::handlers::pasting`].
 //!
@@ -667,9 +674,10 @@
 //! highlight calls it. The passage is shown as it was marked: nothing in
 //! it is a link, a mention or a mark, and one that goes on for pages is
 //! cut. It can be answered (with a comment, NIP-22), reposted, reacted to
-//! and zapped as a note can.
+//! and zapped as a note can. One is written by pasting a passage from a
+//! page on the web into a new note: see [Writing](#writing).
 //!
-//! Where: [`crate::nostr::content::parse_highlight`].
+//! Where: [`crate::nostr::content::parse_highlight`], [`crate::nostr::compose::highlight`].
 //!
 //! # Articles
 //!

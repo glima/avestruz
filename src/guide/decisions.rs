@@ -400,7 +400,8 @@
 //!   what names the account, and no more.
 //! - Notifications of new followers, and from the desktop while the
 //!   popup is closed, beyond the dot on the panel button.
-//! - Writing a highlight; being told that a note of the account's was
+//! - Writing a highlight of a note or an article, or of anything but a
+//!   passage pasted from the web; being told that a note of the account's was
 //!   highlighted; a highlight's passage cut and shown in full, as a long
 //!   note is.
 //! - The account's own repost at the top of its feed as soon as it is

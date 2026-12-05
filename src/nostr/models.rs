@@ -11,6 +11,7 @@ use nostr_sdk::prelude::{
 
 use crate::helpers::truncate_chars;
 use crate::nostr::article::{Article, ArticleLink};
+use crate::nostr::compose::Highlighted;
 use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, imeta, link_label};
 
 /// How much of what someone says about themselves is kept. It is theirs to
@@ -367,6 +368,23 @@ impl Note {
         }
     }
 
+    /// As [`Self::being_written`], of a highlight: `highlighted`, the
+    /// passage and the page it is from, with `comment` for what `author`
+    /// says of it.
+    pub fn highlight_being_written(highlighted: &Highlighted, comment: &str, said: &[Tag], author: PublicKey, now: u64) -> Self {
+        let mut tags = vec![vec!["r".to_string(), highlighted.source.clone(), "source".to_string()]];
+        if !comment.trim().is_empty() {
+            tags.push(vec!["comment".to_string(), comment.trim().to_string()]);
+        }
+        let fields: Vec<&[String]> = tags.iter().map(Vec::as_slice).chain(said.iter().map(Tag::as_slice)).collect();
+        let attached: Vec<_> = said.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
+        Self {
+            kind: Kind::Highlight,
+            content: content::parse_highlight(highlighted.passage.trim(), &fields, usize::MAX, &attached),
+            ..Self::being_written("", said, author, now)
+        }
+    }
+
     /// Whether it answers something, rather than starting a conversation.
     /// A comment always does, whatever it is about.
     pub fn is_reply(&self) -> bool {
@@ -513,6 +531,27 @@ mod tests {
                 .collect(),
         );
         note_reply_to(&tags).map(|ReplyTo { root, parent }| (root, parent))
+    }
+
+    #[test]
+    fn a_highlight_being_written_shows_the_passage_the_page_and_what_is_said() {
+        use crate::nostr::compose::Highlighted;
+        use crate::nostr::content::Source;
+
+        let me = Keys::generate().public_key();
+        let highlighted =
+            Highlighted { passage: " to be, or not \n".to_string(), source: "https://example.com/hamlet".to_string() };
+        let shown = Note::highlight_being_written(&highlighted, " that is the question ", &[], me, 100);
+        assert_eq!((shown.kind, shown.author, shown.created_at), (Kind::Highlight, me, 100));
+        let marked = shown.content.highlight.as_ref().unwrap();
+        assert_eq!(marked.text, "to be, or not");
+        assert!(matches!(&marked.source, Some(Source::Web { url, .. }) if url.starts_with("https://example.com/hamlet")));
+        assert!(format!("{:?}", shown.content.segments).contains("that is the question"));
+
+        // With nothing said of it, the passage and the page are all.
+        let alone = Note::highlight_being_written(&highlighted, "  ", &[], me, 100);
+        assert!(alone.content.segments.is_empty(), "{:?}", alone.content.segments);
+        assert!(alone.content.highlight.is_some());
     }
 
     #[test]

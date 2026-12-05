@@ -5,7 +5,10 @@
 //!
 //! A draft is kept as a draft wrap (kind 31234): an addressable event the
 //! account signs, whose content is the note the draft would be, unsigned,
-//! as JSON, encrypted to the account itself (NIP-44). Its `d` tag says
+//! as JSON, encrypted to the account itself (NIP-44). A new note that is
+//! about a passage from a page is the highlight it would be (kind 9802):
+//! the passage, the page as its source, and what is written as its
+//! comment. Its `d` tag says
 //! which draft it is, so that a later one replaces it, and its `k` tag
 //! what kind of event it wraps. A wrap with no content is a draft that
 //! was done with: published, or cleared.
@@ -21,7 +24,7 @@
 //!     subgraph wrap["A draft wrap, kind 31234, signed by the account"]
 //!         direction TB
 //!         d["d: which draft it is"]
-//!         k["k: 1, the kind it wraps"]
+//!         k["k: the kind it wraps, 1 or 9802"]
 //!         e["e: the note answered or quoted, if any"]
 //!         content["content: the encrypted note, or nothing for a draft done with"]
 //!     end
@@ -40,8 +43,9 @@
 use nostr_sdk::prelude::{Event, EventBuilder, EventId, Kind, PublicKey, Tag, Timestamp};
 use serde_json::{Value, json};
 
+use crate::drafts::Draft;
 use crate::nostr::blossom;
-use crate::nostr::compose::Target;
+use crate::nostr::compose::{Highlighted, Target};
 
 /// The kind of a draft wrap.
 pub const DRAFT_KIND: Kind = Kind::Custom(31234);
@@ -74,53 +78,92 @@ pub fn target_of(identifier: &str) -> Option<Target> {
     }
 }
 
-/// What a draft wrap's content is before it is encrypted: the note `text`
-/// would be if `account` published it at `now`, unsigned, as JSON. Of its
+/// The kind of event `draft` would be: a highlight, if it is about a
+/// passage, and a note otherwise.
+pub fn kind_of(draft: &Draft) -> Kind {
+    if draft.highlighted.is_some() { Kind::Highlight } else { Kind::TextNote }
+}
+
+/// What a draft wrap's content is before it is encrypted: the event
+/// `draft` would be if `account` published it at `now`, unsigned, as
+/// JSON. A note says its text; a highlight says the passage, names the
+/// page as its source, and has the text as its comment. Of the other
 /// tags it has those in `said`: what it says of the files it links to
 /// (NIP-92), which nothing but having sent them tells.
-pub fn written(account: PublicKey, text: &str, said: &[Tag], now: Timestamp) -> String {
-    let tags: Vec<&[String]> = said.iter().map(Tag::as_slice).collect();
+pub fn written(account: PublicKey, draft: &Draft, said: &[Tag], now: Timestamp) -> String {
+    let mut tags: Vec<Vec<String>> = Vec::new();
+    let content = match &draft.highlighted {
+        Some(Highlighted { passage, source }) => {
+            tags.push(vec!["r".to_string(), source.clone(), "source".to_string()]);
+            if !draft.text.trim().is_empty() {
+                tags.push(vec!["comment".to_string(), draft.text.clone()]);
+            }
+            passage.as_str()
+        }
+        None => draft.text.as_str(),
+    };
+    tags.extend(said.iter().map(|tag| tag.as_slice().to_vec()));
     let note = json!({
-        "kind": Kind::TextNote.as_u16(),
+        "kind": kind_of(draft).as_u16(),
         "pubkey": account.to_hex(),
         "created_at": now.as_secs(),
         "tags": tags,
-        "content": text,
+        "content": content,
     });
     note.to_string()
+}
+
+/// The fields of each tag of the event `draft` is, as far as they are
+/// text.
+fn tags_of(draft: &Value) -> Vec<Vec<String>> {
+    let tags = draft.get("tags").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let fields =
+        |tag: &Value| -> Option<Vec<String>> { tag.as_array()?.iter().map(|field| field.as_str().map(str::to_string)).collect() };
+    tags.iter().filter_map(fields).collect()
 }
 
 /// What the draft that `json` is says of the files it links to: its
 /// `imeta` tags. None if it is no event, or has none.
 pub fn said_of(json: &str) -> Vec<Tag> {
     let draft: Value = serde_json::from_str(json).unwrap_or_default();
-    let tags = draft.get("tags").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let fields =
-        |tag: &Value| -> Option<Vec<String>> { tag.as_array()?.iter().map(|field| field.as_str().map(str::to_string)).collect() };
-    tags.iter()
-        .filter_map(fields)
+    tags_of(&draft)
+        .into_iter()
         .filter_map(|fields| Tag::parse(fields).ok())
         .filter(|tag| blossom::imeta_url(tag).is_some())
         .collect()
 }
 
-/// The text of the draft that `json` is, which is what a draft wrap's
-/// content says once it is decrypted. `None` if it is no event, or says
-/// nothing.
-pub fn text_of(json: &str) -> Option<String> {
+/// The draft that `json` is, which is what a draft wrap's content says
+/// once it is decrypted: the text of a note; or of a highlight, the
+/// passage, the page it names as its source, and its comment for the
+/// text. `None` if it is no event, or says nothing; and a highlight that
+/// names no page is none that was written here.
+pub fn draft_of(json: &str) -> Option<Draft> {
     let draft: Value = serde_json::from_str(json).ok()?;
-    let text = draft.get("content")?.as_str()?;
-    (!text.trim().is_empty()).then(|| text.to_string())
+    let content = draft.get("content")?.as_str()?;
+    if content.trim().is_empty() {
+        return None;
+    }
+    if draft.get("kind").and_then(Value::as_u64) != Some(u64::from(Kind::Highlight.as_u16())) {
+        return Some(Draft::of_text(content));
+    }
+    let tags = tags_of(&draft);
+    let is = |tag: &&Vec<String>, name: &str| tag.first().is_some_and(|first| first == name);
+    let marked_source = |tag: &&Vec<String>| is(tag, "r") && tag.len() > 2 && tag.last().is_some_and(|last| last == "source");
+    let source = tags.iter().find(marked_source).and_then(|tag| tag.get(1))?;
+    let text = tags.iter().filter(|tag| is(tag, "comment")).find_map(|tag| tag.get(1)).cloned().unwrap_or_default();
+    Some(Draft { text, highlighted: Some(Highlighted { passage: content.to_string(), source: source.clone() }) })
 }
 
-/// The draft wrap for `target`, with `content` for what it wraps:
-/// encrypted, or nothing at all for a draft that is done with. Written at
-/// `now` or, if `earlier`, the wrap it replaces, claims to be from later,
-/// after it: it has to be the newer of the two.
-pub fn wrap(target: Target, content: String, earlier: Option<&Event>, now: Timestamp) -> EventBuilder {
+/// The draft wrap for `target`, with `content` for what it wraps, an
+/// event of the kind `kind`: encrypted, or nothing at all for a draft
+/// that is done with. Written at `now` or, if `earlier`, the wrap it
+/// replaces, claims to be from later, after it: it has to be the newer
+/// of the two.
+pub fn wrap(target: Target, kind: Kind, content: String, earlier: Option<&Event>, now: Timestamp) -> EventBuilder {
     let mut tags = vec![Tag::identifier(identifier(target))];
-    // What kind of event it wraps: a note.
-    tags.extend(Tag::parse(["k", Kind::TextNote.as_u16().to_string().as_str()]).ok());
+    // What kind of event it wraps: a note, or a highlight.
+    tags.extend(Tag::parse(["k", kind.as_u16().to_string().as_str()]).ok());
     // What it is about, for whoever reads the drafts elsewhere.
     if let Target::Reply(note) | Target::Quote(note) = target {
         tags.push(Tag::event(note));
@@ -141,8 +184,9 @@ pub fn kept(event: &Event) -> Option<(Target, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DRAFT_KIND, identifier, kept, said_of, target_of, text_of, wrap, written};
-    use crate::nostr::compose::Target;
+    use super::{DRAFT_KIND, draft_of, identifier, kept, kind_of, said_of, target_of, wrap, written};
+    use crate::drafts::Draft;
+    use crate::nostr::compose::{Highlighted, Target};
     use nostr_sdk::prelude::{EventBuilder, EventId, FinalizeEvent, Keys, Kind, Tag, Timestamp};
 
     fn id(byte: u8) -> EventId {
@@ -163,30 +207,55 @@ mod tests {
     #[test]
     fn a_draft_is_the_note_it_would_be_and_reads_back_as_its_text() {
         let keys = Keys::generate();
-        let json = written(keys.public_key(), "half a thought\nand a line", &[], Timestamp::from_secs(100));
+        let draft = Draft::of_text("half a thought\nand a line");
+        let json = written(keys.public_key(), &draft, &[], Timestamp::from_secs(100));
         assert!(json.contains(r#""kind":1"#) && json.contains(&keys.public_key().to_hex()), "{json}");
-        assert_eq!(text_of(&json).as_deref(), Some("half a thought\nand a line"));
+        assert_eq!(draft_of(&json), Some(draft));
         assert!(said_of(&json).is_empty());
 
         // As another client may have written one, and what is no draft.
-        assert_eq!(text_of(r#"{"kind":1,"content":"theirs","tags":[]}"#).as_deref(), Some("theirs"));
+        assert_eq!(draft_of(r#"{"kind":1,"content":"theirs","tags":[]}"#), Some(Draft::of_text("theirs")));
         for nothing in ["", "[]", r#"{"content":"  "}"#, r#"{"content":7}"#, "not json"] {
-            assert_eq!(text_of(nothing), None, "{nothing}");
+            assert_eq!(draft_of(nothing), None, "{nothing}");
         }
+    }
+
+    #[test]
+    fn a_draft_about_a_passage_is_the_highlight_it_would_be() {
+        let keys = Keys::generate();
+        let highlighted = Highlighted { passage: "to be,\nor not".into(), source: "https://example.com/hamlet".into() };
+        let said = Tag::parse(["imeta", "url https://cdn.example.com/abc.png", "m image/png"]).unwrap();
+        let draft =
+            Draft { text: "that is the question https://cdn.example.com/abc.png".into(), highlighted: Some(highlighted.clone()) };
+        assert_eq!(kind_of(&draft), Kind::Highlight);
+        assert_eq!(kind_of(&Draft::of_text("x")), Kind::TextNote);
+
+        let json = written(keys.public_key(), &draft, std::slice::from_ref(&said), Timestamp::from_secs(100));
+        assert!(json.contains(r#""kind":9802"#) && json.contains(r#""content":"to be,\nor not""#), "{json}");
+        assert!(json.contains(r#"["r","https://example.com/hamlet","source"]"#), "{json}");
+        assert_eq!(draft_of(&json), Some(draft));
+        assert_eq!(said_of(&json), [said]);
+
+        // With nothing said of the passage, it is a draft all the same.
+        let alone = Draft { text: String::new(), highlighted: Some(highlighted) };
+        let json = written(keys.public_key(), &alone, &[], Timestamp::from_secs(100));
+        assert!(!json.contains("comment"), "{json}");
+        assert_eq!(draft_of(&json), Some(alone));
+
+        // A highlight of something else, as another client may keep
+        // one, is none that is written here.
+        assert_eq!(draft_of(r#"{"kind":9802,"content":"x","tags":[["e","abc","","source"]]}"#), None);
+        assert_eq!(draft_of(r#"{"kind":9802,"content":"x","tags":[["r","https://example.com/a"]]}"#), None);
     }
 
     #[test]
     fn a_draft_keeps_what_it_says_of_the_files_it_links_to() {
         let keys = Keys::generate();
         let said = Tag::parse(["imeta", "url https://cdn.example.com/abc.png", "m image/png", "dim 3x2"]).unwrap();
-        let json = written(
-            keys.public_key(),
-            "look https://cdn.example.com/abc.png",
-            std::slice::from_ref(&said),
-            Timestamp::from_secs(100),
-        );
+        let draft = Draft::of_text("look https://cdn.example.com/abc.png");
+        let json = written(keys.public_key(), &draft, std::slice::from_ref(&said), Timestamp::from_secs(100));
         assert_eq!(said_of(&json), [said]);
-        assert_eq!(text_of(&json).as_deref(), Some("look https://cdn.example.com/abc.png"));
+        assert_eq!(draft_of(&json), Some(draft));
 
         // Of another client's draft, only what is said of a link.
         let theirs = r#"{"kind":1,"content":"x","tags":[["t","nostr"],["imeta","m image/png"],["imeta","url https://a.example/b.jpg"],[1]]}"#;
@@ -200,7 +269,7 @@ mod tests {
     fn a_draft_wrap_says_which_draft_it_is_and_replaces_the_one_before() {
         let keys = Keys::generate();
         let now = Timestamp::from_secs(200);
-        let first = wrap(Target::Reply(id(3)), "encrypted".to_string(), None, now).finalize(&keys).unwrap();
+        let first = wrap(Target::Reply(id(3)), Kind::TextNote, "encrypted".to_string(), None, now).finalize(&keys).unwrap();
         assert_eq!((first.kind, first.created_at), (DRAFT_KIND, now));
         let fields: Vec<Vec<String>> = first.tags.iter().map(|tag| tag.as_slice().to_vec()).collect();
         assert_eq!(
@@ -215,11 +284,12 @@ mod tests {
 
         // Done with: no content. Written in the same second, it is still
         // the later of the two.
-        let done = wrap(Target::Reply(id(3)), String::new(), Some(&first), now).finalize(&keys).unwrap();
+        let done = wrap(Target::Reply(id(3)), Kind::TextNote, String::new(), Some(&first), now).finalize(&keys).unwrap();
         assert_eq!(done.created_at.as_secs(), 201);
         assert_eq!(kept(&done), Some((Target::Reply(id(3)), "")));
-        let note = wrap(Target::Note, "x".to_string(), None, now).finalize(&keys).unwrap();
+        let note = wrap(Target::Note, Kind::Highlight, "x".to_string(), None, now).finalize(&keys).unwrap();
         assert_eq!(note.tags.len(), 2);
+        assert_eq!(note.tags.iter().nth(1).map(|tag| tag.as_slice().to_vec()), Some(vec!["k".to_string(), "9802".to_string()]));
 
         // Another client's draft, and what is no draft at all.
         let theirs = EventBuilder::new(DRAFT_KIND, "x").tag(nostr_sdk::prelude::Tag::identifier("abc")).finalize(&keys).unwrap();

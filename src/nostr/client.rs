@@ -77,6 +77,7 @@ use nostr_sdk::prelude::{
     Timestamp, Url,
 };
 
+use crate::drafts::Draft;
 use crate::nostr::account::{SignError, Signer};
 use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
 use crate::nostr::blossom;
@@ -2463,19 +2464,19 @@ impl NostrService {
         signer: &Signer,
         account: PublicKey,
         target: Target,
-        text: &str,
+        draft: &Draft,
         said: &[Tag],
     ) -> Result<(), String> {
         let which = Filter::new().kind(DRAFT_KIND).author(account).identifier(kept_drafts::identifier(target));
         let earlier = newest(self.private.ask(which).await?);
         let now = Timestamp::now();
-        let content = if text.trim().is_empty() {
+        let content = if draft.is_blank() {
             String::new()
         } else {
-            let written = kept_drafts::written(account, text, said, now);
+            let written = kept_drafts::written(account, draft, said, now);
             signer.encrypt_to_self(account, &written).await.map_err(|e| format!("{e:?}"))?
         };
-        let unsigned = kept_drafts::wrap(target, content, earlier.as_ref(), now);
+        let unsigned = kept_drafts::wrap(target, kept_drafts::kind_of(draft), content, earlier.as_ref(), now);
         let event = signer.sign(account, unsigned).await.map_err(|e| format!("{e:?}"))?;
         self.private.send(&event).await
     }
@@ -2484,7 +2485,7 @@ impl NostrService {
     /// with what it is a draft of and what it says of the files it links
     /// to: those of this client's that are not done with, which `signer`
     /// decrypts. One that can't be read is left out.
-    pub async fn kept_drafts(&self, signer: &Signer, account: PublicKey) -> Result<Vec<(Target, String, Vec<Tag>)>, String> {
+    pub async fn kept_drafts(&self, signer: &Signer, account: PublicKey) -> Result<Vec<(Target, Draft, Vec<Tag>)>, String> {
         let wraps = self.private.ask(Filter::new().kind(DRAFT_KIND).author(account)).await?;
         let mut drafts = Vec::new();
         for wrap in &wraps {
@@ -2492,7 +2493,7 @@ impl NostrService {
                 continue;
             };
             match signer.decrypt_from_self(account, content).await {
-                Ok(json) => drafts.extend(kept_drafts::text_of(&json).map(|text| (target, text, kept_drafts::said_of(&json)))),
+                Ok(json) => drafts.extend(kept_drafts::draft_of(&json).map(|draft| (target, draft, kept_drafts::said_of(&json)))),
                 Err(e) => tracing::warn!("a draft could not be read: {e:?}"),
             }
         }
@@ -2932,13 +2933,14 @@ mod tests {
         AUTHORS_PER_FILTER, FetchError, FollowError, ListError, NostrService, PublishError, Reach, Source, feed_filters, newest,
         newest_profiles, says_no_for_good,
     };
+    use crate::drafts::Draft;
     use crate::nostr::account::testing::{Approves, with_remote_signer_for};
     use crate::nostr::account::{SignError, Signer};
     use crate::nostr::article::ARTICLE_KIND;
     use crate::nostr::blossom;
     use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
     use crate::nostr::compose;
-    use crate::nostr::compose::Target;
+    use crate::nostr::compose::{Highlighted, Target};
     use crate::nostr::content::FEED_NOTE_MAX_CHARS;
     use crate::nostr::engagement::{self, Engagement, Reaction};
     use crate::nostr::feed::Listing;
@@ -4705,19 +4707,29 @@ mod tests {
             let account = keys.public_key();
             let reply = Target::Reply(id(1));
             // With nobody signed in, the relay of this machine takes nothing.
-            assert!(service.keep_draft(&signer, account, Target::Note, "too soon", &[]).await.is_err());
+            assert!(service.keep_draft(&signer, account, Target::Note, &Draft::of_text("too soon"), &[]).await.is_err());
             service.use_relays_of(Some(account)).await;
 
-            service.keep_draft(&signer, account, Target::Note, "half a thought", &[]).await.unwrap();
+            service.keep_draft(&signer, account, Target::Note, &Draft::of_text("half a thought"), &[]).await.unwrap();
             let said = Tag::parse(["imeta", "url https://cdn.example.com/abc.png", "m image/png"]).unwrap();
-            service.keep_draft(&signer, account, reply, "an answer", std::slice::from_ref(&said)).await.unwrap();
+            service.keep_draft(&signer, account, reply, &Draft::of_text("an answer"), std::slice::from_ref(&said)).await.unwrap();
             // Written again within the second, it replaces what was there.
-            service.keep_draft(&signer, account, Target::Note, "a whole thought", &[]).await.unwrap();
+            service.keep_draft(&signer, account, Target::Note, &Draft::of_text("a whole thought"), &[]).await.unwrap();
             let kept = service.kept_drafts(&signer, account).await.unwrap();
             assert_eq!(kept.len(), 2, "{kept:?}");
-            assert!(kept.contains(&(Target::Note, "a whole thought".to_string(), Vec::new())));
+            assert!(kept.contains(&(Target::Note, Draft::of_text("a whole thought"), Vec::new())));
             // With what it says of the file it links to.
-            assert!(kept.contains(&(reply, "an answer".to_string(), vec![said.clone()])));
+            assert!(kept.contains(&(reply, Draft::of_text("an answer"), vec![said.clone()])));
+
+            // A new note about a passage from a page is kept with the
+            // passage and the page, and comes back as that.
+            let highlighted = Highlighted { passage: "to be".to_string(), source: "https://example.com/hamlet".to_string() };
+            let marked = Draft { text: "or not".to_string(), highlighted: Some(highlighted) };
+            service.keep_draft(&signer, account, Target::Note, &marked, &[]).await.unwrap();
+            let kept = service.kept_drafts(&signer, account).await.unwrap();
+            assert!(kept.contains(&(Target::Note, marked, Vec::new())), "{kept:?}");
+            let wraps = service.events(Source::Store, vec![Filter::new().kind(DRAFT_KIND).author(account)]).await.unwrap();
+            assert!(wraps.iter().all(|wrap| !wrap.content.contains("to be") && !wrap.content.contains("hamlet")));
 
             // They are in the store, where nobody else can read them, and
             // on none of the account's other relays.
@@ -4730,11 +4742,11 @@ mod tests {
             }
 
             // Done with, it is kept as that, and is no draft any more.
-            service.keep_draft(&signer, account, Target::Note, "  ", &[]).await.unwrap();
-            assert_eq!(service.kept_drafts(&signer, account).await.unwrap(), [(reply, "an answer".to_string(), vec![said])]);
+            service.keep_draft(&signer, account, Target::Note, &Draft::of_text("  "), &[]).await.unwrap();
+            assert_eq!(service.kept_drafts(&signer, account).await.unwrap(), [(reply, Draft::of_text("an answer"), vec![said])]);
             // Signed out, the relay takes nothing again.
             service.use_relays_of(None).await;
-            assert!(service.keep_draft(&signer, account, reply, "later", &[]).await.is_err());
+            assert!(service.keep_draft(&signer, account, reply, &Draft::of_text("later"), &[]).await.is_err());
         });
     }
 

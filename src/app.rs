@@ -637,6 +637,7 @@ impl AppModel {
                 self.handle_emoji_hint_close();
                 Task::none()
             }
+            Message::DropHighlight => self.handle_drop_highlight(),
             Message::MediaUploaded { id, result } => self.handle_media_uploaded(id, result),
             Message::CancelUpload(id) => {
                 self.handle_cancel_upload(id);
@@ -937,7 +938,7 @@ impl AppModel {
             Message::CloseZap => self.handle_close_zap(),
 
             // Composer handlers
-            Message::DraftKept { account, target, text, result } => self.handle_draft_kept(account, target, text, result),
+            Message::DraftKept { account, target, draft, result } => self.handle_draft_kept(account, target, draft, result),
             Message::KeptDraftsLoaded { account, result } => {
                 self.handle_kept_drafts_loaded(account, result);
                 Task::none()

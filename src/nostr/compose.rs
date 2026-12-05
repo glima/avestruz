@@ -15,6 +15,13 @@
 //! else. A comment on what is no event, a web page or a podcast, is not
 //! written here.
 //!
+//! A highlight is a passage marked in something read (NIP-84, kind
+//! 9802): here, text copied from a page on the web, with the page's
+//! address as where it is from. The passage is what the event says; what
+//! is written about it, if anything is, is its `comment`, which makes of
+//! it what other clients show as a note that quotes the highlight (see
+//! [`highlight`]).
+//!
 //! A quote is a note with the address of another in its text (NIP-18),
 //! which [`quote`] puts under what was written. Nothing else sets it apart:
 //! whatever names a note in its text quotes it.
@@ -23,6 +30,7 @@
 //! flowchart TD
 //!     written["What was written, and what it was written to"] --> target{"Written to?"}
 //!     target -->|"nothing"| note["Kind 1, with no reply tags"]
+//!     target -->|"nothing, with a passage from a page"| marked["Kind 9802. The passage is what it says: the page is its r tag, marked source, and the text its comment tag"]
 //!     target -->|"nothing, about a note"| quoted["Kind 1. The note's address goes under the text"]
 //!     target -->|"a note"| parent{"What kind is the note answered?"}
 //!     parent -->|"a text note, kind 1"| reply["Kind 1. e tags: the root, and the note answered. p tags: its author, and everyone it spoke to"]
@@ -62,6 +70,41 @@ pub enum Target {
     Reply(EventId),
     /// Nothing, about this note: a note of its own that quotes it.
     Quote(EventId),
+}
+
+/// A passage copied from a page on the web, to go out as a highlight of
+/// that page (NIP-84).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Highlighted {
+    /// The passage, as it was copied.
+    pub passage: String,
+    /// The address of the page it is from, as far as what copied it
+    /// said.
+    pub source: String,
+}
+
+/// `highlighted` as an event of `author`'s, yet to be signed, with
+/// `comment` for what `author` says of it: a highlight (NIP-84), which
+/// says the passage, and names the page it is from as its source. What
+/// is said of it, if anything is, is its `comment` tag, with the tags
+/// that text calls for; those it mentions are marked as mentioned, which
+/// tells them from whoever wrote what is highlighted.
+pub fn highlight(highlighted: &Highlighted, comment: &str, author: PublicKey) -> EventBuilder {
+    let comment = comment.trim();
+    let mut tags = vec![Tag::custom("r", [highlighted.source.as_str(), "source"])];
+    if !comment.is_empty() {
+        tags.push(Tag::custom("comment", [comment]));
+        for tag in content_tags(comment, author) {
+            let mentioned = match tag.as_slice() {
+                [name, person] if name == "p" => Tag::custom("p", [person.as_str(), "", "mention"]),
+                _ => tag,
+            };
+            if !tags.contains(&mentioned) {
+                tags.push(mentioned);
+            }
+        }
+    }
+    EventBuilder::new(Kind::Highlight, highlighted.passage.trim()).tags(tags)
 }
 
 /// What a quote of `quoted` says, when `text` was written about it: the
@@ -216,7 +259,7 @@ pub fn build(text: &str, parent: Option<&Event>, author: PublicKey) -> EventBuil
 
 #[cfg(test)]
 mod tests {
-    use super::{CLIENT_HANDLER, CLIENT_NAME, build, client_tag, quote};
+    use super::{CLIENT_HANDLER, CLIENT_NAME, Highlighted, build, client_tag, highlight, quote};
     use crate::nostr::content;
     use crate::nostr::models::{Note, ReplyTo, reply_to};
     use nostr_sdk::prelude::{Coordinate, Event, EventBuilder, FinalizeEvent, FromBech32, Keys, Kind, Nip19Event, Tag, ToBech32};
@@ -239,6 +282,46 @@ mod tests {
         assert_eq!(note.content, "gm, everyone");
         assert!(note.tags.is_empty());
         assert_eq!(reply_to(&note), None);
+    }
+
+    #[test]
+    fn a_highlight_says_the_passage_and_names_the_page_and_what_is_said_of_it() {
+        let me = Keys::generate();
+        let highlighted =
+            Highlighted { passage: "  to be,\nor not to be \n".to_string(), source: "https://example.com/hamlet".to_string() };
+
+        // With nothing said of it: the passage, and where it is from.
+        let alone = signed(highlight(&highlighted, "  ", me.public_key()), &me);
+        assert_eq!(alone.kind, Kind::Highlight);
+        assert_eq!(alone.content, "to be,\nor not to be");
+        assert_eq!(tags(&alone), [vec!["r", "https://example.com/hamlet", "source"]]);
+
+        // With something said: that is its comment, and what the
+        // comment calls for is tagged, a mention as one.
+        let friend = Keys::generate().public_key();
+        let said = format!("that is the #question, nostr:{}", friend.to_bech32().unwrap());
+        let quoted = signed(highlight(&highlighted, &format!(" {said}\n"), me.public_key()), &me);
+        assert_eq!(quoted.content, "to be,\nor not to be");
+        assert_eq!(
+            tags(&quoted),
+            [
+                vec!["r", "https://example.com/hamlet", "source"],
+                vec!["comment", said.as_str()],
+                vec!["t", "question"],
+                vec!["p", friend.to_hex().as_str(), "", "mention"],
+            ]
+        );
+
+        // It reads back as it was written: the passage, the page, and
+        // what was said.
+        let fields: Vec<&[String]> = quoted.tags.iter().map(Tag::as_slice).collect();
+        let shown = content::parse_highlight(&quoted.content, &fields, usize::MAX, &[]);
+        let marked = shown.highlight.as_ref().unwrap();
+        assert_eq!(marked.text, "to be,\nor not to be");
+        assert!(
+            matches!(&marked.source, Some(content::Source::Web { url, .. }) if url.starts_with("https://example.com/hamlet"))
+        );
+        assert!(format!("{:?}", shown.segments).contains("that is the"), "{shown:?}");
     }
 
     #[test]

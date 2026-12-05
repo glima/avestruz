@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 //! What has been written and not published: one text for each thing that
-//! can be written to.
+//! can be written to, and with the text of a new note the passage it is
+//! about, if it is a highlight of one (see [`Highlighted`]).
 //!
 //! Leaving the composer keeps the text, so that coming back to the same
 //! note finds it. What is kept here lasts as long as the session. What is
@@ -14,12 +15,34 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::nostr::compose::Target;
+use crate::nostr::compose::{Highlighted, Target};
 
-/// The unpublished text for each target that has any.
+/// What is written to something and not published: the text, and with
+/// that of a new note the passage it is about, if it is a highlight.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub highlighted: Option<Highlighted>,
+}
+
+impl Draft {
+    /// A draft that is `text`, and nothing else.
+    pub fn of_text(text: impl Into<String>) -> Self {
+        Self { text: text.into(), highlighted: None }
+    }
+
+    /// Whether there is nothing in it to keep: no text, and no passage.
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty() && self.highlighted.is_none()
+    }
+}
+
+/// The unpublished text for each target that has any, and the passage a
+/// new note is about, if it is a highlight.
 #[derive(Debug, Default)]
 pub struct Drafts {
     texts: HashMap<Target, String>,
+    highlighted: Option<Highlighted>,
 }
 
 impl Drafts {
@@ -36,6 +59,25 @@ impl Drafts {
         } else {
             self.texts.insert(target, text);
         }
+    }
+
+    /// The passage what is written to `target` is about, if that is a
+    /// highlight: only a new note is.
+    pub fn highlighted(&self, target: Target) -> Option<&Highlighted> {
+        self.highlighted.as_ref().filter(|_| target == Target::Note)
+    }
+
+    /// Keep `highlighted` as the passage what is written to `target` is
+    /// about, or none. Nothing, of what is no new note.
+    pub fn set_highlighted(&mut self, target: Target, highlighted: Option<Highlighted>) {
+        if target == Target::Note {
+            self.highlighted = highlighted;
+        }
+    }
+
+    /// All that is kept of what was written to `target`.
+    pub fn draft(&self, target: Target) -> Draft {
+        Draft { text: self.get(target).to_string(), highlighted: self.highlighted(target).cloned() }
     }
 }
 
@@ -86,8 +128,8 @@ pub async fn save(path: PathBuf, text: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drafts, load, save};
-    use crate::nostr::compose::Target;
+    use super::{Draft, Drafts, load, save};
+    use crate::nostr::compose::{Highlighted, Target};
     use nostr_sdk::prelude::EventId;
 
     #[test]
@@ -105,6 +147,29 @@ mod tests {
         drafts.set(one, "  \n ".into());
         assert_eq!(drafts.get(one), "");
         assert_eq!(drafts.get(Target::Note), "a note");
+    }
+
+    #[test]
+    fn a_new_note_keeps_the_passage_it_is_about_and_nothing_else_has_one() {
+        let reply = Target::Reply(EventId::from_byte_array([1; 32]));
+        let marked = Highlighted { passage: "to be".into(), source: "https://example.com/hamlet".into() };
+        let mut drafts = Drafts::default();
+        assert!(drafts.draft(Target::Note).is_blank());
+
+        // With a passage and nothing said of it, it is a draft already.
+        drafts.set_highlighted(Target::Note, Some(marked.clone()));
+        assert_eq!(drafts.highlighted(Target::Note), Some(&marked));
+        assert_eq!(drafts.draft(Target::Note), Draft { text: String::new(), highlighted: Some(marked.clone()) });
+        assert!(!drafts.draft(Target::Note).is_blank());
+        // A reply is about a note, and has no passage.
+        drafts.set(reply, "a reply".into());
+        drafts.set_highlighted(reply, Some(marked));
+        assert_eq!(drafts.draft(reply), Draft::of_text("a reply"));
+        // Taken out, the note is one of its own again.
+        drafts.set_highlighted(reply, None);
+        assert!(drafts.highlighted(Target::Note).is_some());
+        drafts.set_highlighted(Target::Note, None);
+        assert!(drafts.draft(Target::Note).is_blank());
     }
 
     #[test]

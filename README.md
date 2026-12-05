@@ -44,7 +44,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Local store** — every event fetched from relays is kept in one local database, which is what lists are read from first; other people's notes are deleted from it after a month, or after the time you set.
 - **Built-in relay** — a relay inside Avestruz, over that same store, that nothing else can connect to; your drafts are saved through it, encrypted (NIP-37).
 - **Search** — people, notes and articles, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
-- **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing. Text pasted from a web page can go in as a quote, with the page's address under it. A colon and the start of an emoji's name (`:ta`) offers the emoji.
+- **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing. Text pasted from a web page can go out as a highlight of that page (NIP-84), with what you write as your comment. A colon and the start of an emoji's name (`:ta`) offers the emoji.
 - **Attaching** — pictures, videos and sounds, from the file chooser or the clipboard, sent to the account's media servers (Blossom).
 - **Metadata stripped** — location, date and camera details (EXIF, GPS, XMP) are removed from a picture before it is uploaded.
 - **Media servers** — a page for the account's Blossom server list (BUD-03); none is built in.
@@ -54,7 +54,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Emoji** — drawn in colour.
 - **Reposting and quoting** — from the two arrows under a note (NIP-18).
 - **Reposts in the feed** — reposts by people you follow, each note shown once, at the time it was reposted; a repost is only trusted if the original author's signature checks out.
-- **Highlights** — passages highlighted by people you follow (NIP-84), with their source.
+- **Highlights** — passages highlighted by people you follow (NIP-84), with their source; and your own, of what you paste from the web.
 - **Articles** — long-form writing (NIP-23) by people you follow, in the feed and in a list of its own, and articles a note links to, shown as a card with picture, title and summary; opened, the whole article with its comments under it.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
 - **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …". Where the client also says where it describes itself, a click on that shows its name, picture, website and what it is.

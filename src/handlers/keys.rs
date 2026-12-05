@@ -565,10 +565,10 @@ impl AppModel {
                 None => Task::none(),
             };
         }
-        // Asked whether what was pasted is meant as a quote of the page
-        // it is from, the key says yes.
+        // Asked whether what was pasted is meant as a highlight of the
+        // page it is from, the key says yes.
         if self.pasting_is_asked() && self.popup.is_some() {
-            return self.handle_paste_as(PasteAs::Quote);
+            return self.handle_paste_as(PasteAs::Highlight);
         }
         // Asked whether what was written is kept as a draft, the key
         // says yes: the composer is left as its arrow leaves it.
@@ -806,8 +806,8 @@ impl AppModel {
     pub fn handle_backspace(&mut self, held: bool) -> Task<cosmic::Action<Message>> {
         match self.view_state {
             ViewState::Compose if !self.keys_are_the_lists() || held => Task::none(),
-            // Asked whether what was pasted is meant as a quote, the key
-            // says no: the text alone.
+            // Asked whether what was pasted is meant as a highlight, the
+            // key says no: the text alone.
             ViewState::Compose if self.pasting_is_asked() => self.handle_paste_as(PasteAs::Text),
             ViewState::Compose => self.handle_abandon_composer(),
             _ => self.handle_go_back(),

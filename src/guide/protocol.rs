@@ -51,7 +51,7 @@
 //! | 6, 16 | A repost of a note, of anything else | Listed where the people followed made it, as the note it passes on; counted; and told of when it is of the account's note | Yes | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 7 | A reaction | Counted, and told of when it is to the account's note | Yes: a like, or an emoji | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 1111 | A comment | Yes | Yes | [`crate::nostr::compose`] |
-//! | 9802 | A highlight: a passage marked in something read | Yes | No | [`parse_highlight`](crate::nostr::content::parse_highlight) |
+//! | 9802 | A highlight: a passage marked in something read | Yes | Yes: of a passage pasted from a page on the web, with what is written as its comment | [`parse_highlight`](crate::nostr::content::parse_highlight), [`highlight`](crate::nostr::compose::highlight) |
 //! | 9734 | A zap request | No | Signed, and sent to no relay | [`crate::nostr::zap`] |
 //! | 9735 | A zap receipt | Counted, and told of when the account's wallet service signed it | No | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 10002 | A relay list | Yes, everyone's | Yes | [`crate::nostr::outbox`], [`crate::nostr::relay_lists`] |

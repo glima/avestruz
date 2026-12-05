@@ -50,14 +50,14 @@ use nostr_sdk::prelude::{Event, EventId, PublicKey, RelayUrl, Tag, Url};
 
 use crate::config::Config;
 use crate::disk_cache::DiskCache;
-use crate::drafts::Drafts;
+use crate::drafts::{Draft, Drafts};
 use crate::emoji::{Completion, Group};
 use crate::images::{ImageRequest, ImageStore};
 use crate::nostr::account::{Account, CredentialError, Signer};
 use crate::nostr::blossom::{self, Sent};
 use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::client::{NostrService, RelayUse};
-use crate::nostr::compose::Target;
+use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::engagement::{Doer, Engagement, Left, Mark};
 use crate::nostr::feed::{Feed, Pending};
 use crate::nostr::models::{HandlerAddress, Note, Profile};
@@ -797,6 +797,10 @@ pub struct Composer {
     /// The emoji offered for the short code that is being typed where
     /// the cursor is, if one is (see [`crate::handlers::completing`]).
     pub emoji: Option<EmojiHint>,
+    /// The passage a new note is about, and the page it is from, if it
+    /// is to go out as a highlight of that page (NIP-84): what is
+    /// written is then what is said of the passage.
+    pub highlight: Option<Highlighted>,
 }
 
 /// The emoji offered for a short code that is being typed in the
@@ -824,8 +828,9 @@ pub struct Pasting {
 /// What text pasted from a page is meant as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteAs {
-    /// What the page says: quoted, with the page's address under it.
-    Quote,
+    /// A passage of the page, marked: what is written goes out as a
+    /// highlight of it.
+    Highlight,
     /// The text alone.
     Text,
     /// Nothing: it is not pasted after all.
@@ -1192,7 +1197,7 @@ pub struct AppModel {
     pub draft_path: PathBuf,
     /// The drafts as the relay of this machine has them, for those it
     /// has: what is sent there is what differs from this.
-    pub drafts_kept: HashMap<Target, String>,
+    pub drafts_kept: HashMap<Target, Draft>,
     /// Whether that relay was asked for the account's drafts.
     pub drafts_asked: bool,
 

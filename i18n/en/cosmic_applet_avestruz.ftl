@@ -216,6 +216,9 @@ compose-preview-empty = Nothing written yet.
 compose-placeholder-note = What's on your mind?
 compose-placeholder-reply = Write a reply…
 compose-placeholder-quote = Say something about it…
+compose-placeholder-highlight = Say something about it, or nothing…
+compose-highlight-from = From { $source }
+compose-highlight-drop = Take the passage out: what is written is then a note of its own
 compose-count = { $count ->
         [one] { $count } character
        *[other] { $count } characters
@@ -230,8 +233,8 @@ compose-leaving = Keep what you wrote as a draft?
 compose-leaving-keep = Keep it (Enter)
 compose-leaving-discard = Discard it (Backspace)
 compose-leaving-stay = Go on writing (Esc)
-compose-pasting = Copied from { $source }. Paste it as a quote, with that address under it?
-compose-pasting-quote = As a quote (Enter)
+compose-pasting = Copied from { $source }. Make it a highlight of that page? What you write is then your comment on it.
+compose-pasting-highlight = As a highlight (Enter)
 compose-pasting-text = Text only (Backspace)
 compose-pasting-nothing = Don't paste (Esc)
 compose-attach = Attach a picture, a video or a sound

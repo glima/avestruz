@@ -74,7 +74,7 @@ use cosmic::widget::segmented_button;
 use cosmic::widget::text_editor::{Action, Content, Edit, Motion};
 use nostr_sdk::prelude::{EventId, PublicKey, Tag};
 
-use crate::drafts;
+use crate::drafts::{self, Draft};
 use crate::fl;
 use crate::handlers::auth::sign_error_text;
 use crate::handlers::feed::no_relay_text;
@@ -125,8 +125,10 @@ fn held_from_rubbing_out(rubbed: Option<Instant>, now: Instant) -> bool {
     rubbed.is_some_and(|rubbed| now.saturating_duration_since(rubbed) < RUBBING_OUT)
 }
 
-/// Have `signer` sign `text` as `author`'s note, or reply to what `target`
-/// names, which `answered` wrote, and send it to the relays, with `said`
+/// Have `signer` sign what is `written` as `author`'s note, or reply to
+/// what `target` names, which `answered` wrote, or, if it is about a
+/// passage, as a highlight of that with the text for what is said of it;
+/// and send it to the relays, with `said`
 /// for what it says of the files it links to. The text of a quote names
 /// what it quotes already. Returns it as a row shows it.
 async fn publish(
@@ -135,7 +137,7 @@ async fn publish(
     author: PublicKey,
     target: Target,
     answered: Option<PublicKey>,
-    text: String,
+    written: Draft,
     said: Vec<Tag>,
 ) -> Result<Note, PublishFailure> {
     let parent = match target {
@@ -146,7 +148,13 @@ async fn publish(
             Some(service.event(id, answered).await.ok_or(PublishFailure::NoteGone)?)
         }
     };
-    let unsigned = compose::build(&text, parent.as_ref(), author).tags(said);
+    // About a passage from a page, it is a highlight of the page, and
+    // the text what is said of it.
+    let unsigned = match &written.highlighted {
+        Some(highlighted) => compose::highlight(highlighted, &written.text, author),
+        None => compose::build(&written.text, parent.as_ref(), author),
+    }
+    .tags(said);
     let event = service.sign_and_publish(&signer, author, unsigned).await.map_err(PublishFailure::Failed)?;
     Ok(service.note(event).await)
 }
@@ -231,6 +239,7 @@ impl AppModel {
             preview: None,
             pasting: None,
             emoji: None,
+            highlight: self.drafts.highlighted(target).cloned(),
         });
         self.compose_tabs.activate_position(WRITE_TAB);
         self.view_state = ViewState::Compose;
@@ -290,7 +299,11 @@ impl AppModel {
         let text = outgoing(composer);
         let at_hand: HashMap<EventId, Note> = composer.about.iter().map(|note| (note.id, note.clone())).collect();
         let said = going_out_with(self.media.said_in(&text), self.config.name_client);
-        let note = Note::being_written(&text, &said, author, unix_now()).with_quoted(&at_hand);
+        let note = match &composer.highlight {
+            Some(highlighted) => Note::highlight_being_written(highlighted, &text, &said, author, unix_now()),
+            None => Note::being_written(&text, &said, author, unix_now()),
+        }
+        .with_quoted(&at_hand);
         composer.preview = Some(Preview::of(note.clone()));
 
         let people = self.look_up_people(note.people().collect());
@@ -395,7 +408,11 @@ impl AppModel {
             .composer
             .as_ref()
             .filter(|composer| !composer.publishing)
-            .map(|composer| (composer.target, !composer.content.text().trim().is_empty(), composer.leaving))
+            // A passage it is about is something written, as text is.
+            .map(|composer| {
+                let written = !composer.content.text().trim().is_empty() || composer.highlight.is_some();
+                (composer.target, written, composer.leaving)
+            })
         else {
             return Task::none();
         };
@@ -421,12 +438,25 @@ impl AppModel {
             return Task::none();
         };
         composer.content = Content::new();
+        composer.highlight = None;
         let target = composer.target;
         let attaching: Vec<u64> = self.uploads_for(target).map(|upload| upload.id).collect();
         for upload in attaching {
             self.handle_cancel_upload(upload);
         }
         self.handle_close_composer()
+    }
+
+    /// The passage a new note is about was taken out: what is written is
+    /// a note of its own again, and shows as one where that is looked at.
+    pub fn handle_drop_highlight(&mut self) -> Task<cosmic::Action<Message>> {
+        match self.composer.as_mut().filter(|composer| !composer.publishing) {
+            Some(composer) => {
+                composer.highlight = None;
+                self.preview_composed_anew()
+            }
+            None => Task::none(),
+        }
     }
 
     /// Not leaving the composer after all: the question is put away, and
@@ -448,6 +478,7 @@ impl AppModel {
             return Task::none();
         };
         let (target, text) = (composer.target, composer.content.text());
+        self.drafts.set_highlighted(target, composer.highlight.clone());
         self.drafts.set(target, text);
         self.send_draft(target)
     }
@@ -458,25 +489,27 @@ impl AppModel {
     /// to the account and signed. Where that can't
     /// be asked for, the draft of a new note goes to its file.
     pub(crate) fn send_draft(&mut self, target: Target) -> Task<cosmic::Action<Message>> {
-        let text = self.drafts.get(target).to_string();
-        if self.drafts_kept.get(&target).map_or("", String::as_str) == text {
+        let draft = self.drafts.draft(target);
+        if self.drafts_kept.get(&target).is_some_and(|kept| *kept == draft)
+            || (draft.is_blank() && !self.drafts_kept.contains_key(&target))
+        {
             return Task::none();
         }
         let account = self.account.as_ref().filter(|account| account.can_sign).map(|account| account.public_key);
         let (Some(service), Some(account)) = (self.nostr.clone(), account) else {
             return self.save_note_draft(target);
         };
-        let (signer, said) = (self.signer.clone(), self.media.said_in(&text));
+        let (signer, said) = (self.signer.clone(), self.media.said_in(&draft.text));
         Task::perform(
             async move {
-                let result = service.keep_draft(&signer, account, target, &text, &said).await;
-                (text, result)
+                let result = service.keep_draft(&signer, account, target, &draft, &said).await;
+                (draft, result)
             },
-            move |(text, result)| cosmic::Action::App(Message::DraftKept { account, target, text, result }),
+            move |(draft, result)| cosmic::Action::App(Message::DraftKept { account, target, draft, result }),
         )
     }
 
-    /// The relay of this machine took `text` as the draft of `account`
+    /// The relay of this machine took `draft` as the draft of `account`
     /// for `target`, or didn't. Taken, the file a new note's draft used
     /// to be kept in is not needed; not taken, that file is where the
     /// draft of a new note goes, so that it is there after a restart.
@@ -484,7 +517,7 @@ impl AppModel {
         &mut self,
         account: PublicKey,
         target: Target,
-        text: String,
+        draft: Draft,
         result: Result<(), String>,
     ) -> Task<cosmic::Action<Message>> {
         if self.account.as_ref().map(|account| account.public_key) != Some(account) {
@@ -492,10 +525,10 @@ impl AppModel {
         }
         match result {
             Ok(()) => {
-                if text.trim().is_empty() {
+                if draft.is_blank() {
                     self.drafts_kept.remove(&target);
                 } else {
-                    self.drafts_kept.insert(target, text);
+                    self.drafts_kept.insert(target, draft);
                 }
                 if target == Target::Note {
                     Task::future(drafts::save(self.draft_path.clone(), String::new())).discard()
@@ -529,14 +562,14 @@ impl AppModel {
 
     /// The relay of this machine said which drafts of `account` it keeps.
     /// Whatever has been written since is newer.
-    pub fn handle_kept_drafts_loaded(&mut self, account: PublicKey, result: Result<Vec<(Target, String, Vec<Tag>)>, String>) {
+    pub fn handle_kept_drafts_loaded(&mut self, account: PublicKey, result: Result<Vec<(Target, Draft, Vec<Tag>)>, String>) {
         if self.account.as_ref().map(|account| account.public_key) != Some(account) {
             return;
         }
         match result {
             Ok(kept) => {
                 tracing::debug!("{} draft(s) kept on the relay of this machine", kept.len());
-                for (target, text, said) in kept {
+                for (target, draft, said) in kept {
                     // What it says of the files it links to is said
                     // again when it goes out.
                     for tag in said {
@@ -544,10 +577,11 @@ impl AppModel {
                             self.media.said.entry(url).or_insert(tag);
                         }
                     }
-                    if self.drafts.get(target).is_empty() {
-                        self.drafts.set(target, text.clone());
+                    if self.drafts.draft(target).is_blank() {
+                        self.drafts.set(target, draft.text.clone());
+                        self.drafts.set_highlighted(target, draft.highlighted.clone());
                     }
-                    self.drafts_kept.insert(target, text);
+                    self.drafts_kept.insert(target, draft);
                 }
             }
             Err(e) => tracing::warn!("the drafts could not be asked of the relay of this machine: {e}"),
@@ -605,15 +639,19 @@ impl AppModel {
         };
         let text = outgoing(composer);
         let target = composer.target;
+        // A passage from a page is something to publish with nothing
+        // said of it.
+        let highlighted = composer.highlight.clone().filter(|_| target == Target::Note);
         // Not while something attached to it is still on its way.
-        if text.is_empty() || self.media.uploads.iter().any(|upload| upload.target == target) {
+        if (text.is_empty() && highlighted.is_none()) || self.media.uploads.iter().any(|upload| upload.target == target) {
             return Task::none();
         }
         composer.publishing = true;
         composer.error = None;
         let answered = composer.about.as_ref().map(|note| note.author);
         let (signer, said) = (self.signer.clone(), going_out_with(self.media.said_in(&text), self.config.name_client));
-        Task::perform(publish(service, signer, author, target, answered, text, said), move |result| {
+        let written = Draft { text, highlighted };
+        Task::perform(publish(service, signer, author, target, answered, written, said), move |result| {
             cosmic::Action::App(Message::Published { target, result })
         })
     }
@@ -627,6 +665,7 @@ impl AppModel {
             Ok(note) => {
                 // Done with, on the relay of this machine and in the file.
                 self.drafts.set(target, String::new());
+                self.drafts.set_highlighted(target, None);
                 let saved = Task::batch([self.send_draft(target), self.save_note_draft(target)]);
                 let shown = if open {
                     self.composer = None;
@@ -716,6 +755,7 @@ mod tests {
             preview: None,
             pasting: None,
             emoji: None,
+            highlight: None,
         }
     }
 

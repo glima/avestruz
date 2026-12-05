@@ -35,7 +35,7 @@ use nostr_sdk::prelude::PublicKey;
 use crate::fl;
 use crate::helpers::{relative_time, truncate_chars, unix_now};
 use crate::messages::Message;
-use crate::nostr::compose::Target;
+use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::models::{Note, Profile, display_name};
 use crate::state::{AppModel, Composer, EmojiHint, PasteAs, Pasting, Preview, Step, Upload};
 use crate::views::components::{LIST_SCROLL_ID, MENU_GAP, avatar, choices, menu_of, note_being_written};
@@ -212,13 +212,13 @@ fn view_emoji_hint(hint: &EmojiHint) -> Element<'_, Message> {
 /// about it shows: enough to tell which page, of an address of any length.
 const PASTING_SOURCE_CHARS: usize = 120;
 
-/// Whether what was pasted is meant as a quote of the page it was copied
-/// from, `pasting`, asked of whoever pasted it, and the three answers
-/// there are, each with the key that gives it. The page's address is
-/// said as it is: it is what would be written under the quote.
+/// Whether what was pasted is meant as a highlight of the page it was
+/// copied from, `pasting`, asked of whoever pasted it, and the three
+/// answers there are, each with the key that gives it. The page's
+/// address is said as it is: it is what the highlight would name.
 fn view_pasting(pasting: &Pasting) -> Element<'_, Message> {
     let answers = widget::Row::new()
-        .push(button::suggested(fl!("compose-pasting-quote")).on_press(Message::PasteAs(PasteAs::Quote)))
+        .push(button::suggested(fl!("compose-pasting-highlight")).on_press(Message::PasteAs(PasteAs::Highlight)))
         .push(button::standard(fl!("compose-pasting-text")).on_press(Message::PasteAs(PasteAs::Text)))
         .push(button::text(fl!("compose-pasting-nothing")).on_press(Message::PasteAs(PasteAs::Nothing)))
         .spacing(8)
@@ -228,6 +228,44 @@ fn view_pasting(pasting: &Pasting) -> Element<'_, Message> {
         .push(text(fl!("compose-pasting", source = source.as_ref())).size(13).wrapping(Wrapping::WordOrGlyph))
         .push(answers)
         .spacing(8)
+        .into()
+}
+
+/// How much of a passage the composer shows over the text: the look at
+/// how it would show has all of it.
+const HIGHLIGHT_SHOWN_CHARS: usize = 400;
+
+/// The passage a new note is about, `highlighted`, over the text: what
+/// it says, behind a bar as a row shows one; the page it is from; and
+/// the way to take it out, which leaves a note of its own. Not while
+/// the note is on its way out (`publishing`).
+fn view_highlight(highlighted: &Highlighted, publishing: bool) -> Element<'_, Message> {
+    let accent: cosmic::iced::Color = cosmic::theme::active().cosmic().accent_text_color().into();
+    let passage = truncate_chars(&highlighted.passage, HIGHLIGHT_SHOWN_CHARS);
+    // As tall as the passage beside it, whatever that comes to. Of a
+    // width that is said, not found: a row gives what fills its height
+    // the height of the rest only if it knows how wide it is.
+    let bar = container(widget::Space::new())
+        .width(Length::Fixed(3.0))
+        .height(Length::Fill)
+        .style(move |_theme| container::Style { background: Some(accent.into()), ..container::Style::default() });
+    let source = truncate_chars(&highlighted.source, PASTING_SOURCE_CHARS);
+    let from = fl!("compose-highlight-from", source = source.as_ref());
+    let said = widget::Column::new()
+        .push(text(passage.into_owned()).size(13).wrapping(Wrapping::WordOrGlyph))
+        .push(text(from).size(11).wrapping(Wrapping::WordOrGlyph))
+        .spacing(4)
+        .width(Length::Fill);
+    let drop = button::icon(widget::icon::from_name("window-close-symbolic"))
+        .tooltip(fl!("compose-highlight-drop"))
+        .on_press_maybe((!publishing).then_some(Message::DropHighlight));
+    // The bar is beside what is said alone: the way out is as tall as
+    // it is, and not what the bar goes by.
+    let marked = widget::Row::new().push(bar).push(said).spacing(8).height(Length::Shrink);
+    container(widget::Row::new().push(marked).push(drop).spacing(8).align_y(Alignment::Start))
+        .padding(8)
+        .width(Length::Fill)
+        .class(quoted_style())
         .into()
 }
 
@@ -331,6 +369,7 @@ impl AppModel {
             return self.view_feed();
         };
         let (placeholder, publish) = match composer.target {
+            Target::Note if composer.highlight.is_some() => (fl!("compose-placeholder-highlight"), fl!("compose-publish")),
             Target::Note => (fl!("compose-placeholder-note"), fl!("compose-publish")),
             Target::Reply(_) => (fl!("compose-placeholder-reply"), fl!("compose-reply")),
             Target::Quote(_) => (fl!("compose-placeholder-quote"), fl!("compose-publish")),
@@ -381,7 +420,11 @@ impl AppModel {
         // Nor does anything go out while a file attached to it is still
         // on its way.
         let uploads: Vec<&Upload> = self.uploads_for(composer.target).collect();
-        let can_publish = (written > 0 || quoting) && !composer.publishing && self.nostr.is_some() && uploads.is_empty();
+        // Nor does a passage from a page: it is what is published, with
+        // or without anything said of it.
+        let marked = composer.highlight.is_some();
+        let can_publish =
+            (written > 0 || quoting || marked) && !composer.publishing && self.nostr.is_some() && uploads.is_empty();
         let publish_label = if composer.publishing { fl!("compose-publishing") } else { publish };
         let attach = button::icon(widget::icon::from_name("mail-attachment-symbolic"))
             .tooltip(fl!("compose-attach"))
@@ -412,7 +455,12 @@ impl AppModel {
                 body = body.push(editor).push(quoted);
             }
             Some(answered) => body = body.push(self.view_note_in_brief(answered)).push(editor),
-            None => body = body.push(editor),
+            // The passage a new note is about is over what is said of
+            // it; where how it would show is looked at, it is in that.
+            None => {
+                let passage = composer.highlight.as_ref().filter(|_| composer.preview.is_none());
+                body = body.push_maybe(passage.map(|passage| view_highlight(passage, composer.publishing))).push(editor);
+            }
         }
         for upload in uploads {
             body = body.push(view_upload(upload));

@@ -39,6 +39,7 @@ use cosmic::widget::{segmented_button, text_editor};
 use nostr_sdk::prelude::{Event, EventId, PublicKey, RelayUrl, Tag, Url};
 
 use crate::config::{Config, LogLevel};
+use crate::drafts::Draft;
 use crate::emoji::Group;
 use crate::handlers::media::Pasted;
 use crate::http::Unfetched;
@@ -357,6 +358,8 @@ pub enum Message {
     EmojiHintChoose(Option<usize>),
     /// Escape was pressed while emoji are offered: put them away
     EmojiHintClose,
+    /// The passage a new note is about was taken out: it is a note of its own again
+    DropHighlight,
     /// The file so numbered is on a media server, or isn't
     MediaUploaded { id: u64, result: Result<Attachment, AttachFailure> },
     /// Call off the file so numbered, which is on its way
@@ -381,9 +384,9 @@ pub enum Message {
     /// The draft of a new note was read from where it is kept between runs
     DraftLoaded(String),
     /// The relay of this machine took this text as the draft of `account` for this target, or didn't
-    DraftKept { account: PublicKey, target: Target, text: String, result: Result<(), String> },
+    DraftKept { account: PublicKey, target: Target, draft: Draft, result: Result<(), String> },
     /// The drafts of `account` that the relay of this machine keeps, each with what it says of the files it links to
-    KeptDraftsLoaded { account: PublicKey, result: Result<Vec<(Target, String, Vec<Tag>)>, String> },
+    KeptDraftsLoaded { account: PublicKey, result: Result<Vec<(Target, Draft, Vec<Tag>)>, String> },
     /// Write a new note
     ComposeNote,
     /// Write a reply to this note

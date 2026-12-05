@@ -6,29 +6,39 @@
 //! A browser that copies text from a page puts the page's address on the
 //! clipboard beside it, as a kind of its own that nothing takes unless it
 //! asks for it ([`SOURCES`]): the text itself says nothing of where it is
-//! from. So when text is pasted (see [`crate::handlers::media`], which is
-//! where Ctrl+V in the composer goes), the clipboard is asked for that
-//! too, and where there is one, whoever pasted is asked what they meant:
-//! the text as what the page says, quoted, with the page's address under
-//! it; or the text alone, as it always was pasted. Nothing is written
-//! until that is answered.
+//! from. So when text is pasted into a new note (see
+//! [`crate::handlers::media`], which is where Ctrl+V in the composer
+//! goes), the clipboard is asked for that too, and where there is one,
+//! whoever pasted is asked what they meant: the text as a passage of
+//! that page, marked; or the text alone, as it always was pasted.
+//! Nothing is written until that is answered.
 //!
 //! ```mermaid
 //! flowchart TD
-//!     paste["Ctrl+V, in the composer: text"] --> from{"Does the clipboard say which page it is from?"}
+//!     paste["Ctrl+V, in a new note: text"] --> from{"Does the clipboard say which page it is from?"}
 //!     from -->|"no, or the text is an address itself"| plain["Pasted, as it is"]
-//!     from -->|"yes"| ask{"Asked: as a quote?"}
-//!     ask -->|"Enter"| quote["Each line after a >, then the page's address"]
+//!     from -->|"yes"| ask{"Asked: as a highlight?"}
+//!     ask -->|"Enter"| marked["Kept beside the text, as the passage the note is about"]
 //!     ask -->|"Backspace"| plain
 //!     ask -->|"Esc"| nothing["Nothing is pasted"]
+//!     marked --> out["Published as a highlight (kind 9802): the passage, the page, and the text as its comment"]
 //! ```
 //!
-//! A quote is what a row shows as one (see [`crate::nostr::markdown`]):
-//! each line after a `>`, quiet and behind a bar, and the address on a
-//! line of its own under it, where it is a link like any other. It is
-//! text like the rest of what is written, to be changed or taken out
-//! before it goes out; the address is shown in the question, since it is
-//! the address of the page as it was open, with whatever that says.
+//! A passage that is marked is not in the text: it shows over it, with
+//! the page it is from, and what is written is what is said of it. What
+//! goes out is then a highlight (NIP-84; see
+//! [`crate::nostr::compose::highlight`]), which a client that knows
+//! highlights shows as a note quoting the passage, and one that does not
+//! shows not at all. It is kept with the draft, and can be taken out
+//! again, which leaves a note of its own.
+//!
+//! What the browser says is the page as far as it tells: Firefox says
+//! only the site (`https://example.com`) unless it is set to say the
+//! whole address (`clipboard.copyFullSourceURL`, from Firefox 163). The
+//! address is shown in the question, and over the text after it.
+//!
+//! A reply or a quote is about a note, and is no highlight: text pasted
+//! into one is pasted as it is.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -41,6 +51,7 @@ use cosmic::widget::text_editor::{Action, Edit};
 use nostr_sdk::prelude::Url;
 
 use crate::messages::Message;
+use crate::nostr::compose::{Highlighted, Target};
 use crate::state::{AppModel, PasteAs, Pasting};
 use crate::views::compose::COMPOSE_EDITOR_ID;
 
@@ -91,23 +102,10 @@ fn copied_from(bytes: &[u8]) -> Option<String> {
 }
 
 /// Whether `text` is worth asking about: there is something in it, and
-/// it is not an address by itself, which quotes nothing.
+/// it is not an address by itself, which is no passage of anything.
 fn quotes_something(text: &str) -> bool {
     let said = text.trim();
     !said.is_empty() && (said.contains(char::is_whitespace) || Url::parse(said).is_err())
-}
-
-/// `text`, copied from the page at `source`, as a quote of it: each of
-/// its lines after a `>`, and the page's address on a line of its own
-/// under them. On a line of its own, too, where it goes in the middle of
-/// one (`mid_line`): what quotes starts a line.
-fn as_quote(text: &str, source: &str, mid_line: bool) -> String {
-    let lead = if mid_line { "\n" } else { "" };
-    let lines = text.trim_matches('\n').lines().map(|line| match line.trim_end() {
-        "" => ">".to_string(),
-        said => format!("> {said}"),
-    });
-    format!("{lead}{}\n\n{source}\n", lines.collect::<Vec<_>>().join("\n"))
 }
 
 impl AppModel {
@@ -121,22 +119,24 @@ impl AppModel {
 
     /// The clipboard said which page the text `text`, pasted into the
     /// composer, was copied from: `from`; or said nothing. With a page,
-    /// it is asked whether the text is meant as a quote of it. With
-    /// none, or text that quotes nothing, it is pasted as it is.
+    /// and in a new note, it is asked whether the text is meant as a
+    /// highlight of it. With none, in a reply or a quote, or of text
+    /// that is no passage, it is pasted as it is.
     pub fn handle_compose_pasted_text(&mut self, text: String, from: Option<String>) -> Task<cosmic::Action<Message>> {
         let Some(composer) = self.composer.as_mut().filter(|composer| !composer.publishing) else {
             return Task::none();
         };
-        match from.filter(|_| quotes_something(&text) && composer.preview.is_none() && !composer.leaving) {
+        let asks = composer.target == Target::Note && quotes_something(&text) && composer.preview.is_none() && !composer.leaving;
+        match from.filter(|_| asks) {
             Some(source) => composer.pasting = Some(Pasting { text, source }),
             None => self.handle_compose_edited(Action::Edit(Edit::Paste(Arc::new(text)))),
         }
         Task::none()
     }
 
-    /// What was pasted is meant as `meant`: write it where the cursor
-    /// is, as a quote of the page it is from or as it is, or not at all;
-    /// and the keyboard is back in the text.
+    /// What was pasted is meant as `meant`: kept as the passage the note
+    /// is about, in place of any it was about before; written where the
+    /// cursor is, as it is; or neither. The keyboard is in the text.
     pub fn handle_paste_as(&mut self, meant: PasteAs) -> Task<cosmic::Action<Message>> {
         let Some(composer) = self.composer.as_mut() else {
             return Task::none();
@@ -144,22 +144,13 @@ impl AppModel {
         let Some(Pasting { text, source }) = composer.pasting.take() else {
             return Task::none();
         };
-        let written = match meant {
-            PasteAs::Quote => {
-                // Where it goes: where what is selected starts, which
-                // it takes the place of, or where the cursor is.
-                let cursor = composer.content.cursor();
-                let start = cursor.selection.map_or(cursor.position, |selection| {
-                    let (here, there) = (cursor.position, selection);
-                    if (there.line, there.column) < (here.line, here.column) { there } else { here }
-                });
-                Some(as_quote(&text, &source, start.column > 0))
+        match meant {
+            PasteAs::Highlight => {
+                composer.highlight = Some(Highlighted { passage: text.trim().to_string(), source });
+                composer.error = None;
             }
-            PasteAs::Text => Some(text),
-            PasteAs::Nothing => None,
-        };
-        if let Some(written) = written {
-            self.handle_compose_edited(Action::Edit(Edit::Paste(Arc::new(written))));
+            PasteAs::Text => self.handle_compose_edited(Action::Edit(Edit::Paste(Arc::new(text)))),
+            PasteAs::Nothing => {}
         }
         focus(COMPOSE_EDITOR_ID.clone())
     }
@@ -167,7 +158,7 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{CopiedFrom, as_quote, copied_from, quotes_something};
+    use super::{CopiedFrom, copied_from, quotes_something};
     use cosmic::iced::clipboard::mime::AllowedMimeTypes;
 
     /// `said`, as Firefox writes text to the clipboard.
@@ -224,28 +215,5 @@ mod tests {
         assert!(!quotes_something("https://example.com/a"));
         assert!(!quotes_something("  https://example.com/a\n"));
         assert!(!quotes_something(" \n"));
-    }
-
-    #[test]
-    fn a_quote_is_each_line_after_a_mark_and_the_page_under_them() {
-        let page = "https://example.com/a";
-        assert_eq!(as_quote("This must be the place", page, false), "> This must be the place\n\nhttps://example.com/a\n");
-        // Several lines, with one empty between and space left at their
-        // ends: every one is quoted, the empty one too, so that it is
-        // one quote.
-        assert_eq!(as_quote("\none  \n\n  two\n\n", page, false), "> one\n>\n>   two\n\nhttps://example.com/a\n");
-        // In the middle of a line, it starts one of its own.
-        assert_eq!(as_quote("one", page, true), "\n> one\n\nhttps://example.com/a\n");
-    }
-
-    #[test]
-    fn a_quote_reads_as_one_where_notes_are_read() {
-        use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
-
-        let written = format!("gm\n{}", as_quote("to be,\n\nor not", "https://example.com/hamlet", false));
-        let shown = format!("{:?}", content::parse(&written, FEED_NOTE_MAX_CHARS));
-        // Behind a bar, line by line, and the page a link after them.
-        assert_eq!(shown.matches('\u{258e}').count(), 3, "{shown}");
-        assert!(shown.contains("https://example.com/hamlet"), "{shown}");
     }
 }
