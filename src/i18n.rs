@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Provides localization support for this crate.
+//! What the interface says, in the language of whoever reads it.
 
 use std::sync::LazyLock;
 

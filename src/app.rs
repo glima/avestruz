@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! COSMIC application implementation for Avestruz.
+//! The application: init, the subscriptions, and `update`.
 //!
 //! This module wires up the [`cosmic::Application`] trait — defining the
 //! init, update, view, and subscription lifecycle — and re-exports the

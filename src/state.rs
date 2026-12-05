@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Application state for Avestruz.
+//! The model: everything that outlives the popup.
 //!
 //! This module defines the main application model and view state types.
 //!

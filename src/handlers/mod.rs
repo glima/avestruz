@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Message handlers for Avestruz.
+//! What happens on each message: the handlers.
 //!
 //! Every handler is a method on [`AppModel`](crate::state::AppModel),
 //! called from the one `match` in [`crate::app`]. A handler changes the

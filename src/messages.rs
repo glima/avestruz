@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Application messages for Avestruz.
+//! Every message that changes the model.
 //!
 //! This module defines all the messages that can be sent to update the application state.
 //!

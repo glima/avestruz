@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Persisted configuration schema for Avestruz.
+//! The settings, as they are kept between runs.
 //!
 //! Settings are stored via COSMIC's config system and survive restarts.
 //! Secrets are not settings: an account's secret key is in the system keyring

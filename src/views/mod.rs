@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! View rendering modules for Avestruz.
+//! What each view looks like, and the components they share.
 //!
 //! A view is a method on [`AppModel`](crate::state::AppModel) that takes
 //! `&self` and returns widgets. It can't change the model: what it wants

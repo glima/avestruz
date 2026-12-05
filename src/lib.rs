@@ -16,8 +16,8 @@
 //!
 //! The [`guide`] is the way in: how the parts go together, what happens
 //! in which order, which relay is asked what, what is spoken, what was
-//! decided, and how it is tested. Each module below then says what its own
-//! piece does.
+//! decided, and how it is tested. Each module, in the list under this
+//! page, then says what its own piece does.
 //!
 //! ```mermaid
 //! flowchart TB
@@ -42,28 +42,6 @@
 //! | Which NIPs and kinds are spoken, and where | [`guide::protocol`] |
 //! | What must not be undone by accident | [`guide::decisions`] |
 //! | How it is tested, and every test by name | [`guide::testing`] |
-//!
-//! # The modules
-//!
-//! | Module | What it is |
-//! |---|---|
-//! | [`app`] | The application: init, the subscriptions, and `update` |
-//! | [`state`] | The model: everything that outlives the popup |
-//! | [`messages`] | Every message that changes the model |
-//! | [`handlers`] | What happens on each message |
-//! | [`views`] | What each view looks like, and the components they share |
-//! | [`nostr`] | Everything that speaks Nostr: relays, the store, the account, events |
-//! | [`config`] | The settings |
-//! | [`http`], [`images`], [`previews`], [`requests`] | Everything fetched from the web |
-//! | [`disk_cache`] | What of it is kept on disk between runs: avatars |
-//! | [`emoji`] | The emoji to react with: the ones used most, and all there are |
-//! | [`fonts`] | Which fonts emoji are drawn with: none whose colour glyphs can't be drawn, and the ones for emoji before any other |
-//! | [`video`] | The videos notes link to, played in their rows |
-//! | [`youtube`] | Which links are YouTube videos, and asking yt-dlp what there is to play of one |
-//! | [`drafts`] | What is being written |
-//! | [`update_check`] | Whether a release newer than the one running is out |
-//! | [`media`] | A file to be attached to a note: what it is, and a picture without what it says beside the picture |
-//! | [`screen`], [`links`], [`logging`], [`helpers`], [`i18n`] | The rest |
 //!
 //! # How much of it is tested
 //!
