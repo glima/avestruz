@@ -36,7 +36,7 @@ use crate::helpers::{relative_time, truncate_chars, unix_now};
 use crate::messages::Message;
 use crate::nostr::compose::Target;
 use crate::nostr::models::{Note, Profile, display_name};
-use crate::state::{AppModel, Composer, Preview, Upload};
+use crate::state::{AppModel, Composer, PasteAs, Pasting, Preview, Upload};
 use crate::views::components::{LIST_SCROLL_ID, avatar, choices, note_being_written};
 
 /// The editor the text is written in.
@@ -166,6 +166,29 @@ fn view_leaving<'a>() -> Element<'a, Message> {
         .into()
 }
 
+/// How much of the address of a page text was copied from the question
+/// about it shows: enough to tell which page, of an address of any length.
+const PASTING_SOURCE_CHARS: usize = 120;
+
+/// Whether what was pasted is meant as a quote of the page it was copied
+/// from, `pasting`, asked of whoever pasted it, and the three answers
+/// there are, each with the key that gives it. The page's address is
+/// said as it is: it is what would be written under the quote.
+fn view_pasting(pasting: &Pasting) -> Element<'_, Message> {
+    let answers = widget::Row::new()
+        .push(button::suggested(fl!("compose-pasting-quote")).on_press(Message::PasteAs(PasteAs::Quote)))
+        .push(button::standard(fl!("compose-pasting-text")).on_press(Message::PasteAs(PasteAs::Text)))
+        .push(button::text(fl!("compose-pasting-nothing")).on_press(Message::PasteAs(PasteAs::Nothing)))
+        .spacing(8)
+        .align_y(Alignment::Center);
+    let source = truncate_chars(&pasting.source, PASTING_SOURCE_CHARS);
+    widget::Column::new()
+        .push(text(fl!("compose-pasting", source = source.as_ref())).size(13).wrapping(Wrapping::WordOrGlyph))
+        .push(answers)
+        .spacing(8)
+        .into()
+}
+
 /// A file on its way to a media server: what it is called, how far it has
 /// got, and the way to call it off.
 fn view_upload(upload: &Upload) -> Element<'_, Message> {
@@ -285,9 +308,11 @@ impl AppModel {
             .max_height(EDITOR_MAX_HEIGHT)
             // The menu would be a popup of its own, over a popup.
             .context_menu(false);
-        // Asked whether it is kept as a draft, the text is not written
-        // to: the keys are the answer's.
-        let editor = if composer.leaving { editor } else { editor.on_action(Message::ComposeEdited) };
+        // Asked whether it is kept as a draft, or what was pasted is
+        // meant as, the text is not written to: the keys are the
+        // answer's.
+        let asked = composer.leaving || composer.pasting.is_some();
+        let editor = if asked { editor } else { editor.on_action(Message::ComposeEdited) };
         // In its place, how it would show, while that is looked at.
         let editor: Element<'_, Message> = match &composer.preview {
             Some(preview) => self.view_preview(preview),
@@ -342,7 +367,11 @@ impl AppModel {
         }
         // The question is asked where the way to publish was: nothing
         // goes out while leaving is being thought about.
-        body = body.push(if composer.leaving { view_leaving() } else { footer.into() });
+        body = body.push(match &composer.pasting {
+            Some(pasting) => view_pasting(pasting),
+            None if composer.leaving => view_leaving(),
+            None => footer.into(),
+        });
 
         widget::Column::new()
             .push(self.view_compose_header(composer))

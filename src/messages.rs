@@ -61,7 +61,7 @@ use crate::nostr::trust::{Provider, Ranks};
 use crate::nostr::zap::{Invoice, ZapError};
 use crate::previews::Linked;
 use crate::screen::Screen;
-use crate::state::Step;
+use crate::state::{PasteAs, Step};
 use crate::update_check::AvailableUpdate;
 use crate::video::Speed;
 use crate::youtube::{FindError, Stream};
@@ -347,6 +347,10 @@ pub enum Message {
     ComposePaste,
     /// What was on the clipboard when it was
     ComposePasted(Option<Pasted>),
+    /// The clipboard said which page this text, pasted into the composer, was copied from; or said nothing
+    ComposePastedText { text: String, from: Option<String> },
+    /// What was pasted from a page is meant as this: a quote of the page, the text alone, or nothing
+    PasteAs(PasteAs),
     /// The file so numbered is on a media server, or isn't
     MediaUploaded { id: u64, result: Result<Attachment, AttachFailure> },
     /// Call off the file so numbered, which is on its way

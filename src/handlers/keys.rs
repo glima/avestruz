@@ -102,7 +102,7 @@ use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
 use crate::nostr::thread::ShownRow;
 use crate::previews::PreviewState;
-use crate::state::{AppModel, Expanded, FeedState, Page, Passing, RepostMenu, Step, ViewState};
+use crate::state::{AppModel, Expanded, FeedState, Page, Passing, PasteAs, RepostMenu, Step, ViewState};
 use crate::views::components::{RowHeights, RowSizes, Showing, estimated_note_height, estimated_notification_height};
 use crate::views::search::search_input_id;
 use crate::views::thread::estimated_row_height;
@@ -276,6 +276,13 @@ fn under(top: f32, rows: Vec<Row>) -> Vec<Row> {
 }
 
 impl AppModel {
+    /// Whether it is being asked what text pasted into the composer is
+    /// meant as (see [`crate::handlers::pasting`]): the keys are the
+    /// answer's then.
+    pub(crate) fn pasting_is_asked(&self) -> bool {
+        self.view_state == ViewState::Compose && self.composer.as_ref().is_some_and(|composer| composer.pasting.is_some())
+    }
+
     /// Whether the keys are a list's now: the popup is open, and no menu
     /// is open over what it shows.
     fn keys_are_the_lists(&self) -> bool {
@@ -558,6 +565,11 @@ impl AppModel {
                 None => Task::none(),
             };
         }
+        // Asked whether what was pasted is meant as a quote of the page
+        // it is from, the key says yes.
+        if self.pasting_is_asked() && self.popup.is_some() {
+            return self.handle_paste_as(PasteAs::Quote);
+        }
         // Asked whether what was written is kept as a draft, the key
         // says yes: the composer is left as its arrow leaves it.
         let asked = self.view_state == ViewState::Compose && self.composer.as_ref().is_some_and(|composer| composer.leaving);
@@ -794,6 +806,9 @@ impl AppModel {
     pub fn handle_backspace(&mut self, held: bool) -> Task<cosmic::Action<Message>> {
         match self.view_state {
             ViewState::Compose if !self.keys_are_the_lists() || held => Task::none(),
+            // Asked whether what was pasted is meant as a quote, the key
+            // says no: the text alone.
+            ViewState::Compose if self.pasting_is_asked() => self.handle_paste_as(PasteAs::Text),
             ViewState::Compose => self.handle_abandon_composer(),
             _ => self.handle_go_back(),
         }

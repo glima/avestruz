@@ -505,7 +505,15 @@
 //! new note, a reply or a quote, is still there after a restart: see **Its
 //! own relay**.
 //!
-//! Where: [`crate::handlers::compose`], [`crate::nostr::compose`].
+//! Text pasted from a page in a browser comes with the page's address,
+//! where the browser says it (Firefox and Chromium do, each in a kind of
+//! its own on the clipboard). It is then asked what is meant, with the
+//! address shown: a quote (Enter), which is each line after a `>` and the
+//! address on a line under them, as a note shows a quote; the text alone
+//! (Backspace); or nothing (Esc). Text that is an address by itself, or
+//! that comes from anywhere else, is pasted as ever.
+//!
+//! Where: [`crate::handlers::compose`], [`crate::nostr::compose`], [`crate::handlers::pasting`].
 //!
 //! # Attaching
 //!

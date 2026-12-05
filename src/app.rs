@@ -626,6 +626,8 @@ impl AppModel {
             Message::MediaPicked(picked) => self.handle_media_picked(picked),
             Message::ComposePaste => self.handle_compose_paste(),
             Message::ComposePasted(pasted) => self.handle_compose_pasted(pasted),
+            Message::ComposePastedText { text, from } => self.handle_compose_pasted_text(text, from),
+            Message::PasteAs(meant) => self.handle_paste_as(meant),
             Message::MediaUploaded { id, result } => self.handle_media_uploaded(id, result),
             Message::CancelUpload(id) => {
                 self.handle_cancel_upload(id);

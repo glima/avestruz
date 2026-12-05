@@ -30,6 +30,7 @@
 //! | [`media`] | The account's media servers, and attaching files to what is being written |
 //! | [`navigation`] | The popup, which view it shows, the pages opened over the feed, and showing a long note in full where it is |
 //! | [`notifications`] | What others did that concerns the account, and how much of it was looked at |
+//! | [`pasting`] | Text pasted into what is being written that says which page it was copied from: as a quote of it, or as it is |
 //! | [`previews`] | Asking the web pages notes link to what they say of themselves |
 //! | [`profile`] | Opening someone's profile, and following them |
 //! | [`relays`] | The account's relays: reading its lists, changing them, and saving them |
@@ -55,6 +56,7 @@ pub mod keys;
 pub mod media;
 pub mod navigation;
 pub mod notifications;
+pub mod pasting;
 pub mod previews;
 pub mod profile;
 pub mod relays;

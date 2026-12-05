@@ -229,6 +229,7 @@ impl AppModel {
             leaving: false,
             rubbed: None,
             preview: None,
+            pasting: None,
         });
         self.compose_tabs.activate_position(WRITE_TAB);
         self.view_state = ViewState::Compose;
@@ -248,6 +249,9 @@ impl AppModel {
     /// written.
     pub fn handle_toggle_compose_preview(&mut self) -> Task<cosmic::Action<Message>> {
         match &self.composer {
+            // Not while it is asked what was pasted is meant as: the
+            // answer is written into the text.
+            Some(composer) if composer.pasting.is_some() => Task::none(),
             Some(composer) if self.view_state == ViewState::Compose => self.show_compose_preview(composer.preview.is_none()),
             _ => Task::none(),
         }
@@ -589,7 +593,9 @@ impl AppModel {
         else {
             return Task::none();
         };
-        let Some(composer) = self.composer.as_mut().filter(|composer| !composer.publishing) else {
+        // Nor while it is asked what was pasted is meant as: what goes
+        // out is what was written, all of it.
+        let Some(composer) = self.composer.as_mut().filter(|composer| !composer.publishing && composer.pasting.is_none()) else {
             return Task::none();
         };
         let text = outgoing(composer);
@@ -703,6 +709,7 @@ mod tests {
             leaving: false,
             rubbed: None,
             preview: None,
+            pasting: None,
         }
     }
 

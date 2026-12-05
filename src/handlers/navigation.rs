@@ -46,7 +46,9 @@ use crate::images::SCALE_UNKNOWN;
 use crate::links::{self, OpenError};
 use crate::messages::Message;
 use crate::screen::{self, Screen};
-use crate::state::{AppModel, BookmarksPage, Expanded, Page, PopupKeyboard, ProfileState, SearchPage, ThreadState, ViewState};
+use crate::state::{
+    AppModel, BookmarksPage, Expanded, Page, PasteAs, PopupKeyboard, ProfileState, SearchPage, ThreadState, ViewState,
+};
 use crate::views::components::{
     LIST_SCROLL_ID, POPUP_MAX_HEIGHT_UNMEASURED, POPUP_MAX_WIDTH, POPUP_MIN_HEIGHT, POPUP_MIN_WIDTH, RowHeights,
 };
@@ -594,6 +596,10 @@ impl AppModel {
             self.menu_open = false;
             self.videos.close_speed_menu();
             Task::none()
+        } else if self.pasting_is_asked() {
+            // Asked what was pasted is meant as: nothing, it is not
+            // pasted after all.
+            self.handle_paste_as(PasteAs::Nothing)
         } else if self.view_state == ViewState::Compose && self.composer.as_ref().is_some_and(|composer| composer.leaving) {
             // Asked whether what was written is kept: neither, it is
             // gone on with.

@@ -789,6 +789,32 @@ pub struct Composer {
     /// looked at in place of the text. The text is not written to
     /// meanwhile.
     pub preview: Option<Preview>,
+    /// Text that was pasted, and the page it was copied from, while it
+    /// is asked whether it is meant as a quote of that page (see
+    /// [`crate::handlers::pasting`]). The text is not written to while
+    /// it is.
+    pub pasting: Option<Pasting>,
+}
+
+/// Text pasted into what is being written, which the clipboard said was
+/// copied from a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pasting {
+    /// What was pasted.
+    pub text: String,
+    /// The address of the page it was copied from.
+    pub source: String,
+}
+
+/// What text pasted from a page is meant as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteAs {
+    /// What the page says: quoted, with the page's address under it.
+    Quote,
+    /// The text alone.
+    Text,
+    /// Nothing: it is not pasted after all.
+    Nothing,
 }
 
 /// What is being written, as a row would show it if it went out as it is.

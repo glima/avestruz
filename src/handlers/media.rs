@@ -24,7 +24,7 @@
 //!     any -->|"yes"| chooser["The popup closes; the file chooser opens"]
 //!     chooser --> picked["Files picked: the popup opens again"]
 //!     paste["Ctrl+V, in the composer"] --> what{"What is on the clipboard?"}
-//!     what -->|"text"| typed["Pasted into the text"]
+//!     what -->|"text"| typed["Pasted into the text, or asked about first: see handlers::pasting"]
 //!     what -->|"files, a picture"| each
 //!     picked --> each["For each file"]
 //!     each --> ready["Read; a picture made bare; hashed"]
@@ -501,10 +501,9 @@ impl AppModel {
     /// files or a picture are attached to it.
     pub fn handle_compose_pasted(&mut self, pasted: Option<Pasted>) -> Task<cosmic::Action<Message>> {
         match pasted {
-            Some(Pasted::Text(text)) => {
-                self.handle_compose_edited(Action::Edit(Edit::Paste(Arc::new(text))));
-                Task::none()
-            }
+            // It may say which page it was copied from: see
+            // `handlers::pasting`.
+            Some(Pasted::Text(text)) => self.paste_text(text),
             Some(Pasted::Files(files)) => self.attach_pasted(files.into_iter().map(Picked::File).collect()),
             Some(Pasted::Picture(bytes, name)) => self.attach_pasted(vec![Picked::Bytes(name, bytes)]),
             None => Task::none(),
