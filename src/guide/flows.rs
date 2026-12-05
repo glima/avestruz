@@ -301,9 +301,9 @@
 //!     end
 //! ```
 //!
-//! What a reply is depends on what it answers: an answer to a text note
-//! is a text note (NIP-10), an answer to anything else is a comment
-//! (NIP-22). To build either, the note answered is needed whole, and it is
+//! Comments (kind 1111) are read and written. A reply to a text note is
+//! a text note (NIP-10); a reply to an article, a highlight or a comment
+//! is a comment (NIP-22). To build either, the note answered is needed whole, and it is
 //! taken from the store; if the store has let go of it since it was shown
 //! (see [sweeping](#sweeping-the-store)), the relays are asked for it
 //! again ([`NostrService::event`](crate::nostr::client::NostrService::event)).

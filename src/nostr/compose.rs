@@ -8,9 +8,12 @@
 //! reply belongs to and whom it answers, who is mentioned, which notes are
 //! quoted, and the hashtags.
 //!
-//! What a reply is depends on what it answers. An answer to a text note is
-//! a text note (NIP-10). An answer to anything else — a comment, or what
-//! comments are about — is a comment (NIP-22): the two don't mix.
+//! Comments (kind 1111) are written as well as read. A reply to a text
+//! note is a text note (NIP-10); a reply to an article, a highlight or a
+//! comment is a comment (NIP-22). The two don't mix: NIP-22 keeps
+//! comments off text notes, and NIP-10 keeps text notes off everything
+//! else. A comment on what is no event, a web page or a podcast, is not
+//! written here.
 //!
 //! A quote is a note with the address of another in its text (NIP-18),
 //! which [`quote`] puts under what was written. Nothing else sets it apart:
