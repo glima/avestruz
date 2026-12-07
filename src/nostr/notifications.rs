@@ -50,6 +50,7 @@ use std::collections::{HashMap, HashSet};
 use nostr_sdk::prelude::{Event, EventId, Filter, Kind, PublicKey, Timestamp};
 
 use crate::helpers::truncate_chars;
+use crate::nostr::content::CustomEmoji;
 use crate::nostr::engagement::{Reaction, zap_request};
 use crate::nostr::models::Note;
 use crate::nostr::zap::invoice_millisats;
@@ -165,6 +166,8 @@ pub struct Notification {
     pub about: Option<EventId>,
     /// The start of what that note says, if it was at hand.
     pub preview: Option<String>,
+    /// The emoji of that note's own (NIP-30) that it names.
+    pub emoji: Vec<CustomEmoji>,
 }
 
 /// The question that finds what names `account`: so many events at most,
@@ -266,7 +269,17 @@ pub fn read(event: &Event, account: PublicKey, at_hand: &HashMap<EventId, Note>)
     if who == account {
         return None;
     }
-    Some(Notification { id: event.id, at: event.created_at.as_secs(), who, what, note, about, preview: target.map(preview) })
+    let emoji = target.map(|note| note.content.emoji()).unwrap_or_default();
+    Some(Notification {
+        id: event.id,
+        at: event.created_at.as_secs(),
+        who,
+        what,
+        note,
+        about,
+        preview: target.map(preview),
+        emoji,
+    })
 }
 
 /// How something the account is told of that is a note shows, going by
@@ -625,6 +638,7 @@ mod tests {
             note: None,
             about: None,
             preview: None,
+            emoji: Vec::new(),
         }
     }
 

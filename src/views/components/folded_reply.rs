@@ -26,6 +26,7 @@ use cosmic::widget::{self, container, icon, text};
 use crate::fl;
 use crate::messages::Message;
 use crate::nostr::models::{Note, display_name};
+use crate::views::components::emoji_text;
 use crate::views::components::note_row::{
     NOTE_ACTION_DIM, NOTE_AVATAR_GAP, NOTE_AVATAR_SIZE, NOTE_DIVIDER_HEIGHT, NOTE_PADDING_TOP, NOTE_SPACING, RowContext,
     RowSizes, line_height,
@@ -65,8 +66,9 @@ pub fn folded_reply<'a>(note: &'a Note, beside: String, context: &RowContext<'a>
         .push(small(fl!("thread-outside-network")))
         .spacing(4)
         .align_y(Alignment::Center);
-    let who =
-        widget::Column::new().push(text(name).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None)).push(why);
+    let who = widget::Column::new()
+        .push(emoji_text::name(profiles, images, &note.author, sizes.name(), cosmic::font::bold()))
+        .push(why);
     let said = widget::Row::new()
         .push(picture)
         // The name takes the room the rest leaves, and is cut rather

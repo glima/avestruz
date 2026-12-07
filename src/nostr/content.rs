@@ -27,6 +27,8 @@
 //! and each run is read for its links, mentions and hashtags. A note that
 //! marks nothing is one run, and is read as it always was.
 
+use std::borrow::Cow;
+
 use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBech32, Token, Url};
 
 use crate::http;
@@ -271,6 +273,53 @@ impl CustomEmoji {
     pub fn written(&self) -> String {
         format!(":{}:", self.shortcode)
     }
+
+    /// `text`, taken apart at the emoji of `known` written in it: the
+    /// text between them, and each of them, in the order they stand.
+    /// Text with none in it is one piece, and nothing is none.
+    pub fn pieces<'a, 'b>(text: &'b str, known: &'a [Self]) -> Vec<Written<'a, 'b>> {
+        let mut pieces = Vec::new();
+        let mut rest = text;
+        while let Some((before, emoji, after)) = first_emoji(rest, known) {
+            if !before.is_empty() {
+                pieces.push(Written::Text(before));
+            }
+            pieces.push(Written::Emoji(emoji));
+            rest = after;
+        }
+        if !rest.is_empty() {
+            pieces.push(Written::Text(rest));
+        }
+        pieces
+    }
+
+    /// `text` without the emoji of `known` written in it, and without
+    /// the blank space they leave at its ends or doubled inside it: what
+    /// stands for it where there is no room for a picture. As it is, if
+    /// it has none, or is nothing but them.
+    pub fn left_out<'b>(text: &'b str, known: &[Self]) -> Cow<'b, str> {
+        let pieces = Self::pieces(text, known);
+        if !pieces.iter().any(|piece| matches!(piece, Written::Emoji(_))) {
+            return Cow::Borrowed(text);
+        }
+        let words: String = pieces
+            .iter()
+            .map(|piece| match piece {
+                Written::Text(text) => *text,
+                Written::Emoji(_) => " ",
+            })
+            .collect();
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if words.is_empty() { Cow::Borrowed(text) } else { Cow::Owned(words) }
+    }
+}
+
+/// A piece of text that may have emoji of its writer's own in it (see
+/// [`CustomEmoji::pieces`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Written<'a, 'b> {
+    Text(&'b str),
+    Emoji(&'a CustomEmoji),
 }
 
 /// Whether a short code may have `c` in it. NIP-30 says letters, digits
@@ -1080,6 +1129,20 @@ impl Content {
             Some(whole) if in_full => (&whole.segments, &whole.line_chars),
             _ => (&self.segments, &self.line_chars),
         }
+    }
+
+    /// The emoji of its own that its text names, each once, in the order
+    /// they first stand: in all of the text.
+    pub fn emoji(&self) -> Vec<CustomEmoji> {
+        let mut named: Vec<CustomEmoji> = Vec::new();
+        for segment in inline(self.text(true).0) {
+            if let Segment::Emoji(emoji) = segment
+                && !named.contains(emoji)
+            {
+                named.push(emoji.clone());
+            }
+        }
+        named
     }
 
     /// The people mentioned, in order, possibly more than once: in all of
@@ -1977,5 +2040,41 @@ mod tests {
         let cut = parse_tagged("abcdefgh :a_very_long_short_code: cd", 9, &own);
         assert_eq!(cut.segments, [text("abcdefgh\u{2026}")]);
         assert!(cut.whole.is_some_and(|whole| whole.segments.len() == 3));
+    }
+
+    #[test]
+    fn text_is_taken_apart_at_its_emoji_and_reads_without_them_where_there_is_no_room() {
+        use super::Written;
+        let cat = CustomEmoji { shortcode: "cat".into(), url: "https://example.com/cat.png".into() };
+        let known = [cat.clone()];
+        assert_eq!(
+            CustomEmoji::pieces("liminal :cat: the :dog:", &known),
+            [Written::Text("liminal "), Written::Emoji(&cat), Written::Text(" the :dog:")]
+        );
+        assert_eq!(CustomEmoji::pieces(":cat:", &known), [Written::Emoji(&cat)]);
+        assert_eq!(CustomEmoji::pieces("no emoji: none", &known), [Written::Text("no emoji: none")]);
+        assert!(CustomEmoji::pieces("", &known).is_empty());
+
+        // Without them: the words, with one space where each stood among them.
+        for (text, without) in [
+            ("liminal :cat:", "liminal"),
+            (":cat: liminal", "liminal"),
+            ("li :cat: mi :cat::cat: nal", "li mi nal"),
+            ("limi:cat:nal", "limi nal"),
+            // None in it, and nothing but them: as it is.
+            ("liminal :dog:", "liminal :dog:"),
+            (":cat: :cat:", ":cat: :cat:"),
+            ("", ""),
+        ] {
+            assert_eq!(CustomEmoji::left_out(text, &known), without, "{text:?}");
+        }
+        assert_eq!(CustomEmoji::left_out("liminal :cat:", &[]), "liminal :cat:");
+
+        // And a note says which of its own it names, each once.
+        let own =
+            tagged_by(&[&["emoji", "cat", "https://example.com/cat.png"], &["emoji", "unused", "https://example.com/u.png"]]);
+        let content = parse_tagged(":cat: and :cat:\n\n| a |\n|---|\n| :cat: |", 1_000, &own);
+        assert_eq!(content.emoji(), [cat]);
+        assert!(parse("plain", 100).emoji().is_empty());
     }
 }

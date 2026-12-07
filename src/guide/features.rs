@@ -946,13 +946,32 @@
 //! if it is your own, made with another client. A heart stands in for one
 //! whose picture can't be had.
 //!
+//! People bring them as well, in the tags of their profile, for their
+//! name and for what they say about themselves. A name shows with them
+//! where it heads something: over a note, a quoted note or a folded
+//! reply, on a profile, among your notifications, among the people a
+//! search found and those who reacted. Where a name is part of a
+//! sentence (who reposted, who is mentioned in a note, a tooltip) it goes
+//! without them: `liminal :cat:` is `liminal` there. What a profile says
+//! about itself shows with them, on the profile and among the people a
+//! search found.
+//!
+//! The one line that stands for a note shows the note's emoji too: the
+//! note your notification is about, and the note you are answering or
+//! quoting, over what you write.
+//!
+//! Their pictures are kept on disk with the avatars, so that they are
+//! there at the next start: with their frames, if they move, up to a
+//! size past which one is fetched every time
+//! (see [`crate::images`]).
+//!
 //! They are read, and not written: none is offered to react with or to
 //! put in a note, and the sets people keep of them (kinds 10030 and
-//! 30030) are not asked for. Those in names and in what profiles say are
-//! left as written.
+//! 30030) are not asked for.
 //!
 //! Where: [`crate::nostr::content`] ([`CustomEmoji`](crate::nostr::content::CustomEmoji)),
-//! [`crate::views::components::emoji_text`], [`crate::nostr::engagement`].
+//! [`crate::views::components::emoji_text`], [`crate::nostr::engagement`],
+//! [`Profile::of`](crate::nostr::models::Profile::of).
 //!
 //! # Markdown
 //!

@@ -38,6 +38,7 @@ use crate::messages::Message;
 use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::models::{Note, Profile, display_name};
 use crate::state::{AppModel, Composer, EmojiHint, PasteAs, Pasting, Preview, Step, Upload};
+use crate::views::components::emoji_text::{self, Set};
 use crate::views::components::{LIST_SCROLL_ID, MENU_GAP, avatar, choices, menu_of, note_being_written};
 
 /// The editor the text is written in.
@@ -388,14 +389,28 @@ impl AppModel {
 
         let who = widget::Row::new()
             .push(
-                container(text(name).size(12).font(cosmic::font::bold()).wrapping(Wrapping::None)).width(Length::Fill).clip(true),
+                container(emoji_text::name(&self.profiles, &self.images, &note.author, 12, cosmic::font::bold()))
+                    .width(Length::Fill)
+                    .clip(true),
             )
             .push(text(relative_time(unix_now(), note.created_at)).size(11).wrapping(Wrapping::None))
             .spacing(8)
             .align_y(Alignment::Center);
         let body = widget::Column::new()
             .push(who)
-            .push(text(truncate_chars(&said, QUOTE_MAX_CHARS).into_owned()).size(12).wrapping(Wrapping::WordOrGlyph))
+            .push({
+                // With the emoji of the note's own that it names.
+                let said = truncate_chars(&said, QUOTE_MAX_CHARS);
+                let set = Set {
+                    size: 12,
+                    font: cosmic::font::default(),
+                    color: None,
+                    wrapping: Wrapping::WordOrGlyph,
+                    width: Length::Shrink,
+                };
+                emoji_text::with_emoji(&said, &note.content.emoji(), &self.images, set)
+                    .unwrap_or_else(|| text(said.into_owned()).size(12).wrapping(Wrapping::WordOrGlyph).into())
+            })
             .spacing(2)
             .width(Length::Fill);
         widget::Row::new().push(author_picture).push(body).spacing(8).into()

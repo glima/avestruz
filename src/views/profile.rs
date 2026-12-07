@@ -25,6 +25,7 @@ use crate::nostr::feed::FeedMode;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::nip05;
 use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
+use crate::views::components::emoji_text::{self, Set};
 use crate::views::components::{
     MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, avatar, link_line, list_scroller_holding, said_copied, zap_icon,
 };
@@ -215,8 +216,14 @@ impl AppModel {
         // The name is cut rather than wrapped when it doesn't fit.
         let mut who = widget::Column::new()
             .push(
-                container(text(name.clone()).size(PROFILE_NAME_SIZE).font(cosmic::font::bold()).wrapping(Wrapping::None))
-                    .clip(true),
+                container(emoji_text::name(
+                    &self.profiles,
+                    &self.images,
+                    &state.public_key,
+                    PROFILE_NAME_SIZE,
+                    cosmic::font::bold(),
+                ))
+                .clip(true),
             )
             .push(self.view_profile_key(state))
             .spacing(2)
@@ -248,7 +255,18 @@ impl AppModel {
         }
 
         if let Some(about) = profile.and_then(|profile| profile.about.as_deref()) {
-            person = person.push(text(about).size(PROFILE_TEXT_SIZE).wrapping(Wrapping::WordOrGlyph).width(Length::Fill));
+            // With the emoji of their own it is written with, if any.
+            let set = Set {
+                size: PROFILE_TEXT_SIZE,
+                font: cosmic::font::default(),
+                color: None,
+                wrapping: Wrapping::WordOrGlyph,
+                width: Length::Fill,
+            };
+            let own = profile.map_or(&[][..], |profile| profile.emoji.as_slice());
+            person = person.push(emoji_text::with_emoji(about, own, &self.images, set).unwrap_or_else(|| {
+                text(about).size(PROFILE_TEXT_SIZE).wrapping(Wrapping::WordOrGlyph).width(Length::Fill).into()
+            }));
         }
         if let Some(website) = profile.and_then(|profile| profile.website.as_ref()) {
             let accent = cosmic::theme::active().cosmic().accent_text_color().into();

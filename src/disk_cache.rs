@@ -7,7 +7,7 @@
 //! named by the hash of what it is kept as: its address, and which form
 //! of it this is. Nothing in a name says whose picture it is. What is
 //! kept, and how it is written, is its owner's to say (see
-//! [`crate::images`], which keeps avatars); this is where it is put, how
+//! [`crate::images`], which keeps avatars and emoji); this is where it is put, how
 //! long it counts as fresh, and what goes when there is too much.
 //!
 //! A file is fresh for a while after it was written. Past that it is
@@ -70,8 +70,8 @@ pub struct DiskCache {
 }
 
 impl DiskCache {
-    /// The cache of avatars: under the user's cache directory, which is
-    /// what may be deleted at any time.
+    /// The cache of avatars, and of the emoji kept with them: under the
+    /// user's cache directory, which is what may be deleted at any time.
     pub fn of_avatars() -> Self {
         let directory = dirs::cache_dir().map(|cache| cache.join("cosmic-applet-avestruz").join("avatars"));
         Self { directory, fresh_for: FRESH_FOR, kept_for: KEPT_FOR, max_bytes: MAX_BYTES }

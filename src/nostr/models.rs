@@ -12,11 +12,16 @@ use nostr_sdk::prelude::{
 use crate::helpers::truncate_chars;
 use crate::nostr::article::{Article, ArticleLink};
 use crate::nostr::compose::Highlighted;
-use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label};
+use crate::nostr::content::{
+    self, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label,
+};
 
 /// How much of what someone says about themselves is kept. It is theirs to
 /// write, at any length.
 const ABOUT_MAX_CHARS: usize = 1_000;
+
+/// How many emoji of their own a profile is taken at its word for.
+const MAX_PROFILE_EMOJI: usize = 50;
 
 /// Where a note stands in a conversation, when it is a reply (NIP-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,6 +436,9 @@ pub struct Profile {
     pub about: Option<String>,
     /// Their website, if what they gave is a web address.
     pub website: Option<Website>,
+    /// The emoji of their own (NIP-30) that their name or what they say
+    /// about themselves is written with.
+    pub emoji: Vec<CustomEmoji>,
 }
 
 /// A web address someone gives as theirs.
@@ -479,7 +487,29 @@ impl Profile {
             .map(|about| truncate_chars(about.trim(), ABOUT_MAX_CHARS).into_owned())
             .filter(|about| !about.is_empty());
         let website = metadata.website.as_deref().and_then(Website::parse);
-        Self { name, picture, banner, nip05, lightning, about, website }
+        Self { name, picture, banner, nip05, lightning, about, website, emoji: Vec::new() }
+    }
+
+    /// The profile in the kind-0 event `event`: what its content says
+    /// (see [`Self::from_content`]), and of the emoji its tags name
+    /// (NIP-30) those its name or what it says about itself is written
+    /// with.
+    pub fn of(event: &Event) -> Self {
+        let mut profile = Self::from_content(&event.content);
+        let named = Tagged::of(event.tags.iter().map(Tag::as_slice)).emoji;
+        let written = [profile.name.as_deref(), profile.about.as_deref()];
+        profile.emoji = named
+            .into_iter()
+            .filter(|emoji| written.iter().flatten().any(|text| text.contains(&emoji.written())))
+            .take(MAX_PROFILE_EMOJI)
+            .collect();
+        profile
+    }
+
+    /// The name, without the emoji of their own it is written with: what
+    /// stands for it where there is no room for a picture.
+    pub fn plain_name(&self) -> Option<Cow<'_, str>> {
+        self.name.as_deref().map(|name| CustomEmoji::left_out(name, &self.emoji))
     }
 }
 
@@ -492,11 +522,13 @@ pub fn short_npub(public_key: &PublicKey) -> String {
     }
 }
 
-/// The name someone goes by: the one in their profile, or a short form of
-/// their public key until (and unless) they have one.
+/// The name someone goes by, as plain words: the one in their profile,
+/// without the emoji of their own it is written with (see
+/// [`Profile::plain_name`]), or a short form of their public key until
+/// (and unless) they have one.
 pub fn display_name<'a>(profiles: &'a HashMap<PublicKey, Profile>, public_key: &PublicKey) -> Cow<'a, str> {
-    match profiles.get(public_key).and_then(|profile| profile.name.as_deref()) {
-        Some(name) => Cow::Borrowed(name),
+    match profiles.get(public_key).and_then(Profile::plain_name) {
+        Some(name) => name,
         None => Cow::Owned(short_npub(public_key)),
     }
 }
@@ -894,5 +926,35 @@ mod tests {
         assert_eq!(naming.article_named(&link), Some(&listed));
         // Whoever wrote it is among those the row needs to know.
         assert!(naming.people().any(|person| person == keys.public_key()));
+    }
+
+    #[test]
+    fn a_profile_brings_the_emoji_its_name_and_what_it_says_are_written_with() {
+        let keys = Keys::generate();
+        let profile = |content: &str, tags: &[&[&str]]| {
+            let tags = tags.iter().map(|tag| Tag::parse(tag.iter().copied()).unwrap());
+            Profile::of(&EventBuilder::new(Kind::Metadata, content).tags(tags).finalize(&keys).unwrap())
+        };
+        fn emoji(shortcode: &str) -> [&str; 3] {
+            ["emoji", shortcode, "https://example.com/e.png"]
+        }
+        let said = r#"{"name":"liminal :cat:","about":"I like :dog: and :bird:"}"#;
+        let told = profile(said, &[&emoji("cat"), &emoji("dog"), &emoji("unused"), &["emoji", "bird", "not an address"]]);
+        // Those it is written with, and that have a picture on the web.
+        let codes: Vec<&str> = told.emoji.iter().map(|emoji| emoji.shortcode.as_str()).collect();
+        assert_eq!(codes, ["cat", "dog"]);
+        assert_eq!(told.name.as_deref(), Some("liminal :cat:"));
+        // Where there is no room for a picture, the name goes without.
+        assert_eq!(told.plain_name().as_deref(), Some("liminal"));
+        let known = HashMap::from([(keys.public_key(), told)]);
+        assert_eq!(display_name(&known, &keys.public_key()), "liminal");
+
+        // One with no such tags is as it was, colons and all; and a name
+        // that is nothing but an emoji is still a name.
+        let plain = profile(said, &[]);
+        assert_eq!((plain.emoji.len(), plain.plain_name().as_deref()), (0, Some("liminal :cat:")));
+        assert_eq!(plain, Profile::from_content(said));
+        let only = profile(r#"{"name":":cat:"}"#, &[&emoji("cat")]);
+        assert_eq!(only.plain_name().as_deref(), Some(":cat:"));
     }
 }

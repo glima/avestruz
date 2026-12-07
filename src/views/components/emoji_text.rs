@@ -20,17 +20,30 @@
 //! An emoji that has not come yet leaves its place empty, and one that
 //! never will is written as it was (that is seen to by whoever makes the
 //! text).
+//!
+//! A note's text is made of its pieces by its row. What is no note is
+//! made here ([`with_emoji`]): a name, what somebody says about
+//! themselves, the one line that stands for a note. Text of those that
+//! has no emoji in it is not made here at all: it stays what it was.
 
 use cosmic::iced::core::layout;
 use cosmic::iced::core::mouse;
 use cosmic::iced::core::renderer;
 use cosmic::iced::core::text::{self, Paragraph as _, Span};
 use cosmic::iced::core::widget::tree::{self, Tree};
-use cosmic::iced::core::{Clipboard, Color, Event, Layout, Length, Pixels, Point, Rectangle, Shell, Size, Widget, alignment};
+use std::collections::HashMap;
+use std::convert::Infallible;
+
+use cosmic::iced::core::{
+    Clipboard, Color, Event, Font, Layout, Length, Pixels, Point, Rectangle, Shell, Size, Widget, alignment,
+};
 use cosmic::iced::widget::text::{LineHeight, Shaping, Wrapping};
 use cosmic::iced::widget::{rich_text, span};
+use nostr_sdk::prelude::PublicKey;
 
 use crate::images::{ImageShape, ImageState, ImageStore, LoadedImage};
+use crate::nostr::content::{CustomEmoji, Written};
+use crate::nostr::models::{Profile, display_name};
 use crate::views::components::Picture;
 
 /// What the text is laid out by, as the renderer has it.
@@ -76,6 +89,73 @@ pub fn alone<'a, Message: Clone + 'a>(
     cosmic::widget::container(shown).center_x(Length::Fixed(side)).center_y(Length::Fixed(side)).into()
 }
 
+/// How text that may have emoji in it is set: how large, in which face
+/// and colour, whether it wraps, and how wide it is.
+#[derive(Debug, Clone, Copy)]
+pub struct Set {
+    pub size: u16,
+    pub font: Font,
+    /// The colour of its letters, if not the one text has.
+    pub color: Option<Color>,
+    pub wrapping: Wrapping,
+    pub width: Length,
+}
+
+/// `said`, set as `set` says, with the emoji of `own` that are written
+/// in it each as its picture, as far as those have come (see the
+/// [module docs](self)). `None` if none is written in it: it is then
+/// text like any other, and whoever asks shows it as they always did.
+pub fn with_emoji<'a, Message: Clone + 'a>(
+    said: &str,
+    own: &[CustomEmoji],
+    images: &'a ImageStore,
+    set: Set,
+) -> Option<cosmic::Element<'a, Message>> {
+    let pieces = CustomEmoji::pieces(said, own);
+    if !pieces.iter().any(|piece| matches!(piece, Written::Emoji(_))) {
+        return None;
+    }
+    let lettered = |words: String| span(words).font(set.font).color_maybe(set.color);
+    let mut spans: Vec<Span<'a, Infallible>> = Vec::with_capacity(pieces.len());
+    let mut pictures = Vec::new();
+    for piece in pieces {
+        let shown = match piece {
+            Written::Text(words) => lettered(words.to_string()),
+            Written::Emoji(emoji) => match images.get(&emoji.url, ImageShape::Emoji) {
+                ImageState::Ready(picture) => {
+                    pictures.push((spans.len(), picture));
+                    place(set.size)
+                }
+                ImageState::Loading => place(set.size),
+                ImageState::Failed => lettered(emoji.written()),
+            },
+        };
+        spans.push(shown);
+    }
+    // Nothing in it leads anywhere: there is no link to follow.
+    let follow = |never: Infallible| match never {};
+    Some(EmojiText::new(spans, set.size, set.width, set.wrapping, follow, pictures).into())
+}
+
+/// The name `person` goes by, on one line that is cut where it does not
+/// fit, in text of `size` and in `font`: with the emoji of their own it
+/// is written with, if it is written with any.
+pub fn name<'a, Message: Clone + 'a>(
+    profiles: &HashMap<PublicKey, Profile>,
+    images: &'a ImageStore,
+    person: &PublicKey,
+    size: u16,
+    font: Font,
+) -> cosmic::Element<'a, Message> {
+    let set = Set { size, font, color: None, wrapping: Wrapping::None, width: Length::Shrink };
+    profiles.get(person).and_then(|profile| with_emoji(profile.name.as_deref()?, &profile.emoji, images, set)).unwrap_or_else(
+        || {
+            let plain = display_name(profiles, person).into_owned();
+            cosmic::widget::text(plain).size(size).font(font).wrapping(Wrapping::None).into()
+        },
+    )
+}
+
 /// The text as it was last laid out here, to be asked where its letters
 /// are.
 struct Places<Link> {
@@ -89,6 +169,7 @@ pub struct EmojiText<'a, Link, Message> {
     spans: Vec<Span<'a, Link>>,
     size: Pixels,
     width: Length,
+    wrapping: Wrapping,
     /// The text, and after it the picture of each emoji that has come.
     children: Vec<cosmic::Element<'a, Message>>,
     /// Which span keeps the place of each of those pictures.
@@ -100,25 +181,26 @@ where
     Link: Clone + PartialEq + 'static,
     Message: Clone + 'a,
 {
-    /// `spans` as text of `size`, `width` wide, wrapped where it does not
-    /// fit, a click on a link in it saying what `follow` makes of it;
-    /// and `emoji`, each the picture of one and which span keeps its
-    /// place (see [`place`]).
+    /// `spans` as text of `size`, `width` wide, wrapped as `wrapping`
+    /// says where it does not fit, a click on a link in it saying what
+    /// `follow` makes of it; and `emoji`, each the picture of one and
+    /// which span keeps its place (see [`place`]).
     pub fn new(
         spans: Vec<Span<'a, Link>>,
         size: u16,
         width: Length,
+        wrapping: Wrapping,
         follow: impl Fn(Link) -> Message + 'a,
         emoji: impl IntoIterator<Item = (usize, &'a LoadedImage)>,
     ) -> Self {
-        let text = rich_text(spans.clone()).size(size).wrapping(Wrapping::WordOrGlyph).width(width).on_link_click(follow);
+        let text = rich_text(spans.clone()).size(size).wrapping(wrapping).width(width).on_link_click(follow);
         let mut children = vec![text.into()];
         let mut places = Vec::new();
         for (place, picture) in emoji {
             children.push(Picture::new(picture).filling().into());
             places.push(place);
         }
-        Self { spans, size: Pixels(f32::from(size)), width, children, places }
+        Self { spans, size: Pixels(f32::from(size)), width, wrapping, children, places }
     }
 }
 
@@ -168,7 +250,7 @@ where
             align_x: text::Alignment::Default,
             align_y: alignment::Vertical::Top,
             shaping: Shaping::Advanced,
-            wrapping: Wrapping::WordOrGlyph,
+            wrapping: self.wrapping,
             ellipsize: text::Ellipsize::default(),
         };
         let places = state.downcast_mut::<Places<Link>>();
@@ -278,7 +360,7 @@ mod tests {
     use cosmic::iced::core::widget::Tree;
     use cosmic::iced::core::{Rectangle, layout};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    use cosmic::iced::widget::text::{LineHeight, Span};
+    use cosmic::iced::widget::text::{LineHeight, Span, Wrapping};
     use cosmic::iced::widget::{rich_text, span};
     use cosmic::iced::{Color, Length, Pixels, Size, mouse};
     use cosmic::widget::image::Handle;
@@ -300,7 +382,8 @@ mod tests {
     /// it, and where each of those is.
     fn laid_out(spans: Vec<Span<'_, ()>>, emoji: &[(usize, &LoadedImage)]) -> (Size, Vec<Rectangle>) {
         let renderer = crate::views::components::testing::renderer();
-        let mut text: cosmic::Element<'_, ()> = EmojiText::new(spans, SIZE, Length::Fill, |()| (), emoji.iter().copied()).into();
+        let mut text: cosmic::Element<'_, ()> =
+            EmojiText::new(spans, SIZE, Length::Fill, Wrapping::WordOrGlyph, |()| (), emoji.iter().copied()).into();
         let mut tree = Tree::new(&text);
         let node = text.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, Size::new(WIDTH, 2_000.0)));
         (node.size(), node.children().iter().skip(1).map(layout::Node::bounds).collect())
@@ -376,7 +459,8 @@ mod tests {
         // red, and how many are anything but the background.
         let drawn = |emoji: &[(usize, &LoadedImage)]| {
             let spans: Vec<Span<'_, ()>> = vec![place(SIZE)];
-            let text: cosmic::Element<'_, ()> = EmojiText::new(spans, SIZE, Length::Fill, |()| (), emoji.iter().copied()).into();
+            let text: cosmic::Element<'_, ()> =
+                EmojiText::new(spans, SIZE, Length::Fill, Wrapping::WordOrGlyph, |()| (), emoji.iter().copied()).into();
             let mut renderer = crate::views::components::testing::renderer();
             let mut interface = UserInterface::build(text, Size::new(60.0, 30.0), Cache::default(), &mut renderer);
             let style = Style { icon_color: Color::WHITE, text_color: Color::WHITE, scale_factor: 1.0 };
@@ -392,5 +476,48 @@ mod tests {
         let (red, any) = drawn(&[(0, &picture)]);
         assert!((150..=17 * 17).contains(&red), "{red} points of it");
         assert!(any <= red + 70, "{any} points drawn, {red} of them the picture: only its edge is anything else");
+    }
+
+    #[test]
+    fn what_is_no_note_shows_its_emoji_too_and_is_left_alone_if_it_has_none() {
+        use super::{Set, name, with_emoji};
+        use crate::images::{ImageRequest, ImageShape, ImageStore};
+        use crate::nostr::content::CustomEmoji;
+        use crate::nostr::models::Profile;
+        use nostr_sdk::prelude::Keys;
+        use std::collections::HashMap;
+
+        let cat = CustomEmoji { shortcode: "cat".into(), url: "https://example.com/cat.png".into() };
+        let mut images = ImageStore::new(1_000_000).0;
+        let request = ImageRequest { url: cat.url.clone(), shape: ImageShape::Emoji };
+        images.begin(&request);
+        images.finish(request, Ok(red(32, 32)));
+        let set = Set { size: SIZE, font: cosmic::font::bold(), color: None, wrapping: Wrapping::None, width: Length::Shrink };
+        let height = |mut text: cosmic::Element<'_, ()>| {
+            let renderer = crate::views::components::testing::renderer();
+            let mut tree = Tree::new(&text);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(WIDTH, 2_000.0));
+            text.as_widget_mut().layout(&mut tree, &renderer, &limits).size()
+        };
+
+        // None in it, or none of its own: not made here.
+        assert!(with_emoji::<()>("liminal :cat:", &[], &images, set).is_none());
+        assert!(with_emoji::<()>("liminal :dog:", std::slice::from_ref(&cat), &images, set).is_none());
+        // One in it: a line as tall as any, and wider than the words alone.
+        let with = height(with_emoji("liminal :cat:", std::slice::from_ref(&cat), &images, set).unwrap());
+        let words = height(cosmic::widget::text("liminal").size(SIZE).font(cosmic::font::bold()).into());
+        assert_eq!(with.height, words.height);
+        assert!(with.width > words.width + f32::from(SIZE) && with.width < words.width + 2.5 * f32::from(SIZE), "{with:?}");
+
+        // A name is one line however long, with its emoji or as plain
+        // words, whoever it is of.
+        let (them, nobody) = (Keys::generate().public_key(), Keys::generate().public_key());
+        let long = format!("{} :cat:", "a very long name ".repeat(20));
+        let profile = Profile { name: Some(long), emoji: vec![cat], ..Profile::default() };
+        let profiles = HashMap::from([(them, profile)]);
+        for person in [them, nobody] {
+            let line = height(name(&profiles, &images, &person, SIZE, cosmic::font::bold()));
+            assert_eq!(line.height, words.height);
+        }
     }
 }

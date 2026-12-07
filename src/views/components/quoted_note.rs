@@ -28,6 +28,7 @@ use crate::messages::Message;
 use crate::nostr::content::Quote;
 use crate::nostr::models::{Note, display_name};
 use crate::nostr::outbox::Whereabouts;
+use crate::views::components::emoji_text;
 use crate::views::components::note_row::{NOTE_SPACING, Reading, RowContext, RowSizes, line_height, said, said_height};
 use crate::views::components::{CARD_BORDER, avatar, card_style};
 
@@ -62,7 +63,7 @@ pub fn quoted_note<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, 
     let header = widget::Row::new()
         .push(avatar(images, picture, &note.author, &name, QUOTE_AVATAR_SIZE))
         .push(
-            container(text(name).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None))
+            container(emoji_text::name(profiles, images, &note.author, sizes.name(), cosmic::font::bold()))
                 .width(Length::Fill)
                 .clip(true),
         )

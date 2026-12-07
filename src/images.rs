@@ -44,7 +44,10 @@
 //! one shows, and is asked for again another time. One the server says
 //! it has no more is forgotten. A new picture at a new address is
 //! another picture, asked for as soon as the profile that names it is
-//! here. Nothing else is kept on disk: the pictures in notes are large
+//! here. Emoji that notes and people bring with them (NIP-30) are kept
+//! there the same way, with their frames if they move and those are not
+//! too many: they are small too, and the same few come round again and
+//! again. Nothing else is kept on disk: the pictures in notes are large
 //! and few are seen twice.
 //!
 //! A picture that moves (a GIF, an animated WebP or PNG) in a note is
@@ -64,7 +67,7 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     url["An address, and the shape wanted"] --> disk{"An avatar, on disk and fresh?"}
+//!     url["An address, and the shape wanted"] --> disk{"An avatar or an emoji, on disk and fresh?"}
 //!     disk -->|"yes"| keep
 //!     disk -->|"no"| fetch["Fetched: https only, so many bytes at the most"]
 //!     fetch --> decode["Decoded off the main thread, unless it would decode too large"]
@@ -76,7 +79,7 @@
 //!     circle --> size
 //!     strip --> size
 //!     thumb --> size["Made the size it is shown at, in the screen's pixels"]
-//!     size -->|"an avatar is written to disk"| keep["Kept, by address and shape"]
+//!     size -->|"an avatar or an emoji is written to disk"| keep["Kept, by address and shape"]
 //!     keep --> budget{"Over the budget of decoded bytes?"}
 //!     budget -->|"yes"| drop["The ones least recently shown are dropped, until it is met"]
 //!     budget -->|"no"| done["Shown"]
@@ -260,6 +263,17 @@ impl Animation {
     /// How many frames it has.
     pub fn frames(&self) -> usize {
         self.frames.len()
+    }
+
+    /// Its frames in the order they show, each with for how many
+    /// milliseconds it does.
+    fn shown(&self) -> impl Iterator<Item = (&Handle, u64)> {
+        let mut began = 0;
+        self.frames.iter().map(move |(frame, ends)| {
+            let shows = ends.saturating_sub(began);
+            began = *ends;
+            (frame, shows)
+        })
     }
 
     /// The bytes its frames take.
@@ -633,9 +647,16 @@ fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64,
     }
 }
 
-/// What a file that keeps an avatar starts with: what it is, and which
-/// way of writing one this is.
+/// What a file that keeps a picture starts with: what it is, and which
+/// way of writing one this is. One for a picture that does not move, and
+/// one for a picture that does.
 const KEPT_MAGIC: &[u8; 4] = b"AVT1";
+const KEPT_MOVING_MAGIC: &[u8; 4] = b"AVM1";
+
+/// How many bytes the frames of a picture that moves may take, all
+/// together, for it to be kept on disk: an emoji of a few hundred frames
+/// is within that, and what is past it is fetched at every start.
+const KEPT_MOVING_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// How many pixels across the largest avatar a file may keep is: past
 /// what any screen makes one.
@@ -644,47 +665,121 @@ const KEPT_LARGEST_SIDE: u32 = 1024;
 /// What the picture `request` asks for is kept on disk as, for a screen
 /// of `scale` pixels to the point, if such are kept on disk: its address
 /// and how many pixels across it is made at the most, since the same
-/// avatar made for another screen is another file. Only avatars are.
+/// picture made for another screen is another file; and, of an emoji,
+/// that it is one, since the same address as an avatar is another
+/// picture. Only avatars and emoji are.
 fn kept_as(request: &ImageRequest, scale: f32) -> Option<String> {
     let side = (request.shape.widest() * scale).round().max(1.0) as u32;
-    (request.shape == ImageShape::Circle).then(|| format!("{side} {}", request.url))
+    match request.shape {
+        ImageShape::Circle => Some(format!("{side} {}", request.url)),
+        ImageShape::Emoji => Some(format!("emoji {side} {}", request.url)),
+        ImageShape::Original | ImageShape::Strip | ImageShape::Thumbnail => None,
+    }
 }
 
 /// `loaded`, as the file that keeps it: how large the picture is, and
-/// the pixels kept of it as a PNG. `None` of one whose pixels are not at
-/// hand, or that moves.
+/// the pixels kept of it as a PNG. Of one that moves, how long each of
+/// its frames shows as well, and its frames one under the other in the
+/// one PNG. `None` of one whose pixels are not at hand, and of one that
+/// moves in more than [`KEPT_MOVING_MAX_BYTES`] or whose frames are not
+/// all one size.
 fn kept_file(loaded: &LoadedImage) -> Option<Vec<u8>> {
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 
-    let (None, Handle::Rgba { width, height, pixels, .. }) = (&loaded.animation, &loaded.handle) else {
-        return None;
+    let mut file = Vec::new();
+    let (across, down, pixels) = match (&loaded.animation, &loaded.handle) {
+        (None, Handle::Rgba { width, height, pixels, .. }) => {
+            file.extend(KEPT_MAGIC);
+            file.extend(loaded.width.to_le_bytes());
+            file.extend(loaded.height.to_le_bytes());
+            (*width, *height, pixels.to_vec())
+        }
+        (Some(animation), Handle::Rgba { width, height, .. }) => {
+            if animation.bytes() > KEPT_MOVING_MAX_BYTES {
+                return None;
+            }
+            file.extend(KEPT_MOVING_MAGIC);
+            file.extend(loaded.width.to_le_bytes());
+            file.extend(loaded.height.to_le_bytes());
+            file.extend(u32::try_from(animation.frames()).ok()?.to_le_bytes());
+            let mut sheet = Vec::with_capacity(animation.bytes());
+            for (frame, shows) in animation.shown() {
+                let Handle::Rgba { width: frame_width, height: frame_height, pixels, .. } = frame else {
+                    return None;
+                };
+                if (frame_width, frame_height) != (width, height) {
+                    return None;
+                }
+                file.extend(u32::try_from(shows).unwrap_or(u32::MAX).to_le_bytes());
+                sheet.extend_from_slice(pixels);
+            }
+            (*width, height.checked_mul(u32::try_from(animation.frames()).ok()?)?, sheet)
+        }
+        _ => return None,
     };
-    let pixels = image::RgbaImage::from_raw(*width, *height, pixels.to_vec())?;
-    let mut file = KEPT_MAGIC.to_vec();
-    file.extend(loaded.width.to_le_bytes());
-    file.extend(loaded.height.to_le_bytes());
+    let pixels = image::RgbaImage::from_raw(across, down, pixels)?;
     let encoder = PngEncoder::new_with_quality(&mut file, CompressionType::Default, FilterType::Adaptive);
     image::DynamicImage::ImageRgba8(pixels).write_with_encoder(encoder).ok()?;
     Some(file)
+}
+
+/// The pixels of the PNG `png`, which is no wider than a kept picture
+/// may be and takes no more than `max_bytes` decoded.
+fn kept_pixels(png: &[u8], max_bytes: u64) -> Option<image::RgbaImage> {
+    let mut reader = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(KEPT_LARGEST_SIDE);
+    limits.max_alloc = Some(max_bytes);
+    reader.limits(limits);
+    Some(reader.decode().ok()?.into_rgba8())
 }
 
 /// The picture the file `file` keeps (see [`kept_file`]). `None` of
 /// anything else: a file is what whoever can write there made it, and
 /// one that is not what is written here was not there.
 fn from_kept_file(file: &[u8]) -> Option<LoadedImage> {
-    let rest = file.strip_prefix(KEPT_MAGIC)?;
+    let (magic, rest) = file.split_first_chunk::<4>()?;
     let (width, rest) = rest.split_first_chunk::<4>()?;
-    let (height, png) = rest.split_first_chunk::<4>()?;
-    let mut reader = image::ImageReader::with_format(Cursor::new(png), image::ImageFormat::Png);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(KEPT_LARGEST_SIDE);
-    limits.max_image_height = Some(KEPT_LARGEST_SIDE);
-    limits.max_alloc = Some(u64::from(KEPT_LARGEST_SIDE) * u64::from(KEPT_LARGEST_SIDE) * 4);
-    reader.limits(limits);
-    let pixels = reader.decode().ok()?.into_rgba8();
-    let (across, down) = pixels.dimensions();
-    let (width, height) = (u32::from_le_bytes(*width), u32::from_le_bytes(*height));
-    Some(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width.max(1), height.max(1)))
+    let (height, rest) = rest.split_first_chunk::<4>()?;
+    let (width, height) = (u32::from_le_bytes(*width).max(1), u32::from_le_bytes(*height).max(1));
+    if magic == KEPT_MAGIC {
+        let pixels = kept_pixels(rest, u64::from(KEPT_LARGEST_SIDE) * u64::from(KEPT_LARGEST_SIDE) * 4)?;
+        if pixels.height() > KEPT_LARGEST_SIDE {
+            return None;
+        }
+        let (across, down) = pixels.dimensions();
+        return Some(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width, height));
+    }
+    if magic != KEPT_MOVING_MAGIC {
+        return None;
+    }
+    // How many frames, how long each shows, and all of them one under
+    // the other.
+    let (count, mut rest) = rest.split_first_chunk::<4>()?;
+    let count = u32::from_le_bytes(*count);
+    if !(2..=MAX_FRAMES_READ as u32).contains(&count) {
+        return None;
+    }
+    let mut shows = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let (frame, after) = rest.split_first_chunk::<4>()?;
+        shows.push(u64::from(u32::from_le_bytes(*frame)));
+        rest = after;
+    }
+    let sheet = kept_pixels(rest, KEPT_MOVING_MAX_BYTES as u64 + 1024)?;
+    let (across, all) = sheet.dimensions();
+    let down = all / count;
+    if down == 0 || down > KEPT_LARGEST_SIDE || down * count != all {
+        return None;
+    }
+    let frame_bytes = across as usize * down as usize * 4;
+    let frames = sheet
+        .as_raw()
+        .chunks_exact(frame_bytes)
+        .zip(shows)
+        .map(|(pixels, shows)| (Handle::from_rgba(across, down, pixels.to_vec()), shows))
+        .collect();
+    LoadedImage::moving(frames, width, height)
 }
 
 /// What is shown of a picture that was kept on disk but is stale, `stale`,
@@ -1465,18 +1560,28 @@ mod tests {
         let huge = [&file[..12], &png(KEPT_LARGEST_SIDE + 1, 2)[..]].concat();
         assert!(from_kept_file(&huge).is_none());
 
-        // One that moves is not kept this way.
+        // One that moves is kept another way, and a file says which it
+        // is: the one read as the other is not there.
         let moving =
             animated(&gif(4, &[([255, 0, 0], 100), ([0, 255, 0], 100)]), ImageShape::Original, 1.0, MAX_DECODED_BYTES, 1_000_000)
                 .unwrap();
-        assert!(kept_file(&moving).is_none());
+        let mut as_still = kept_file(&moving).unwrap();
+        assert!(from_kept_file(&as_still).is_some_and(|read| read.animation.is_some()));
+        as_still[..4].copy_from_slice(super::KEPT_MAGIC);
+        assert!(from_kept_file(&as_still).is_none());
+        // And a still one taller than any is kept is not there either.
+        let tall = [&file[..12], &png(2, KEPT_LARGEST_SIDE + 1)[..]].concat();
+        assert!(from_kept_file(&tall).is_none());
     }
 
     #[test]
-    fn only_avatars_are_kept_on_disk_and_one_made_for_another_screen_is_another_file() {
+    fn only_avatars_and_emoji_are_kept_on_disk_and_one_made_for_another_screen_is_another_file() {
         let asked = |shape: ImageShape| ImageRequest { url: "https://example.com/a.jpg".to_string(), shape };
         assert_eq!(kept_as(&asked(ImageShape::Circle), 1.0).as_deref(), Some("64 https://example.com/a.jpg"));
         assert_eq!(kept_as(&asked(ImageShape::Circle), 2.0).as_deref(), Some("128 https://example.com/a.jpg"));
+        // An emoji at the address of an avatar is another picture.
+        assert_eq!(kept_as(&asked(ImageShape::Emoji), 1.0).as_deref(), Some("emoji 32 https://example.com/a.jpg"));
+        assert_eq!(kept_as(&asked(ImageShape::Emoji), 2.0).as_deref(), Some("emoji 64 https://example.com/a.jpg"));
         for other in [ImageShape::Original, ImageShape::Strip, ImageShape::Thumbnail] {
             assert_eq!(kept_as(&asked(other), 1.0), None);
         }
@@ -1588,8 +1693,45 @@ mod tests {
         assert_eq!((*width, *height), (side, side));
         // As any other shape it does not.
         assert!(decode(&gif(200, &frames), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap().animation.is_none());
-        // And it is not kept on disk.
-        let asked = ImageRequest { url: "https://example.com/a.gif".into(), shape: ImageShape::Emoji };
-        assert_eq!(kept_as(&asked, 1.0), None);
+    }
+
+    #[test]
+    fn an_emoji_is_read_back_from_its_file_as_it_was_shown_with_its_frames_if_it_moves() {
+        let pixels = |handle: &Handle| match handle {
+            Handle::Rgba { pixels, .. } => pixels.to_vec(),
+            _ => panic!("pixels are what is kept"),
+        };
+        // One that does not move, wider than tall.
+        let still = decode(&png(300, 100), ImageShape::Emoji, MAX_DECODED_BYTES, 2.0).unwrap();
+        let read = from_kept_file(&kept_file(&still).unwrap()).unwrap();
+        assert!(read.animation.is_none());
+        assert_eq!(((read.width, read.height), kept(&read)), ((300, 100), kept(&still)));
+        assert_eq!(pixels(&read.handle), pixels(&still.handle));
+
+        // One that moves: every frame, for as long as it showed.
+        let frames = [([255, 0, 0], 100), ([0, 255, 0], 250), ([0, 0, 255], 40)];
+        let moving = decode(&gif(200, &frames), ImageShape::Emoji, MAX_DECODED_BYTES, 1.0).unwrap();
+        let file = kept_file(&moving).unwrap();
+        let read = from_kept_file(&file).unwrap();
+        assert_eq!((read.width, read.height), (200, 200));
+        let (was, is) = (moving.animation.as_ref().unwrap(), read.animation.as_ref().unwrap());
+        assert_eq!(is.frames(), 3);
+        let shown =
+            |animation: &super::Animation| animation.shown().map(|(frame, shows)| (pixels(frame), shows)).collect::<Vec<_>>();
+        assert_eq!(shown(is), shown(was));
+        assert_eq!(shown(is).iter().map(|(_, shows)| *shows).collect::<Vec<_>>(), [100, 250, 40]);
+        assert_eq!(pixels(&read.handle), pixels(&moving.handle), "what shows before it moves is its first frame");
+
+        // A file that is not what was written is not there: cut short,
+        // saying more frames than it has, or fewer than move.
+        assert!(from_kept_file(&file[..file.len() / 2]).is_none());
+        for count in [0u32, 1, 4, 5_000] {
+            let mut wrong = file.clone();
+            wrong[12..16].copy_from_slice(&count.to_le_bytes());
+            assert!(from_kept_file(&wrong).is_none(), "{count} frames");
+        }
+        // And one that moves in more than is kept is not written.
+        let many: Vec<(Handle, u64)> = (0..5).map(|_| (Handle::from_rgba(1024, 1024, vec![0; 1024 * 1024 * 4]), 100)).collect();
+        assert!(kept_file(&LoadedImage::moving(many, 1024, 1024).unwrap()).is_none());
     }
 }

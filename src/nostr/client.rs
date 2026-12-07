@@ -544,7 +544,7 @@ fn newest_profiles(events: impl IntoIterator<Item = Event>) -> Vec<(PublicKey, P
             }
         }
     }
-    newest.into_iter().map(|(author, event)| (author, Profile::from_content(&event.content))).collect()
+    newest.into_iter().map(|(author, event)| (author, Profile::of(&event))).collect()
 }
 
 /// The Nostr client: a relay pool over a local event store. Cheap to clone;

@@ -700,7 +700,10 @@ fn lines<'a>(
     });
     // Text with none in it is text and nothing else.
     match emoji.next() {
-        Some(first) => EmojiText::new(spans, size, width, NoteLink::follow, std::iter::once(first).chain(emoji)).into(),
+        Some(first) => {
+            EmojiText::new(spans, size, width, Wrapping::WordOrGlyph, NoteLink::follow, std::iter::once(first).chain(emoji))
+                .into()
+        }
         None => rich_text(spans).size(size).wrapping(Wrapping::WordOrGlyph).width(width).on_link_click(NoteLink::follow).into(),
     }
 }
@@ -1008,7 +1011,7 @@ fn who_menu<'a>(menu: &'a WhoMenu, context: &RowContext<'a>) -> Element<'a, Mess
             let mut lines = people.iter().take(WHO_SHOWN).fold(widget::Column::new(), |lines, doer| {
                 let (name, picture) = match &doer.who {
                     Some(who) => (
-                        display_name(context.profiles, who),
+                        emoji_text::name(context.profiles, context.images, who, 13, cosmic::font::default()),
                         Some(avatar(
                             context.images,
                             context.profiles.get(who).and_then(|profile| profile.picture.as_deref()),
@@ -1017,14 +1020,11 @@ fn who_menu<'a>(menu: &'a WhoMenu, context: &RowContext<'a>) -> Element<'a, Mess
                             WHO_AVATAR_SIZE,
                         )),
                     ),
-                    None => (fl!("who-unsaid").into(), None),
+                    None => (text(fl!("who-unsaid")).size(13).wrapping(Wrapping::None).into(), None),
                 };
                 let picture = picture.unwrap_or_else(|| widget::Space::new().width(Length::Fixed(WHO_AVATAR_SIZE)).into());
-                let mut line = vec![
-                    picture,
-                    widget::Space::new().width(8).into(),
-                    container(text(name).size(13).wrapping(Wrapping::None)).width(Length::Fill).clip(true).into(),
-                ];
+                let mut line =
+                    vec![picture, widget::Space::new().width(8).into(), container(name).width(Length::Fill).clip(true).into()];
                 line.extend(who_did(&doer.did, context));
                 let line = menu_button(line).height(Length::Fixed(WHO_ROW_HEIGHT)).padding([2, 8]);
                 lines.push(line.on_press_maybe(doer.who.map(Message::OpenProfile)))
@@ -1524,7 +1524,7 @@ fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
     // it is what is cut first when the two don't fit.
     let via = note.client.as_ref().map(|client| via(note, client, context));
     let who = widget::Row::new()
-        .push(opening_profile(text(name).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None), note.author))
+        .push(opening_profile(emoji_text::name(profiles, images, &note.author, sizes.name(), cosmic::font::bold()), note.author))
         .push_maybe(via)
         .spacing(NOTE_AVATAR_GAP)
         .align_y(Alignment::Center);

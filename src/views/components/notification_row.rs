@@ -27,11 +27,12 @@ use crate::fl;
 use crate::helpers::relative_time;
 use crate::images::ImageStore;
 use crate::messages::Message;
+use crate::nostr::content::CustomEmoji;
 use crate::nostr::engagement::Reaction;
 use crate::nostr::models::display_name;
 use crate::nostr::notifications::{Notification, What};
 use crate::nostr::outbox::Whereabouts;
-use crate::views::components::emoji_text;
+use crate::views::components::emoji_text::{self, Set};
 use crate::views::components::note_row::{
     NOTE_ACTION_DIM, NOTE_AVATAR_GAP, NOTE_AVATAR_SIZE, NOTE_DIVIDER_HEIGHT, NOTE_PADDING_TOP, RowContext, RowSizes,
     estimated_note_height, line_height, note_row, opening_profile, opening_thread,
@@ -142,12 +143,29 @@ fn deed(what: &What) -> String {
 /// and as tall as a line whatever it says.
 fn one_line<'a>(said: impl Into<String>, size: u16, color: Color) -> Element<'a, Message> {
     let said = text(said.into()).size(size).wrapping(Wrapping::None).shaping(Shaping::Advanced);
-    container(said.class(cosmic::theme::Text::Color(color)))
-        .width(Length::Fill)
-        .height(Length::Fixed(line_height(size)))
-        .align_y(Alignment::Center)
-        .clip(true)
-        .into()
+    in_one_line(said.class(cosmic::theme::Text::Color(color)).into(), size)
+}
+
+/// As [`one_line`], of what a note says, with the emoji of the note's
+/// `own` that it names each as its picture.
+fn one_line_of_a_note<'a>(
+    said: &str,
+    own: &[CustomEmoji],
+    images: &'a ImageStore,
+    size: u16,
+    color: Color,
+) -> Element<'a, Message> {
+    let set = Set { size, font: cosmic::font::default(), color: Some(color), wrapping: Wrapping::None, width: Length::Shrink };
+    match emoji_text::with_emoji(said, own, images, set) {
+        Some(with) => in_one_line(with, size),
+        None => one_line(said, size, color),
+    }
+}
+
+/// `said`, which is one line of text of `size`, in the room one line
+/// has: cut where that ends, and as tall as a line.
+fn in_one_line<'a>(said: Element<'a, Message>, size: u16) -> Element<'a, Message> {
+    container(said).width(Length::Fill).height(Length::Fixed(line_height(size))).align_y(Alignment::Center).clip(true).into()
 }
 
 /// What was done, as the picture a short row starts with: the emoji
@@ -184,7 +202,7 @@ fn short_row<'a>(notification: &'a Notification, context: &RowContext<'a>) -> El
     // Their name, as wide as it is; what they did, in what room is left;
     // and when, which is never cut.
     let who = opening_profile(
-        text(name.into_owned()).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None),
+        emoji_text::name(profiles, images, &notification.who, sizes.name(), cosmic::font::bold()),
         notification.who,
     );
     let head = widget::Row::new()
@@ -199,7 +217,7 @@ fn short_row<'a>(notification: &'a Notification, context: &RowContext<'a>) -> El
     let lines = widget::Column::new()
         .push(head)
         .push_maybe(comment.map(|comment| one_line(comment, sizes.text(), text_color)))
-        .push_maybe(preview.map(|preview| one_line(preview, sizes.time(), dim)))
+        .push_maybe(preview.map(|preview| one_line_of_a_note(preview, &notification.emoji, images, sizes.time(), dim)))
         .spacing(LINE_GAP)
         .width(Length::Fill);
 
@@ -271,7 +289,7 @@ mod tests {
     use super::{Showing, estimated_notification_height, notification_row, reason_height, short_height};
     use crate::images::ImageStore;
     use crate::messages::Message;
-    use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
+    use crate::nostr::content::{self, CustomEmoji, FEED_NOTE_MAX_CHARS};
     use crate::nostr::engagement::Reaction;
     use crate::nostr::models::Note;
     use crate::nostr::notifications::{Notification, What};
@@ -299,6 +317,7 @@ mod tests {
             note: None,
             about: Some(EventId::from_byte_array([2; 32])),
             preview: preview.map(String::from),
+            emoji: Vec::new(),
         }
     }
 
@@ -371,6 +390,19 @@ mod tests {
                 told(What::Repost, None),
                 told(What::Reaction(Reaction::Like), Some("a note")),
                 told(What::Reaction(Reaction::Emoji("🤙".into())), Some(long)),
+                // A note that names an emoji of its own, and a reaction
+                // that is one: their pictures stand in a line's room.
+                Notification {
+                    emoji: vec![CustomEmoji { shortcode: "cat".into(), url: "https://example.com/cat.png".into() }],
+                    ..told(What::Reaction(Reaction::Like), Some("a note :cat: with an emoji of its own :cat:"))
+                },
+                told(
+                    What::Reaction(Reaction::Custom(CustomEmoji {
+                        shortcode: "cat".into(),
+                        url: "https://example.com/cat.png".into(),
+                    })),
+                    Some("a note"),
+                ),
                 told(zap(""), Some(long)),
                 told(zap(long), None),
                 told(zap(long), Some(long)),

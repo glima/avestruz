@@ -18,6 +18,7 @@ use crate::nostr::models::{Note, display_name, short_npub};
 use crate::nostr::relay_lists::NIP_SEARCH;
 use crate::nostr::search::SearchFor;
 use crate::state::{AppModel, RelayOlder, SearchPage, SearchProgress};
+use crate::views::components::emoji_text::{self, Set};
 use crate::views::components::note_row::relay_name;
 use crate::views::components::{
     VirtualList, avatar, estimated_note_height, list_scroller, marking, note_row, opening_thread, status_line,
@@ -91,13 +92,20 @@ impl AppModel {
         let followed = self.follows.as_ref().is_some_and(|follows| follows.contains(person));
         let key = if followed { format!("{} · {}", short_npub(person), fl!("search-following")) } else { short_npub(person) };
         let mut who = widget::Column::new()
-            .push(container(text(name.into_owned()).size(13).font(cosmic::font::bold()).wrapping(Wrapping::None)).clip(true))
+            .push(container(emoji_text::name(&self.profiles, &self.images, person, 13, cosmic::font::bold())).clip(true))
             .push(line(key, 11))
             .spacing(2)
             .width(Length::Fill);
         if let Some(about) = profile.and_then(|profile| profile.about.as_deref()) {
             let first_line = about.lines().next().unwrap_or_default();
-            who = who.push(line(truncate_chars(first_line, PERSON_ABOUT_CHARS).into_owned(), 11));
+            let first_line = truncate_chars(first_line, PERSON_ABOUT_CHARS);
+            let set =
+                Set { size: 11, font: cosmic::font::default(), color: None, wrapping: Wrapping::None, width: Length::Shrink };
+            let own = profile.map_or(&[][..], |profile| profile.emoji.as_slice());
+            who = who.push(match emoji_text::with_emoji(&first_line, own, &self.images, set) {
+                Some(with) => container(with).clip(true),
+                None => line(first_line.into_owned(), 11),
+            });
         }
         let mut row = widget::Row::new().push(picture).push(who).spacing(8).align_y(Alignment::Center).padding([6, 0]);
         // Followed, or not any more, from here: one at a time, and once

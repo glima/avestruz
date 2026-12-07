@@ -428,7 +428,7 @@
 //!         keyring[("Keyring: nsec or bunker address, client keys")]
 //!         events[("Event store: every event a relay sent, and drafts")]
 //!         draft[("draft.txt: one draft, when all else failed")]
-//!         avatars[("Cache: avatars, as they are shown")]
+//!         avatars[("Cache: avatars and emoji, as they are shown")]
 //!     end
 //!     subgraph memory["In memory, for as long as the applet runs"]
 //!         model["The model"]
