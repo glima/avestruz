@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Profile message handlers for Avestruz.
+//! Opening someone's profile, and following them.
 //!
 //! A profile is a page: who someone is and what they say of themselves,
 //! and under that their notes, newest first. It opens with whatever is

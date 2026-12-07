@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Sign-in view for Avestruz.
+//! Signing in: where a key, or the address of a remote signer, is given.
 //!
 //! One field takes an `nsec`, an `npub` or a `bunker://` address. It hides
 //! what is typed, because what is typed may be a secret.

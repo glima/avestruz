@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Reusable UI components for Avestruz.
+//! What the views share: the virtual list, the note row, the cards under a
+//! note.
 //!
 //! Most of what is on screen is a list of notes, and a note's row is
 //! most of these put together:
@@ -23,29 +24,6 @@
 //!         end
 //!     end
 //! ```
-//!
-//! | Module | What it is |
-//! |---|---|
-//! | [`avatar`](mod@avatar) | Someone's picture, round, or what stands in for it |
-//! | [`card`](mod@card) | How something shown inside a note is set apart from it |
-//! | [`chip`](mod@chip) | A small choice button |
-//! | [`constants`](mod@constants) | Sizes shared between views, and the scroller they share |
-//! | [`folded_reply`](mod@folded_reply) | An answer from outside the account's network, folded: one line, to be clicked open |
-//! | [`icons`](mod@icons) | The app icon, embedded |
-//! | [`link_preview`](mod@link_preview) | What a web page a note links to says of itself, as a card |
-//! | [`mark_bar`](mod@mark_bar) | The mark of the row the keyboard is at: a bar beside it |
-//! | [`media_placeholder`](mod@media_placeholder) | The space a picture will take, held while it loads |
-//! | [`menu`](mod@menu) | A small menu that opens under what was pressed |
-//! | [`note_row`](mod@note_row) | One note as a row of a list |
-//! | [`notification_row`](mod@notification_row) | One thing the account is told of, as a row of a list |
-//! | [`picture`](mod@picture) | A picture in a note, drawn pixel for pixel where it can be |
-//! | [`qr_code`](mod@qr_code) | A QR code, as a picture |
-//! | [`reaction_menu`](mod@reaction_menu) | What a note can be reacted to with: the emoji used most, and all there are |
-//! | [`quoted_note`](mod@quoted_note) | A note another note quotes, as a card under it |
-//! | [`scroll_position`](mod@scroll_position) | The scroller the views' lists are in, and how far it is scrolled |
-//! | [`status_line`](mod@status_line) | A line of small centred text |
-//! | [`video_box`](mod@video_box) | A video a note links to, where it plays, and the bar it is played by |
-//! | [`virtual_list`](mod@virtual_list) | A virtual list of rows of any height: what the feed, threads and profiles scroll in |
 
 pub mod article;
 pub mod avatar;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Navigation message handlers for Avestruz.
+//! The popup, which view it shows, the pages opened over the feed, and
+//! showing a long note in full where it is.
 //!
 //! This module handles the popup's lifecycle, how tall it may be, and
 //! which view it shows.

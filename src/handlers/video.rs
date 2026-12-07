@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Video message handlers for Avestruz.
+//! Playing a video a note links to, and finding what there is to play of a
+//! YouTube one.
 //!
 //! Most of what a video is told is told to the model at once (see
 //! [`crate::video`]). The one thing that takes time is a YouTube video:

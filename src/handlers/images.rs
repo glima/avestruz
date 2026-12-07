@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Image message handlers for Avestruz.
+//! Fetching the pictures views ask for, and copying one.
 //!
 //! A view that needs a picture asks the [`ImageStore`](crate::images::ImageStore),
 //! which sends the address here as a `LoadImage`. This is where it is decided

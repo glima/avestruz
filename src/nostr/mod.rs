@@ -50,36 +50,6 @@
 //!     client --> private
 //! ```
 //!
-//! | Module | What it is |
-//! |---|---|
-//! | [`account`] | Parsing an `nsec`, an `npub` or a bunker address, keeping what is secret in the keyring, signing, encrypting |
-//! | [`beside_store`] | Small files kept in the event store's directory, for what is no event |
-//! | [`blossom`] | The account's media servers, and sending a file to them for a note to link to |
-//! | [`bookmarks`] | The account's bookmark list, and what it keeps to itself |
-//! | [`client`] | The relay pools and the LMDB event store behind them |
-//! | [`compose`] | What someone wrote, made into an event ready to be signed |
-//! | [`contacts`] | A contact list, changed by one person |
-//! | [`coverage`] | Which stretches of a list the store has all of, and need not be asked of the relays again |
-//! | [`content`] | A note's text taken apart: links, mentions, hashtags, pictures, quotes |
-//! | [`engagement`] | What others made of a note: replies, reposts, likes and zaps |
-//! | [`feed`] | The notes of a feed, newest first, and the ones that wait beside it |
-//! | [`kept_drafts`] | Drafts as events, as the relay Avestruz runs itself keeps them |
-//! | [`markdown`] | What a note marks as bold, slanted, struck out, code, a heading, quoted or a labelled link |
-//! | [`models`] | Notes and profiles, as the views need them |
-//! | [`nip05`] | Names at a domain, and whether the domain agrees |
-//! | [`notifications`] | What others did that concerns the account: replies, mentions, reactions, reposts and zaps |
-//! | [`outbox`] | People's relay lists, and which of the relays they name to ask |
-//! | [`private_relay`] | The relay Avestruz runs itself, and the way to it |
-//! | [`relay_info`] | What a relay says of itself |
-//! | [`relay_lists`] | The relays an account says are its own, by what they are for |
-//! | [`search`] | Searching for people and notes, and what is typed that is no search |
-//! | [`share`] | A link to a note that anyone can open |
-//! | [`sightings`] | Which relays each note was seen on |
-//! | [`sweep`] | What the event store lets go of, and what it keeps however old |
-//! | [`thread`] | A conversation: a note, what it answers, and what answers it |
-//! | [`trust`] | Who is in the account's network, as its provider of trust scores says |
-//! | [`zap`] | Asking someone's Lightning address for an invoice that zaps a note |
-//!
 //! Which NIP and which kind each of these speaks is in
 //! [`crate::guide::protocol`], and what is decided about relays in
 //! [`crate::guide::relays`].

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Authentication message handlers for Avestruz.
+//! Signing in with a key, signing out, and restoring the account at startup.
 //!
 //! Signing in with a key is offline: it is read from the sign-in field, and
 //! a secret key is handed to the system keyring. Signing in with a bunker

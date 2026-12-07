@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Link preview message handlers for Avestruz.
+//! Asking the web pages notes link to what they say of themselves.
 //!
 //! A row whose note links to a web page asks the
 //! [`PreviewStore`](crate::previews::PreviewStore) what the page says of

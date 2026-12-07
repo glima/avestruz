@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Zap message handlers for Avestruz.
+//! Zapping a note: asking for the invoice, and waiting for its receipt.
 //!
 //! Zapping a note opens a view of its own: how much, and a word to go with
 //! it. The author's Lightning address is then asked for an invoice, which

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Settings message handlers for Avestruz.
+//! Changing settings, and taking changes made elsewhere.
 //!
 //! A setting changed here is written to COSMIC's config store and applied
 //! at once. One changed elsewhere (another instance, a hand in the config

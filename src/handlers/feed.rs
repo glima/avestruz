@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Feed message handlers for Avestruz.
+//! Loading the feed and other lists of notes, paging into the past, and
+//! authors' profiles.
 //!
 //! The feed is the notes of the people the account follows. A profile has a
 //! list of its own, the notes of one person, and both are kept and filled

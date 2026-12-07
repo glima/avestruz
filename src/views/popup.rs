@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Popup window view for Avestruz.
+//! The popup: the view on show, under an error banner when something went
+//! wrong.
 //!
 //! This module renders the popup window: the view [`ViewState`] names, under
 //! an error banner when something went wrong.

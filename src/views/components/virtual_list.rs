@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! A virtual list whose rows are as tall as their content.
+//! A virtual list whose rows are as tall as their content: what the
+//! feed, threads and profiles scroll in.
 //!
 //! A feed is long, grows at both ends, and no two notes are the same height.
 //! iced's virtual [`List`](cosmic::iced::widget::list::List) only renders the

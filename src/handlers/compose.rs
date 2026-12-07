@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Composer message handlers for Avestruz.
+//! Writing a note, a reply or a quote, keeping drafts, and publishing.
 //!
 //! A note, a reply or a quote is written in a view of its own. What is
 //! written belongs to what it is written to: leaving the composer keeps the

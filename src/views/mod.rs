@@ -32,24 +32,6 @@
 //!     notifications --> rows
 //! ```
 //!
-//! | Module | What it draws |
-//! |---|---|
-//! | [`popup`] | The popup: the view on show, under an error banner when something went wrong |
-//! | [`login`] | Signing in |
-//! | [`feed`] | The feed, in a scroller |
-//! | [`bookmarks`] | The notes the account has bookmarked |
-//! | [`notifications`] | What others did that concerns the account |
-//! | [`compose`] | The composer: a note, a reply or a quote being written |
-//! | [`thread`] | A note's thread: the conversation it is part of |
-//! | [`profile`] | Someone's profile: who they are, and their notes |
-//! | [`relays`] | The account's relays, by what they are for |
-//! | [`media`] | The account's media servers, where what it attaches to notes is kept |
-//! | [`search`] | A search: what is typed, and the people and notes found |
-//! | [`settings`] | The settings: the account, signing out, text size, how long notes are kept, logging |
-//! | [`keys`] | What the keys do |
-//! | [`zap`] | Zapping a note: how much, and the invoice to pay |
-//! | [`components`] | What the views share: the virtual list, the note row, the cards under a note |
-//!
 //! Why nothing that matters is kept in a widget is in
 //! [`crate::guide::architecture`], and what keeps a list from moving
 //! under its reader in [`crate::guide::decisions`].

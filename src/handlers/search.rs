@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! Searching for people and notes.
+//! Searching for people and notes, and opening what is typed by its
+//! address.
 //!
 //! A search page is a page like a thread or a profile: what was typed and
 //! what was found stay with it while the popup is closed, and while a

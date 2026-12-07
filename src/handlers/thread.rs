@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Thread message handlers for Avestruz.
+//! Opening a note's thread, and gathering its conversation.
 //!
 //! A thread opens for one note: from a row of a feed, from a row of another
 //! thread, or from a reference to the note in what another says. It shows at
