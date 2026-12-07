@@ -61,7 +61,7 @@ pub use constants::{
 pub use folded_reply::{folded_reply, folded_reply_height};
 pub use icons::{
     app_icon, bell_icon, bookmark_icon, fold_icon, like_icon, link_icon, relays_icon, reply_icon, repost_icon, shield_icon,
-    zap_icon,
+    skip_icon, zap_icon,
 };
 pub use link_preview::{link_preview, link_preview_height};
 pub use mark_bar::Marked;

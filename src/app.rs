@@ -745,6 +745,10 @@ impl AppModel {
                 self.videos.seek();
                 Task::none()
             }
+            Message::VideoSkip { on } => {
+                self.videos.skip(on);
+                Task::none()
+            }
             Message::VideoTick => {
                 self.videos.tick();
                 Task::none()

@@ -548,6 +548,8 @@ pub enum Message {
     VideoSeeking(f64),
     /// It was let go there
     VideoSeek,
+    /// The video that plays goes a few seconds on from where it is, or as far back
+    VideoSkip { on: bool },
     /// Time to look at the video that plays: for a new picture, how far in it is, whether it ended
     VideoTick,
 

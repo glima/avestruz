@@ -1027,12 +1027,15 @@
 //! is one (the media type in its NIP-92 `imeta` tag). Nothing of a video is
 //! fetched until it is pressed: until then there is a play button, over the
 //! picture the note gives for it if it gives one. Then it plays with its
-//! sound, and under it are play and pause, how far in it is and of how
-//! long, a slider to go elsewhere in it, its sound, and the link itself, to
-//! open in the browser. The sound is one button: pressed, it mutes and
-//! unmutes; pointed at, it shows a slider beside it that sets how loud the
-//! video is, on the scale a mixer shows; and its picture says how loud that
-//! is. Moving the slider up unmutes. Both show the sound as the system has
+//! sound, and under it are play and pause, ten seconds back and thirty
+//! on, how far in it is and of how long, a slider to go elsewhere in it,
+//! its sound, and the link itself, to open in the browser. Back and on
+//! stop at its start and at its end, and leave it playing or held as it
+//! was; one that is live, which has no length, has neither. The sound is
+//! one button: pressed, it mutes and unmutes; pointed at, it shows a
+//! slider beside it that sets how loud the video is, on the scale a mixer
+//! shows; and its picture says how loud that is. Moving the slider up
+//! unmutes. Both show the sound as the system has
 //! it: where the system remembers how an app's sound was left (PipeWire,
 //! PulseAudio), a video starts as the last one ended, as loud and as muted,
 //! and what a mixer does to it shows there too. Beside the sound is how

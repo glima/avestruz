@@ -44,9 +44,13 @@ use crate::fl;
 use crate::helpers::truncate_chars;
 use crate::images::{ImageShape, ImageState};
 use crate::messages::Message;
-use crate::video::{Loudness, Playback, Speed, box_size, clock};
+use crate::video::{Loudness, Playback, SKIP_BACK_SECONDS, SKIP_ON_SECONDS, Speed, box_size, clock};
 use crate::views::components::note_row::RowContext;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, card_style, choice_menu};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, card_style, choice_menu, skip_icon};
+
+/// How large the arrows that go back and on in a video are drawn: with
+/// the room a button has round its icon, still within the bar.
+const SKIP_ICON_SIZE: u16 = 20;
 
 /// How tall the bar under a video is, and the room at its ends and
 /// between what is on it.
@@ -297,6 +301,22 @@ fn bar_button<'a>(name: &'static str, tooltip: String, on_press: Message) -> Ele
     button::icon(icon::from_name(name)).extra_small().tooltip(tooltip).on_press(on_press).into()
 }
 
+/// The button of the bar that goes some seconds on in what plays, if
+/// `on`, or some back: an arrow going round, with how many seconds that
+/// is in it and said to whoever points at it.
+fn skip_button<'a>(on: bool) -> Element<'a, Message> {
+    let (on_by, back_by) = (SKIP_ON_SECONDS as u32, SKIP_BACK_SECONDS as u32);
+    let tooltip = if on { fl!("video-forward", seconds = on_by) } else { fl!("video-back", seconds = back_by) };
+    // A little larger than the other buttons of the bar: there is a
+    // number to read in it.
+    button::icon(skip_icon(on))
+        .extra_small()
+        .icon_size(SKIP_ICON_SIZE)
+        .tooltip(tooltip)
+        .on_press(Message::VideoSkip { on })
+        .into()
+}
+
 /// The sound of a video that was played: a button that turns it off and
 /// on, with a picture of how loud it is; and before it, while the pointer
 /// is over either or the slider is being dragged, a slider that sets how
@@ -357,9 +377,10 @@ fn speed<'a>(context: &RowContext<'a>) -> Element<'a, Message> {
 }
 
 /// The bar under a video: play or pause; then, of a video that was
-/// played, how far in it is, a slider to go elsewhere in it once it is
-/// known how long it is, its sound, and, with the slider, how fast it
-/// plays: a live one has no length, so neither; of one that
+/// played, some seconds back and more on, how far in it is, a slider
+/// to go elsewhere in it, its sound, and how fast it plays; all but the
+/// time and the sound only once it is known how long it is: a live one
+/// has no length, and nowhere else to be; of one that
 /// wasn't, the link it came as. At the end, opening that link in the browser.
 ///
 /// The bar of sound alone (`sound_alone`) is all there is of it: that it is on its
@@ -383,6 +404,10 @@ fn bar<'a>(
     let small = context.sizes.time();
     match playback.filter(|playback| playback.error.is_none()) {
         Some(playback) => {
+            // Some seconds back, and more on: of one that has a length.
+            if playback.duration.is_some() {
+                bar = bar.push(skip_button(false)).push(skip_button(true));
+            }
             let at = playback.seeking.unwrap_or(playback.position);
             let time = match playback.duration {
                 _ if sound_alone && playback.loading() => fl!("video-loading"),

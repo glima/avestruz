@@ -70,7 +70,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Custom emoji** — the emoji a note, a reaction or a profile brings with it (NIP-30) show as their pictures, in the line, moving if they move: in notes, names and bios. Read only.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
-- **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking and speed.
+- **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed.
 - **YouTube videos** — played in the same player, through yt-dlp.
 - **Sound** — audio files linked in a note play in its row, with the same controls as a video.
 - **A picture of the popup** — Ctrl+Shift+S saves one to the pictures folder.

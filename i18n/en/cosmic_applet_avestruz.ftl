@@ -396,6 +396,8 @@ search-secret = That is a secret key. It was not sent anywhere, and has been cle
 # Videos
 video-play = Play (Space)
 video-pause = Pause (Space)
+video-back = Back { $seconds } seconds
+video-forward = Forward { $seconds } seconds
 video-mute = Mute
 video-unmute = Unmute
 video-speed = Playback speed

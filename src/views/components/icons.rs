@@ -33,6 +33,13 @@ const SHOW_LESS_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/show-
 /// badges, each saying something else.
 const SHIELD_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/shield-symbolic.svg");
 
+/// A turn back and a turn on, each a thick arrow going round the
+/// seconds it goes in a video that plays, as players of podcasts have
+/// them. The icon theme has the two arrows of winding a tape, which say
+/// neither which way round nor how far.
+const SKIP_BACK_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/skip-back-symbolic.svg");
+const SKIP_FORWARD_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/skip-forward-symbolic.svg");
+
 /// An embedded icon that is drawn in whatever colour it is given.
 fn symbolic(svg: &'static [u8]) -> icon::Handle {
     let mut handle = icon::from_svg_bytes(svg);
@@ -53,6 +60,14 @@ pub fn repost_icon() -> icon::Handle {
 /// A heart: in outline for a note that can be liked, filled for one that is.
 pub fn like_icon(liked: bool) -> icon::Handle {
     symbolic(if liked { LIKED_ICON_SVG } else { LIKE_ICON_SVG })
+}
+
+/// An arrow going round: on, with the clock, or back, against it. The
+/// number in it is how many seconds it goes, which is drawn: it is
+/// [`SKIP_ON_SECONDS`](crate::video::SKIP_ON_SECONDS) and
+/// [`SKIP_BACK_SECONDS`](crate::video::SKIP_BACK_SECONDS).
+pub fn skip_icon(on: bool) -> icon::Handle {
+    symbolic(if on { SKIP_FORWARD_ICON_SVG } else { SKIP_BACK_ICON_SVG })
 }
 
 /// A bolt of lightning: what a note was zapped.

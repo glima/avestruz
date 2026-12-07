@@ -2090,6 +2090,8 @@ mod tests {
                     Message::VideoSound(false) => "left",
                     Message::VideoSeeking(_) => "seeking",
                     Message::VideoSeek => "seek",
+                    Message::VideoSkip { on: false } => "back",
+                    Message::VideoSkip { on: true } => "on",
                     other => panic!("nothing a click here asks for: {other:?}"),
                 })
                 .collect();
@@ -2375,6 +2377,20 @@ mod tests {
         assert_eq!(on_the_slider, ["thread", "play", "over+over+volume+set", "over+over+over", "thread", ""]);
         assert_eq!(down(&open, at_sound), ["thread", "play", "over+over+mute", "thread", ""]);
         assert_eq!(down(&open, middle), down(&playing, middle));
+
+        // After the button that holds it: a few seconds back, and a
+        // few on. Neither is the video's to play or hold.
+        let (at_back, at_on) = (left + 40.0, left + 80.0);
+        for (x, does) in [(at_back, "back"), (at_on, "on")] {
+            let came = down(&playing, x);
+            assert_eq!(came.iter().filter(|came| *came == does).count(), 1, "{x}: {came:?}");
+            // Over it is the picture, which holds the video; the button
+            // itself does only what it says.
+            assert_eq!(came.iter().filter(|came| *came == "play").count(), 1, "{x}: {came:?}");
+            // One that was not played has neither: there the bar plays it.
+            let came = down(&unplayed, x);
+            assert!(came.iter().all(|came| came != does) && came.iter().any(|came| came == "play"), "{x}: {came:?}");
+        }
 
         // How fast it plays, between its sound and the way out, opens the
         // menu of speeds.

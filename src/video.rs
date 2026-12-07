@@ -587,6 +587,12 @@ impl Drop for Player {
     }
 }
 
+/// How far a press of the buttons that go back and on in a video goes,
+/// in seconds: back as far as what was just missed, and on as far as
+/// what is worth passing over, which is more.
+pub const SKIP_BACK_SECONDS: f64 = 10.0;
+pub const SKIP_ON_SECONDS: f64 = 30.0;
+
 /// The video that plays, or did last, as the model keeps it and its row
 /// shows it.
 pub struct Playback {
@@ -884,6 +890,16 @@ impl Playback {
         }
     }
 
+    /// Where it is `by` seconds on from where it is, or back from it if
+    /// that is less than nothing: no further back than its start, and no
+    /// further on than its end. From where it is being dragged to, if it
+    /// is. `None` of one with no length that is known: a live one, which
+    /// has nowhere else to be.
+    fn skipped(&self, by: f64) -> Option<f64> {
+        let all = self.duration?;
+        Some((self.seeking.unwrap_or(self.position) + by).clamp(0.0, all.max(0.0)))
+    }
+
     /// Its reader let go of it at `seconds`: go there.
     pub fn seek(&mut self, seconds: f64) {
         self.seeking = None;
@@ -1176,6 +1192,19 @@ impl Videos {
     pub fn seek(&mut self) {
         if let Some(playback) = &mut self.playing
             && let Some(seconds) = playback.seeking
+        {
+            playback.seek(seconds);
+        }
+    }
+
+    /// The one that plays goes [`SKIP_ON_SECONDS`] on from where it is,
+    /// if `on`, and [`SKIP_BACK_SECONDS`] back otherwise: as far as its
+    /// end or its start, and playing or held as it was. Not one whose
+    /// length is not known.
+    pub fn skip(&mut self, on: bool) {
+        let by = if on { SKIP_ON_SECONDS } else { -SKIP_BACK_SECONDS };
+        if let Some(playback) = &mut self.playing
+            && let Some(seconds) = playback.skipped(by)
         {
             playback.seek(seconds);
         }
@@ -1826,6 +1855,84 @@ mod tests {
         watch(&mut broken, &|playback| playback.error.is_some());
         assert_eq!(broken.error.as_deref(), Some("yt-dlp is behind"));
         assert!(!broken.playing && broken.player.is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_video_goes_a_few_seconds_back_or_on_and_no_further_than_its_ends() {
+        use super::{SKIP_BACK_SECONDS, SKIP_ON_SECONDS};
+        let mut videos = Videos::default();
+        // With no video played there is nowhere to go.
+        videos.skip(true);
+        assert!(videos.playing.is_none());
+
+        let at = |videos: &Videos| videos.playing.as_ref().map(|playback| playback.position);
+        videos.playing = Some(Playback { duration: Some(120.0), position: 40.0, ..Playback::held("https://example.com/a.mp4") });
+        // Further on than back: what is passed over is more than what
+        // is heard again.
+        videos.skip(true);
+        assert_eq!(at(&videos), Some(40.0 + SKIP_ON_SECONDS));
+        videos.skip(false);
+        assert_eq!(at(&videos), Some(40.0 + SKIP_ON_SECONDS - SKIP_BACK_SECONDS));
+        assert!(SKIP_ON_SECONDS > SKIP_BACK_SECONDS);
+        // No further back than its start, nor on than its end; and one
+        // that had ended has not, once it is gone back in.
+        for _ in 0..10 {
+            videos.skip(false);
+        }
+        assert_eq!(at(&videos), Some(0.0));
+        for _ in 0..20 {
+            videos.skip(true);
+        }
+        assert_eq!(at(&videos), Some(120.0));
+        videos.playing.as_mut().unwrap().ended = true;
+        videos.skip(false);
+        assert_eq!(at(&videos), Some(120.0 - SKIP_BACK_SECONDS));
+        assert!(videos.playing.as_ref().is_some_and(|playback| !playback.ended));
+        // While it is being dragged, it goes from where it is dragged to,
+        // and is let go of there.
+        videos.seeking(10.0);
+        videos.skip(true);
+        assert_eq!(at(&videos), Some(10.0 + SKIP_ON_SECONDS));
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.seeking.is_none()));
+        // It plays or is held as it was: going elsewhere does not start it.
+        assert!(videos.playing.as_ref().is_some_and(|playback| !playback.playing));
+
+        // One with no length that is known is live: it stays where it is.
+        videos.playing = Some(Playback { duration: None, position: 20.0, ..Playback::held("https://example.com/live.m3u8") });
+        videos.skip(true);
+        videos.skip(false);
+        assert_eq!(at(&videos), Some(20.0));
+    }
+
+    #[test]
+    fn a_video_that_plays_is_sent_on_and_back_and_plays_on_from_there() {
+        use super::{SKIP_BACK_SECONDS, SKIP_ON_SECONDS};
+        if !gstreamer_has(&TO_PLAY) {
+            return;
+        }
+        // Longer than what a press goes on.
+        let path = test_video("skip", 40);
+        let mut playback = Playback::held(&format!("file://{}", path.display()));
+        playback.player = Some(Player::start(&playback.url).unwrap());
+        playback.playing = true;
+        playback.toggle_mute();
+        watch(&mut playback, &|playback| playback.duration.is_some() && playback.frame.is_some());
+        let mut videos = Videos { playing: Some(playback), ..Videos::default() };
+
+        // On from near its start: it plays from past there, not from
+        // where it was.
+        videos.skip(true);
+        let playback = videos.playing.as_mut().unwrap();
+        watch(playback, &|playback| playback.position > SKIP_ON_SECONDS && playback.position < SKIP_ON_SECONDS + 1.5);
+        assert!(playback.error.is_none() && playback.playing);
+        // And back: from before where it was, and on again.
+        videos.skip(false);
+        let playback = videos.playing.as_mut().unwrap();
+        let sent_to = playback.position;
+        let back = SKIP_ON_SECONDS - SKIP_BACK_SECONDS;
+        assert!(sent_to > back && sent_to < back + 1.5, "{sent_to}");
+        watch(playback, &|playback| playback.position > sent_to && playback.position < sent_to + 1.5);
         let _ = std::fs::remove_file(&path);
     }
 }
