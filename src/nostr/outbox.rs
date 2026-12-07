@@ -15,6 +15,10 @@
 //! and so many in all, counting the account's own relays, which are asked
 //! anyway, as the ones they are.
 //!
+//! Few will do for reading, since people write to all the relays they
+//! name. Not for sending: what is meant for somebody goes to all the
+//! relays they read, which is the same plan told to take that many.
+//!
 //! What a relay list names is somebody else's word, as is the relay the
 //! address of a note names, and is not connected to without a look: see
 //! [`public`].

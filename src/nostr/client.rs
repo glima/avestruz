@@ -124,9 +124,22 @@ pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const REACH_CAP: usize = 20;
 
 /// How many relays each person is read from, the account's own among them,
-/// when their relay list names as many; and how many of the relays each
-/// person reads are sent what is meant for them.
+/// when their relay list names as many.
 pub(crate) const RELAYS_PER_PERSON: usize = 2;
+
+/// How many of the relays a person reads are sent what is meant for them:
+/// all of them (NIP-65), as far as a list that is what a list should be
+/// goes. Reading from two of somebody's relays finds what they wrote, as
+/// they write to all of theirs; what is sent to two of the relays they
+/// read is found only if their client looks on those two. A list that
+/// names more than this many is not followed to its end.
+pub(crate) const DELIVERED_PER_PERSON: usize = 8;
+
+/// How long a relay somebody reads gets to connect before it is given up
+/// on, when there is something to send it: longer than when it is asked
+/// for what may well be had already (see [`REACH_CONNECT_WAIT`]). What is
+/// written is written once, and waits.
+pub(crate) const DELIVERY_CONNECT_WAIT: Duration = Duration::from_secs(5);
 
 /// How long one of other people's relays gets to connect, and to answer.
 /// Shorter than the account's own get: they are asked for what may well be
@@ -1024,10 +1037,15 @@ impl NostrService {
     /// The only way into [`Self::connect_to`], which is not to be in
     /// twice at once for the same relay.
     async fn connected<T>(&self, planned: Vec<(RelayUrl, T)>) -> Vec<(RelayUrl, T)> {
+        self.connected_within(planned, REACH_CONNECT_WAIT).await
+    }
+
+    /// As [`Self::connected`], each given `wait` to connect.
+    async fn connected_within<T>(&self, planned: Vec<(RelayUrl, T)>, wait: Duration) -> Vec<(RelayUrl, T)> {
         // One question's relays at a time: the next finds those it shares
         // with this one connected already.
         let _reaching = self.reaching.lock().await;
-        let connected = join_all(planned.iter().map(|(relay, _)| self.connect_to(relay))).await;
+        let connected = join_all(planned.iter().map(|(relay, _)| self.connect_to(relay, wait))).await;
         self.let_go_of_unused().await;
         planned.into_iter().zip(connected).filter(|(_, connected)| *connected).map(|(planned, _)| planned).collect()
     }
@@ -1067,10 +1085,10 @@ impl NostrService {
         events
     }
 
-    /// Have `relay` in the pool of other people's relays, connected.
-    /// Returns whether it is. One that doesn't connect is taken out again,
-    /// and left alone for a while.
-    async fn connect_to(&self, relay: &RelayUrl) -> bool {
+    /// Have `relay` in the pool of other people's relays, connected,
+    /// given `wait` to connect if it is not. Returns whether it is. One
+    /// that doesn't connect is taken out again, and left alone for a while.
+    async fn connect_to(&self, relay: &RelayUrl, wait: Duration) -> bool {
         if self.reached().blocked.contains(relay) {
             return false;
         }
@@ -1085,7 +1103,7 @@ impl NostrService {
             }
         };
         if !connected(status) {
-            let _connecting = self.others.try_connect_relay(relay, REACH_CONNECT_WAIT).await;
+            let _connecting = self.others.try_connect_relay(relay, wait).await;
         }
         let now_connected = matches!(self.others.relay(relay).await, Ok(Some(known)) if connected(known.status()));
         if now_connected {
@@ -1555,9 +1573,32 @@ impl NostrService {
         Ok(output.success.into_keys().collect())
     }
 
+    /// The relays to send what is meant for the people of `listed`,
+    /// beside the account's own, which are sent it as it is: every relay
+    /// each of them reads, up to [`DELIVERED_PER_PERSON`] for each and no
+    /// more in all than may be reached for, and of those the ones that
+    /// connect. See [`outbox::plan`].
+    ///
+    /// Not as a question is asked (see [`Self::reach_for`]), of a relay or
+    /// two that will do: where somebody looks for what is said to them is
+    /// theirs to say, and all of it is where it goes. Nor is a relay passed
+    /// over for having failed lately, or for having said no to a question:
+    /// one that lets nobody read may well take what is written to somebody
+    /// it knows, and what is written is written once. Only those the
+    /// account never connects to are left out.
+    async fn reach_to_deliver(&self, listed: &HashMap<PublicKey, Vec<RelayUrl>>) -> Vec<RelayUrl> {
+        if listed.is_empty() || self.reach.cap == 0 {
+            return Vec::new();
+        }
+        let home: HashSet<RelayUrl> = self.in_use().into_iter().collect();
+        let never = self.reached().blocked.clone();
+        let planned = outbox::plan(listed, &home, &never, DELIVERED_PER_PERSON, self.reach.cap);
+        self.connected_within(planned, DELIVERY_CONNECT_WAIT).await.into_iter().map(|(relay, _)| relay).collect()
+    }
+
     /// Send `event` to the people it names, if it is of a kind that is
     /// meant for them: to the relays they read, as their relay lists have
-    /// them, so many for each and no more in all than may be reached for.
+    /// them (see [`Self::reach_to_deliver`]).
     /// Returns those that took it. That none did is no error: it is on the
     /// account's own relays, where anyone can find it.
     async fn deliver(&self, event: &Event) -> Vec<RelayUrl> {
@@ -1571,15 +1612,34 @@ impl NostrService {
             return Vec::new();
         }
         let listed = self.relays_of(&people, Listed::Read, true).await;
-        let relays: Vec<RelayUrl> = self.reach_for(&listed).await.into_iter().map(|(relay, _)| relay).collect();
+        // How many relays those it names read that are not the account's
+        // own: what it is to reach, said beside what it did.
+        let home: HashSet<RelayUrl> = self.in_use().into_iter().collect();
+        let theirs: HashSet<&RelayUrl> = listed.values().flatten().filter(|relay| !home.contains(*relay)).collect();
+        let relays = self.reach_to_deliver(&listed).await;
+        let unreached: Vec<&str> =
+            theirs.iter().filter(|relay| !relays.contains(*relay)).map(|relay| relay.as_str_without_trailing_slash()).collect();
+        let named = format!("{} of the {} people {} names have a relay list", listed.len(), people.len(), event.id);
         if relays.is_empty() {
+            if !theirs.is_empty() {
+                tracing::warn!("{named}, and none of the relays they read was reached ({})", unreached.join(", "));
+            }
             return Vec::new();
         }
         match self.others.send_event(event).to(relays).save_into_database(false).ok_timeout(PUBLISH_TIMEOUT).await {
             Ok(output) => {
-                for (relay, reason) in &output.failed {
-                    tracing::debug!("{relay}, which someone named reads, did not take the event: {reason}");
-                }
+                let refused: Vec<String> = output
+                    .failed
+                    .iter()
+                    .map(|(relay, reason)| format!("{}: {reason}", relay.as_str_without_trailing_slash()))
+                    .collect();
+                tracing::info!(
+                    "{named}: {} of the {} relays they read took it; not reached: [{}]; said no: [{}]",
+                    output.success.len(),
+                    theirs.len(),
+                    unreached.join(", "),
+                    refused.join("; ")
+                );
                 output.success.into_keys().collect()
             }
             Err(e) => {
@@ -4388,6 +4448,45 @@ mod tests {
             let after = note_by(&me, "after", 300, vec![]);
             assert_eq!(service.publish(&after).await, Ok(1));
             assert!(!holds(&urls[1], after.id).await);
+        });
+    }
+
+    #[test]
+    fn what_names_somebody_goes_to_every_relay_they_read_whatever_was_made_of_it_before() {
+        with_relays("deliver-all", 8, 20, async |service, relays, urls| {
+            let (me, friend, other) = (Keys::generate(), Keys::generate(), Keys::generate());
+            // The friend reads five relays, none of them the account's;
+            // somebody else reads one of those and one more.
+            let reads: Vec<&RelayUrl> = urls[1..6].iter().collect();
+            relays[0].add_event(relay_list(&me, &[&urls[0]], &[&urls[0]])).await.unwrap();
+            relays[0].add_event(relay_list(&friend, &[&urls[7]], &reads)).await.unwrap();
+            relays[0].add_event(relay_list(&other, &[&urls[7]], &[&urls[5], &urls[6]])).await.unwrap();
+            // Of the five: one did not connect a moment ago, one said no
+            // to a question for good, one is gone, and one the account
+            // never connects to.
+            service.leave_alone(&urls[2], "it did not connect");
+            service.reached().refused.insert(urls[3].clone());
+            relays[4].shutdown();
+            service.reached().blocked.insert(urls[5].clone());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+
+            // A note for the friend is sent to all it can be sent to: not
+            // to two of them, and not past those that failed a question.
+            let said = note_by(&me, "to a friend", 100, vec![Tag::public_key(friend.public_key())]);
+            assert_eq!(service.publish(&said).await, Ok(4), "the account's own, and three of the friend's");
+            for took in [&urls[0], &urls[1], &urls[2], &urls[3]] {
+                assert!(holds(took, said.id).await, "{took}");
+            }
+            for not in [&urls[5], &urls[6], &urls[7]] {
+                assert!(!holds(not, said.id).await, "{not}: blocked, or read by nobody it names");
+            }
+
+            // One that names both goes where either reads.
+            let both =
+                note_by(&me, "to both", 200, vec![Tag::public_key(friend.public_key()), Tag::public_key(other.public_key())]);
+            assert_eq!(service.publish(&both).await, Ok(5));
+            assert!(holds(&urls[6], both.id).await && holds(&urls[1], both.id).await);
+            assert!(!holds(&urls[5], both.id).await && !holds(&urls[7], both.id).await);
         });
     }
 

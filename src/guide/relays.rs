@@ -204,7 +204,7 @@
 //!
 //! | What | Kind | Goes to |
 //! |---|---|---|
-//! | A note, a reply, a quote | 1 | The account's relays, and two of the relays each person it names reads |
+//! | A note, a reply, a quote | 1 | The account's relays, and every relay each person it names reads |
 //! | A comment | 1111 | The same |
 //! | A repost | 6, 16 | The same |
 //! | A reaction | 7 | The same |
@@ -217,6 +217,18 @@
 //! Publishing succeeds when one relay took the event. Sending to the
 //! people an event names is on top of that: if none of their relays takes
 //! it, it is still on the account's own, where anyone can find it.
+//!
+//! What names somebody is sent to every relay their list says they read
+//! (NIP-65), up to [`DELIVERED_PER_PERSON`] of them, and not to a couple
+//! as a question is asked of a couple: where somebody looks for what is
+//! said to them is theirs to say, and a client that looks on one of their
+//! relays and not another finds nothing on the other. A relay is not
+//! passed over for having failed a moment ago, or for having said no to a
+//! question: one that lets nobody read may take what is written to
+//! somebody it knows. Each gets a little longer to connect than when it is
+//! asked something. Only a relay the account has blocked, and one that is
+//! not on the open internet, are never sent to. How many of them took it,
+//! which were not reached and which said no is said in the journal.
 //!
 //! Where: [`NostrService::publish`], with the private `send_home` and
 //! `deliver` beside it.
@@ -332,6 +344,7 @@
 //! | Notes in one page of a feed | 50 | [`FEED_PAGE`] |
 //! | Relays of the account's list that join its own | 8 | [`ACCOUNT_RELAYS_MAX`] |
 //! | Relays each person is read from, the account's own among them | 2 | [`RELAYS_PER_PERSON`] |
+//! | Relays of each person named that are sent what names them | 8 | [`DELIVERED_PER_PERSON`] |
 //! | Other people's relays one question reaches for | 20 | [`REACH_CAP`] |
 //! | An own relay's time to answer | 10 s | [`FETCH_TIMEOUT`] |
 //! | One of other people's relays' time to connect, and to answer | 2 s, 6 s | [`REACH_CONNECT_WAIT`], [`REACH_TIMEOUT`] |
@@ -352,6 +365,7 @@
 //! [`FEED_PAGE`]: crate::nostr::client::FEED_PAGE
 //! [`ACCOUNT_RELAYS_MAX`]: crate::nostr::client::ACCOUNT_RELAYS_MAX
 //! [`RELAYS_PER_PERSON`]: crate::nostr::client::RELAYS_PER_PERSON
+//! [`DELIVERED_PER_PERSON`]: crate::nostr::client::DELIVERED_PER_PERSON
 //! [`REACH_CAP`]: crate::nostr::client::REACH_CAP
 //! [`FETCH_TIMEOUT`]: crate::nostr::client::FETCH_TIMEOUT
 //! [`REACH_CONNECT_WAIT`]: crate::nostr::client::REACH_CONNECT_WAIT
