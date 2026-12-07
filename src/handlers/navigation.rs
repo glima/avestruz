@@ -499,6 +499,10 @@ impl AppModel {
     /// Not where nothing is blurred, which the theme knows: there is
     /// nothing to put right, and asking would be asking for it.
     pub fn handle_surface_sized(&mut self, id: Id, size: Size) -> Task<cosmic::Action<Message>> {
+        // The bolt's surface is there: the strike begins.
+        if let Some(begun) = self.bolt_surface_is_there(id) {
+            return begun;
+        }
         let theme = cosmic::theme::active();
         if self.popup != Some(id) || !theme.transparent {
             return Task::none();

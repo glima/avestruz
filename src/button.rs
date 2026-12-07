@@ -46,7 +46,10 @@
 //! it there and leaves: which is what a keyboard shortcut of the
 //! desktop's runs, to open and close the popup without the mouse. One
 //! window listens there: this one, whenever no other does (see
-//! [`from_outside`]).
+//! [`from_outside`]). One more thing can be said there: [`STRIKE`],
+//! by the program started with [`STRIKE_FLAG`], which has a bolt of
+//! lightning strike as one does when the account is zapped (see
+//! [`crate::handlers::bolt`]).
 //!
 //! ```mermaid
 //! flowchart LR
@@ -259,6 +262,13 @@ fn window() -> impl Stream<Item = Message> {
 /// is running, and leave.
 pub const TOGGLE_FLAG: &str = "--toggle";
 
+/// What is said to the window to have a bolt of lightning strike across
+/// the screen, as one does when the account is zapped (see
+/// [`crate::handlers::bolt`]), and what the program is started with to
+/// say it and leave: to see one without being paid.
+pub const STRIKE: &str = "strike";
+pub const STRIKE_FLAG: &str = "--strike";
+
 /// What the socket the window listens at is called, in the session's
 /// runtime directory.
 const SOCKET_NAME: &str = "cosmic-applet-avestruz.sock";
@@ -277,11 +287,17 @@ pub fn socket_path() -> Option<PathBuf> {
     dirs::runtime_dir().map(|directory| directory.join(SOCKET_NAME))
 }
 
+/// Say `word` to the window that listens at `path`. An error if none
+/// does.
+pub fn say(path: &Path, word: &str) -> std::io::Result<()> {
+    let mut window = std::os::unix::net::UnixStream::connect(path)?;
+    writeln!(window, "{word}")
+}
+
 /// Say [`TOGGLE`] to the window that listens at `path`. An error if none
 /// does.
 pub fn say_toggle(path: &Path) -> std::io::Result<()> {
-    let mut window = std::os::unix::net::UnixStream::connect(path)?;
-    writeln!(window, "{TOGGLE}")
+    say(path, TOGGLE)
 }
 
 /// Which file is at `path`, as the file system tells files apart. `None`
@@ -328,7 +344,8 @@ async fn next_at(listening: Option<&Listening>) -> Option<tokio::net::UnixStream
 }
 
 /// What is said to the window from outside, at the socket `path`, as the
-/// window hears it: each `toggle`. Nothing, ever, if there is no path.
+/// window hears it: each `toggle`, and each `strike`. Nothing, ever, if
+/// there is no path.
 ///
 /// One window listens there, and it is this one whenever no other does.
 /// It looks every [`LOOKED_AT_EVERY`]: a window that finds another
@@ -342,15 +359,20 @@ async fn next_at(listening: Option<&Listening>) -> Option<tokio::net::UnixStream
 /// nobody behind it is in nobody's way: the next window replaces it. And
 /// taking it away is how a window that leaves late would take away the
 /// socket of the one started after it.
-pub fn from_outside<Message>(path: Option<PathBuf>, toggle: Message) -> impl Stream<Item = Message>
+pub fn from_outside<Message>(path: Option<PathBuf>, toggle: Message, strike: Message) -> impl Stream<Item = Message>
 where
     Message: Clone + Send + 'static,
 {
-    heard_at(path, toggle, LOOKED_AT_EVERY)
+    heard_at(path, toggle, strike, LOOKED_AT_EVERY)
 }
 
 /// [`from_outside`], looking at the socket every `looked_at_every`.
-fn heard_at<Message>(path: Option<PathBuf>, toggle: Message, looked_at_every: Duration) -> impl Stream<Item = Message>
+fn heard_at<Message>(
+    path: Option<PathBuf>,
+    toggle: Message,
+    strike: Message,
+    looked_at_every: Duration,
+) -> impl Stream<Item = Message>
 where
     Message: Clone + Send + 'static,
 {
@@ -393,9 +415,13 @@ where
             // nothing does not keep the next from being heard.
             let mut said = BufReader::new(said_by).lines();
             let line = tokio::time::timeout(SAID_WITHIN, said.next_line()).await;
-            if let Ok(Ok(Some(line))) = line
-                && line.trim() == TOGGLE
-                && output.send(toggle.clone()).await.is_err()
+            let heard = match line {
+                Ok(Ok(Some(line))) if line.trim() == TOGGLE => Some(toggle.clone()),
+                Ok(Ok(Some(line))) if line.trim() == STRIKE => Some(strike.clone()),
+                _ => None,
+            };
+            if let Some(heard) = heard
+                && output.send(heard).await.is_err()
             {
                 return;
             }
@@ -458,7 +484,7 @@ mod tests {
         name: &'static str,
     ) -> (tokio::sync::mpsc::UnboundedReceiver<&'static str>, tokio::task::JoinHandle<()>) {
         let (hears, heard) = tokio::sync::mpsc::unbounded_channel();
-        let mut stream = Box::pin(heard_at(Some(path.to_path_buf()), name, SOON));
+        let mut stream = Box::pin(heard_at(Some(path.to_path_buf()), name, "strike heard", SOON));
         let task = tokio::spawn(async move {
             while let Some(said) = stream.next().await {
                 let _ = hears.send(said);
@@ -495,6 +521,9 @@ mod tests {
                 drop(std::os::unix::net::UnixStream::connect(&path).unwrap());
             }
             assert_eq!(next(&mut heard).await, Some("toggle heard"));
+            // A strike is heard as one, and is no toggle.
+            super::say(&path, super::STRIKE).unwrap();
+            assert_eq!(next(&mut heard).await, Some("strike heard"));
             // And once only.
             assert!(tokio::time::timeout(Duration::from_millis(200), heard.recv()).await.is_err());
             task.abort();
@@ -560,7 +589,7 @@ mod tests {
     fn with_no_socket_to_listen_at_nothing_is_heard() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
-            let mut heard = Box::pin(from_outside(None, "toggle heard"));
+            let mut heard = Box::pin(from_outside(None, "toggle heard", "strike heard"));
             assert!(tokio::time::timeout(Duration::from_millis(100), heard.next()).await.is_err());
         });
     }

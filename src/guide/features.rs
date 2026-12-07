@@ -779,6 +779,21 @@
 //!
 //! Where: [`crate::nostr::notifications`], [`crate::handlers::notifications`].
 //!
+//! # Being zapped
+//!
+//! when the relays say the account was zapped since they were last
+//! asked, a bolt of lightning strikes across the whole screen: from
+//! where the button is, as near as the window can tell, far into the
+//! screen, over everything, for under a second. It takes no click and no
+//! key, and what is under it is as it was. Only a zap the account's own
+//! wallet service signed counts, as for the notifications: nobody lights
+//! up a screen by claiming to have paid. It is as late as the relays are
+//! asked, which is every few minutes while the popup is closed.
+//! `cosmic-applet-avestruz --strike` has one strike without a zap, to
+//! see it.
+//!
+//! Where: [`crate::handlers::bolt`], [`crate::bolt`], [`crate::views::bolt`].
+//!
 //! # Bookmarks
 //!
 //! with full access, the ribbon at the right of the line

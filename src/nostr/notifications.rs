@@ -376,6 +376,16 @@ impl Notifications {
         self.listed = listed;
     }
 
+    /// How many sats the account was zapped by those of `ids` that are
+    /// zaps it is told of: the ones its wallet service signed.
+    pub fn zapped_by(&self, ids: &[EventId]) -> u64 {
+        let zapped = |told: &Notification| match &told.what {
+            What::Zap { sats, issuer, .. } if self.zapper == Some(*issuer) => *sats,
+            _ => 0,
+        };
+        self.all.iter().filter(|told| ids.contains(&told.id)).map(zapped).sum()
+    }
+
     /// Add `found` to what is known, each once. Returns those that are
     /// news: not known before.
     pub fn merge(&mut self, found: Vec<Notification>) -> Vec<EventId> {
@@ -591,7 +601,14 @@ mod tests {
         notifications.merge([&zapped, &forged].into_iter().filter_map(told).collect());
         assert!(notifications.listed(Tab::All).is_empty() && notifications.listed(Tab::Zaps).is_empty());
         assert_eq!(notifications.unread(0), 0);
+        // Nor counted as money that came, until then: a receipt anybody
+        // signed is worth nothing.
+        let both = [zapped.id, forged.id];
+        assert_eq!(notifications.zapped_by(&both), 0);
         notifications.set_zapper(Some(wallet.public_key()));
+        assert_eq!(notifications.zapped_by(&both), 21);
+        assert_eq!(notifications.zapped_by(&[forged.id]), 0);
+        assert_eq!(notifications.zapped_by(&[]), 0);
         let shown: Vec<EventId> =
             notifications.listed(Tab::Zaps).iter().filter_map(|at| notifications.get(*at)).map(|n| n.id).collect();
         assert_eq!(shown, [zapped.id]);

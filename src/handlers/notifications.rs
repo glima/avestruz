@@ -238,10 +238,20 @@ impl AppModel {
         if !news.is_empty() && source == Source::Relays {
             tracing::info!("notifications: {} not known before", news.len());
         }
+        // Zapped since the relays were last asked: a bolt strikes. Not
+        // for what they had when the window started, nor for what is
+        // found further back: that is no news.
+        let zapped = if source == Source::Relays && !older && !first { state.list.zapped_by(&news) } else { 0 };
+        let struck = if zapped > 0 {
+            tracing::info!("the account was zapped {zapped} sat(s)");
+            self.handle_strike()
+        } else {
+            Task::none()
+        };
         let judged = self.judge_notifications();
 
         let asked = if source == Source::Store { self.ask_for_notifications(None, None) } else { Task::none() };
-        Task::batch([asked, judged, self.look_up_people(people), self.look_up_engagement(notes), self.look_up_zapper()])
+        Task::batch([asked, judged, struck, self.look_up_people(people), self.look_up_engagement(notes), self.look_up_zapper()])
     }
 
     /// Say how the notes among what the account is told of show, as its

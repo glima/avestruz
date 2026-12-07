@@ -77,6 +77,17 @@ fn main() -> cosmic::iced::Result {
         return Ok(());
     }
 
+    // Started to have a bolt of lightning strike, as one does when the
+    // account is zapped: said to the window that is running, and done.
+    if std::env::args().any(|said| said == button::STRIKE_FLAG) {
+        let said = button::socket_path().ok_or_else(|| "the session has no runtime directory".to_string());
+        if let Err(e) = said.and_then(|socket| button::say(&socket, button::STRIKE).map_err(|e| e.to_string())) {
+            tracing::error!("no bolt struck: no window is listening ({e})");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     let requested_languages = i18n_embed::DesktopLanguageRequester::requested_languages();
     i18n::init(&requested_languages);
 

@@ -48,6 +48,7 @@ use cosmic::widget::image;
 use cosmic::widget::{segmented_button, text_editor};
 use nostr_sdk::prelude::{Event, EventId, PublicKey, RelayUrl, Tag, Url};
 
+use crate::bolt::Place;
 use crate::config::Config;
 use crate::disk_cache::DiskCache;
 use crate::drafts::{Draft, Drafts};
@@ -970,6 +971,23 @@ pub enum PopupKeyboard {
     Reclaiming(Instant),
 }
 
+/// A bolt of lightning striking across the screen: the account was
+/// zapped.
+#[derive(Debug, Clone, Copy)]
+pub struct Striking {
+    /// The surface it shows on: the whole screen, over everything.
+    pub surface: Id,
+    /// When that surface was asked for, and when it was there, which is
+    /// when the strike began.
+    pub asked: Instant,
+    pub began: Option<Instant>,
+    /// What tells this bolt from any other: the same from its first
+    /// moment to its last.
+    pub seed: u64,
+    /// Where it starts: where the button is, as near as can be told.
+    pub place: Place,
+}
+
 /// What the client a note was written with says of itself, on show under
 /// the "via" of the note's first line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1120,6 +1138,9 @@ pub struct AppModel {
     /// nothing: what is copied is kept for as long as it is (see
     /// `keep_what_is_copied`).
     pub keeper: Id,
+    /// The bolt of lightning that is striking across the screen, if one
+    /// is (see [`crate::handlers::bolt`]).
+    pub bolt: Option<Striking>,
     /// When the popup last closed because something outside it was
     /// clicked: a press of the panel button is such a click, and is heard
     /// of a moment later.

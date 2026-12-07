@@ -42,6 +42,7 @@ use cosmic::prelude::*;
 use cosmic::widget::segmented_button;
 use tokio::sync::Mutex;
 
+use crate::bolt;
 use crate::button;
 use crate::config::Config;
 use crate::disk_cache::DiskCache;
@@ -207,6 +208,7 @@ impl cosmic::Application for AppModel {
             config,
             popup: None,
             keeper: Id::unique(),
+            bolt: None,
             popup_unfocused_at: None,
             popup_keyboard: PopupKeyboard::default(),
             unread_told: false,
@@ -316,6 +318,9 @@ impl cosmic::Application for AppModel {
         if id == self.keeper {
             return cosmic::widget::Space::new().into();
         }
+        if let Some(striking) = self.bolt.as_ref().filter(|striking| striking.surface == id) {
+            return crate::views::bolt::view_bolt(striking);
+        }
         self.view_popup(id)
     }
 
@@ -340,6 +345,12 @@ impl cosmic::Application for AppModel {
                 Subscription::none()
             },
             video.map_or_else(Subscription::none, |every| cosmic::iced::time::every(every).map(|_| Message::VideoTick)),
+            // A bolt that strikes is looked at for as long as it does.
+            if self.bolt.is_some() {
+                cosmic::iced::time::every(bolt::LOOKED_AT_EVERY).map(|_| Message::BoltTick)
+            } else {
+                Subscription::none()
+            },
             cosmic::iced::time::every(look_every).map(|_| Message::CheckForNewNotes),
             cosmic::iced::time::every(SWEEP_LOOK_EVERY).map(|_| Message::SweepStore),
             // Watch for application configuration changes.
@@ -527,6 +538,8 @@ impl AppModel {
             Message::SurfaceSized(id, size) => self.handle_surface_sized(id, size),
             Message::PopupRefocusOver(id, since) => self.handle_popup_refocus_over(id, since),
             Message::ShortcutPressed => self.handle_shortcut_pressed(),
+            Message::Strike => self.handle_strike(),
+            Message::BoltTick => self.handle_bolt_tick(),
             Message::ButtonGone => cosmic::iced::exit(),
             Message::ScreenMeasured(screen) => {
                 self.handle_screen_measured(screen);
@@ -971,9 +984,10 @@ impl AppModel {
 /// shortcut of the desktop's was pressed. Its own message, and not the
 /// button's: a popup that is kept open is given the keyboard back by the
 /// key, and closed by the button (see
-/// [`AppModel::handle_shortcut_pressed`]).
+/// [`AppModel::handle_shortcut_pressed`]). Or it was asked for a bolt of
+/// lightning, to see one.
 fn from_outside() -> impl cosmic::iced::futures::Stream<Item = Message> {
-    button::from_outside(button::socket_path(), Message::ShortcutPressed)
+    button::from_outside(button::socket_path(), Message::ShortcutPressed, Message::Strike)
 }
 
 /// What the button in the panel says, as messages.

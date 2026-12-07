@@ -36,6 +36,7 @@
 //! [`crate::guide::architecture`], and what keeps a list from moving
 //! under its reader in [`crate::guide::decisions`].
 
+pub mod bolt;
 pub mod bookmarks;
 pub mod components;
 pub mod compose;

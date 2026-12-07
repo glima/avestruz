@@ -23,6 +23,7 @@
 //! [`crate::guide::flows`].
 
 pub mod auth;
+pub mod bolt;
 pub mod bookmarks;
 pub mod completing;
 pub mod compose;

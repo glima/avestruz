@@ -64,6 +64,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Share links** — a link to a note that anyone can open in a browser: a click copies it, a right click opens it.
 - **Seen on** — which relays a note was seen on, listed with a click on the count; a click on one of them browses the notes that relay has.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
+- **Being zapped** — a bolt of lightning across the whole screen, from the panel button, when a verified zap comes in (`cosmic-applet-avestruz --strike` to see one).
 - **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture. Pictures are kept on disk, so they are not fetched again at every start.
 - **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.

@@ -60,6 +60,7 @@
 //! same pages with each diagram as the text it was written as.
 
 pub mod app;
+pub mod bolt;
 pub mod button;
 pub mod config;
 pub mod disk_cache;

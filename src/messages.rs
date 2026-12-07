@@ -111,6 +111,10 @@ pub enum Message {
     TogglePopup,
     /// The key of the desktop's that opens the popup was pressed: open it, close it, or give it the keyboard back
     ShortcutPressed,
+    /// The account was zapped, or the program was started to say so: a bolt of lightning strikes across the screen
+    Strike,
+    /// The bolt that is striking was looked at: it is done with once it is over
+    BoltTick,
     /// `j`, `k` or Home was pressed where no text is being typed: on to the next note of the feed, back to the one before, or to its very top
     StepNote(Step),
     /// Page Down or Page Up was pressed where no widget had a use for it: what is on show goes a page down, or up
