@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! What Avestruz does, feature by feature, in full. Documentation only.
+//! What Avestruz does, feature by feature, as whoever uses it sees it,
+//! and where the code of each is. Documentation only.
 //!
 //! The README names each of these in a line. Here is the rest of it: what
 //! each does as whoever uses it sees it, and how far it goes. Under each

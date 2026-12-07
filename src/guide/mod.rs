@@ -8,15 +8,8 @@
 //! along the way. There is no code in them. They are built with the rest
 //! of the documentation (`just doc-open`), where their diagrams are drawn.
 //!
-//! | Page | What it answers |
-//! |---|---|
-//! | [`features`] | What it does, feature by feature, as whoever uses it sees it, and where the code of each is |
-//! | [`architecture`] | What the parts are, what each may know of the others, where each runs, and where things are kept |
-//! | [`flows`] | What happens, step by step: signing in, filling the feed, publishing, bookmarking, searching, zapping |
-//! | [`relays`] | Which relays there are, which of them is asked or told what, and whose word is taken for where a relay is |
-//! | [`protocol`] | Which NIPs are spoken and which kinds are read and written, and where in the code each is |
-//! | [`decisions`] | What was decided and why, the rules everything else keeps to, and what is not there yet |
-//! | [`testing`] | How it is tested, what is not, and every test by name |
+//! Each page says in its first line what it answers: they are listed
+//! under this one.
 //!
 //! # Where to start
 //!

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! What happens, step by step. Documentation only.
+//! What happens, step by step: signing in, filling the feed, publishing,
+//! bookmarking, searching, zapping. Documentation only.
 //!
 //! Each flow here crosses several modules, and none of them is the place
 //! to tell it whole. The diagrams name the parts as
