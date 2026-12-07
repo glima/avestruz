@@ -14,11 +14,13 @@
 //! reposted, who reacted and what with, who zapped and how much. So what
 //! a count names and who is listed under it agree.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use nostr_sdk::prelude::{Event, EventBuilder, EventId, IntoEventBuilder, Kind, PublicKey, RelayUrl, RepostBuilder, Tag};
 
 use crate::emoji;
+use crate::nostr::content::CustomEmoji;
 use crate::nostr::models::reply_to;
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::zap::invoice_millisats;
@@ -30,21 +32,33 @@ pub enum Reaction {
     Like,
     /// An emoji, as it is written.
     Emoji(String),
+    /// An emoji the reaction brings with it (NIP-30): its short code is
+    /// all the reaction says, and a tag says where its picture is.
+    Custom(CustomEmoji),
 }
 
 impl Reaction {
     /// What a reaction that says `content` is, as it is shown. Anything
-    /// that is not an emoji is a like: a `+`, nothing, and what this
-    /// client has no picture for, as a custom emoji's short code.
+    /// that is not an emoji is a like: a `+`, nothing, and a short code
+    /// that nothing says the picture of.
     pub fn said(content: &str) -> Self {
         emoji::known(content.trim()).map_or(Self::Like, |emoji| Self::Emoji(emoji.to_string()))
     }
 
+    /// What the reaction `event` is, as it is shown: as [`Self::said`],
+    /// or the emoji it brings with it, if what it says is the short code
+    /// of one its tags name.
+    pub fn of(event: &Event) -> Self {
+        let own: Vec<CustomEmoji> = event.tags.iter().filter_map(|tag| CustomEmoji::named(tag.as_slice())).collect();
+        CustomEmoji::alone(&event.content, &own).cloned().map_or_else(|| Self::said(&event.content), Self::Custom)
+    }
+
     /// What a reaction says to be this one.
-    pub fn content(&self) -> &str {
+    pub fn content(&self) -> Cow<'_, str> {
         match self {
-            Self::Like => "+",
-            Self::Emoji(emoji) => emoji,
+            Self::Like => Cow::Borrowed("+"),
+            Self::Emoji(emoji) => Cow::Borrowed(emoji),
+            Self::Custom(emoji) => Cow::Owned(emoji.written()),
         }
     }
 }
@@ -225,9 +239,9 @@ pub fn who_did(events: impl IntoIterator<Item = Event>, note: EventId, what: Lef
                 last.0 = last.0.max(at);
             }
             Left::Reactions if reaction_target(&event) == Some(note) => {
-                let last = by.entry(Some(event.pubkey)).or_insert((at, Did::Reacted(Reaction::said(&event.content))));
+                let last = by.entry(Some(event.pubkey)).or_insert((at, Did::Reacted(Reaction::of(&event))));
                 if at >= last.0 {
-                    *last = (at, Did::Reacted(Reaction::said(&event.content)));
+                    *last = (at, Did::Reacted(Reaction::of(&event)));
                 }
             }
             Left::Zaps => {
@@ -292,7 +306,7 @@ pub fn tally(
                 let at = event.created_at.as_secs();
                 if Some(event.pubkey) == account && own_reaction_at.get(&note).is_none_or(|known| at >= *known) {
                     own_reaction_at.insert(note, at);
-                    engagement.reaction = Some(Reaction::said(&event.content));
+                    engagement.reaction = Some(Reaction::of(&event));
                 }
             }
             // A repost names the one note it passes on (NIP-18).
@@ -325,13 +339,16 @@ pub fn tally(
 }
 
 /// The reaction `reaction` to the event `id`, of kind `kind`, written by
-/// `author`, yet to be signed (NIP-25).
+/// `author`, yet to be signed (NIP-25). One that is an emoji of its own
+/// says where the picture of it is (NIP-30).
 pub fn react(id: EventId, kind: Kind, author: PublicKey, reaction: &Reaction) -> EventBuilder {
-    EventBuilder::new(Kind::Reaction, reaction.content()).tags([
-        Tag::event(id),
-        Tag::public_key(author),
-        Tag::custom("k", [kind.as_u16().to_string()]),
-    ])
+    let own = match reaction {
+        Reaction::Custom(emoji) => Some(Tag::custom("emoji", [emoji.shortcode.clone(), emoji.url.clone()])),
+        Reaction::Like | Reaction::Emoji(_) => None,
+    };
+    EventBuilder::new(Kind::Reaction, reaction.content())
+        .tags([Tag::event(id), Tag::public_key(author), Tag::custom("k", [kind.as_u16().to_string()])])
+        .tags(own)
 }
 
 /// A repost of `event`, yet to be signed (NIP-18): of kind 6 for a text
@@ -582,7 +599,10 @@ mod tests {
     #[test]
     fn a_reaction_counts_as_one_for_the_note_and_its_author_hears_of_it() {
         let (me, them) = (Keys::generate(), Keys::generate());
-        for (reaction, content) in [(Reaction::Like, "+"), (Reaction::Emoji("🤌".into()), "🤌")] {
+        let own = super::CustomEmoji { shortcode: "funkycat_sm".into(), url: "https://i.example.com/cat.gif".into() };
+        for (reaction, content) in
+            [(Reaction::Like, "+"), (Reaction::Emoji("🤌".into()), "🤌"), (Reaction::Custom(own), ":funkycat_sm:")]
+        {
             let reacted = react(id(1), Kind::Comment, them.public_key(), &reaction).finalize(&me).unwrap();
 
             assert_eq!(reacted.kind, Kind::Reaction);
@@ -603,7 +623,7 @@ mod tests {
         for like in ["+", "", ":soapbox:", "nice one", "😂😂😂"] {
             assert_eq!(Reaction::said(like), Reaction::Like, "{like:?}");
         }
-        assert_eq!((Reaction::Like.content(), Reaction::Emoji("🤌".into()).content()), ("+", "🤌"));
+        assert_eq!((&*Reaction::Like.content(), &*Reaction::Emoji("🤌".into()).content()), ("+", "🤌"));
     }
 
     #[test]
@@ -743,5 +763,30 @@ mod tests {
         assert_eq!(reposted(&note, &shown), None);
         assert_eq!(reposted(&event(Kind::Repost, "", vec![], &reposter), &shown), None);
         assert_eq!(reposted(&event(Kind::Repost, "not an event", vec![], &reposter), &shown), None);
+    }
+
+    #[test]
+    fn a_reaction_with_an_emoji_of_its_own_is_that_emoji_if_a_tag_says_its_picture() {
+        let keys = Keys::generate();
+        let cat = ["emoji", "funkycat_sm", "https://i.example.com/cat.gif"];
+        let own = super::CustomEmoji { shortcode: "funkycat_sm".into(), url: "https://i.example.com/cat.gif".into() };
+        let reacted = |said: &str, tags: &[&[&str]]| {
+            let tags = tags.iter().map(|tag| Tag::parse(tag.iter().copied()).unwrap()).collect();
+            Reaction::of(&event(Kind::Reaction, said, tags, &keys))
+        };
+        assert_eq!(reacted(":funkycat_sm:", &[&cat]), Reaction::Custom(own.clone()));
+        assert_eq!(reacted(" :funkycat_sm:\n", &[&["e", &"0".repeat(64)], &cat]), Reaction::Custom(own.clone()));
+        // A short code nothing says the picture of is a like, as it was;
+        // so is one whose picture is not on the web.
+        assert_eq!(reacted(":funkycat_sm:", &[]), Reaction::Like);
+        assert_eq!(reacted(":other:", &[&cat]), Reaction::Like);
+        assert_eq!(reacted(":funkycat_sm:", &[&["emoji", "funkycat_sm", "javascript:alert(1)"]]), Reaction::Like);
+        // And what it says is what it is, whatever its tags name.
+        assert_eq!(reacted("🤌", &[&cat]), Reaction::Emoji("🤌".into()));
+        assert_eq!(reacted("+", &[&cat]), Reaction::Like);
+        // Written, it says where its picture is, and reads back as it was.
+        let written = react(id(1), Kind::TextNote, keys.public_key(), &Reaction::Custom(own.clone())).finalize(&keys).unwrap();
+        assert!(written.tags.iter().any(|tag| tag.as_slice() == cat.map(String::from)));
+        assert_eq!(Reaction::of(&written), Reaction::Custom(own));
     }
 }

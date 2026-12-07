@@ -47,6 +47,7 @@ use crate::video::Videos;
 use crate::views::components::article::{
     article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
 };
+use crate::views::components::emoji_text::{self, EmojiText};
 use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADDING_Y, TABLE_LINE, TableGrid, column_widths};
 use crate::views::components::{
     MENU_GAP, MENU_WIDTH, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon,
@@ -557,6 +558,7 @@ impl NoteLink {
             Segment::Text(_)
             | Segment::Styled { .. }
             | Segment::Hashtag(_)
+            | Segment::Emoji(_)
             | Segment::Reference(_)
             | Segment::Picture(_)
             | Segment::Block(_) => None,
@@ -644,7 +646,7 @@ fn spans<'a>(
     faces: &LazyCell<Faces>,
     stressed: bool,
 ) -> Vec<Span<'a, NoteLink>> {
-    let RowContext { profiles, accent, sizes, .. } = *context;
+    let RowContext { profiles, images, accent, sizes, .. } = *context;
     let bold = Style { bold: true, ..Style::default() };
     segments
         .iter()
@@ -659,6 +661,13 @@ fn spans<'a>(
                 Segment::Mention(public_key) => span(format!("@{}", display_name(profiles, public_key))).color(accent),
                 Segment::Hashtag(tag) => span(format!("#{tag}")).color(accent),
                 Segment::Reference(reference) => span(reference.as_str()).color(accent),
+                // An emoji of the note's own: its place is kept for its
+                // picture, which is laid over it (see `lines`). One whose
+                // picture can't be had is written as it was.
+                Segment::Emoji(emoji) => match images.get(&emoji.url, ImageShape::Emoji) {
+                    ImageState::Failed => span(emoji.written()),
+                    ImageState::Ready(_) | ImageState::Loading => emoji_text::place(sizes.text()),
+                },
                 // What stands apart is no part of a line of text.
                 Segment::Block(_) | Segment::Picture(_) => span(""),
             };
@@ -670,9 +679,30 @@ fn spans<'a>(
         .collect()
 }
 
-/// `spans` as text of the note's size, `width` wide.
-fn rich<'a>(spans: Vec<Span<'a, NoteLink>>, sizes: RowSizes, width: Length) -> Element<'a, Message> {
-    rich_text(spans).size(sizes.text()).wrapping(Wrapping::WordOrGlyph).width(width).on_link_click(NoteLink::follow).into()
+/// The pieces `segments` of a note's text as text of the note's size,
+/// `width` wide (see [`spans`]), with the emoji the note brings each
+/// where it stands, as far as their pictures have come.
+fn lines<'a>(
+    segments: &'a [Segment],
+    context: &RowContext<'a>,
+    faces: &LazyCell<Faces>,
+    stressed: bool,
+    width: Length,
+) -> Element<'a, Message> {
+    let size = context.sizes.text();
+    let spans = spans(segments, context, faces, stressed);
+    let mut emoji = segments.iter().enumerate().filter_map(|(place, segment)| match segment {
+        Segment::Emoji(emoji) => match context.images.get(&emoji.url, ImageShape::Emoji) {
+            ImageState::Ready(picture) => Some((place, picture)),
+            ImageState::Loading | ImageState::Failed => None,
+        },
+        _ => None,
+    });
+    // Text with none in it is text and nothing else.
+    match emoji.next() {
+        Some(first) => EmojiText::new(spans, size, width, NoteLink::follow, std::iter::once(first).chain(emoji)).into(),
+        None => rich_text(spans).size(size).wrapping(Wrapping::WordOrGlyph).width(width).on_link_click(NoteLink::follow).into(),
+    }
 }
 
 /// What stands apart from a note's text: lines of code, on what stands
@@ -716,7 +746,7 @@ fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &L
                 .iter()
                 .enumerate()
                 .flat_map(|(row, cells)| cells.iter().map(move |cell| (row == 0, cell)))
-                .map(|(head, cell)| rich(spans(cell, context, faces, head), sizes, Length::Shrink))
+                .map(|(head, cell)| lines(cell, context, faces, head, Length::Shrink))
                 .collect();
             let line = faces.on_background;
             TableGrid::new(columns, cells, Color { a: TABLE_HEAD_LINE_ALPHA, ..line }, Color { a: TABLE_LINE_ALPHA, ..line })
@@ -729,17 +759,16 @@ fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &L
 /// what stands apart from the text between the stretches of it, one
 /// under the other.
 fn note_text<'a>(segments: &'a [Segment], context: &RowContext<'a>) -> Element<'a, Message> {
-    let sizes = context.sizes;
     let faces = LazyCell::<Faces>::new(Faces::of_the_theme);
     if !segments.iter().any(stands_apart) {
-        return rich(spans(segments, context, &faces, false), sizes, Length::Fill);
+        return lines(segments, context, &faces, false, Length::Fill);
     }
     let mut column = widget::Column::new().spacing(NOTE_SPACING).width(Length::Fill);
     for part in parts(segments) {
         column = column.push(match part {
             [Segment::Block(apart)] => block(apart, context, &faces),
             [Segment::Picture(image)] => note_image(image, context),
-            text => rich(spans(text, context, &faces, false), sizes, Length::Fill),
+            text => lines(text, context, &faces, false, Length::Fill),
         });
     }
     column.into()
@@ -934,6 +963,14 @@ const WHO_MAX_HEIGHT: f32 = 8.0 * WHO_ROW_HEIGHT;
 /// How wide the picture of one of them is.
 const WHO_AVATAR_SIZE: f32 = 20.0;
 
+/// The heart a like is, filled, `size` across and in `accent`.
+fn heart<'a>(size: u16, accent: Color) -> Element<'a, Message> {
+    icon::icon(like_icon(true))
+        .size(size)
+        .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(accent) }))
+        .into()
+}
+
 /// What one of those who left something on a note left, at the right end
 /// of their line: the emoji they reacted with, or a heart; how much they
 /// zapped; and nothing for a repost, which is all the list says.
@@ -942,13 +979,11 @@ fn who_did<'a>(did: &Did, context: &RowContext<'a>) -> Option<Element<'a, Messag
     match did {
         Did::Reposted => None,
         Did::Reacted(Reaction::Emoji(emoji)) => Some(text(emoji.clone()).size(small).shaping(Shaping::Advanced).into()),
-        Did::Reacted(Reaction::Like) => {
-            let accent = context.accent;
-            let heart = icon::icon(like_icon(true))
-                .size(small)
-                .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(accent) }));
-            Some(heart.into())
+        Did::Reacted(Reaction::Custom(emoji)) => {
+            let heart = move || heart(small, context.accent);
+            Some(emoji_text::alone(context.images, &emoji.url, line_height(small), heart))
         }
+        Did::Reacted(Reaction::Like) => Some(heart(small, context.accent)),
         Did::Zapped(sats) => Some(text(fl!("who-sats", sats = compact_count(*sats))).size(small).wrapping(Wrapping::None).into()),
     }
 }
@@ -1053,6 +1088,12 @@ fn reaction_action<'a>(note: &Note, engagement: &Engagement, context: &RowContex
                 .shaping(Shaping::Advanced)
                 .class(cosmic::theme::Text::Color(context.accent));
             action_showing(shown.into(), count, context.accent, fl!("note-reacted"), react, sizes)
+        }
+        // One it brought with it, as another client let it: its picture.
+        Some(Reaction::Custom(emoji)) => {
+            let heart = move || heart(sizes.action_icon(), context.accent);
+            let shown = emoji_text::alone(context.images, &emoji.url, f32::from(sizes.action_icon()), heart);
+            action_showing(shown, count, context.accent, fl!("note-reacted"), react, sizes)
         }
         Some(Reaction::Like) => action_button(like_icon(true), count, context.accent, fl!("note-reacted"), react, sizes),
         None => action_button(like_icon(false), count, dim, fl!("note-react"), react, sizes),
@@ -1689,7 +1730,11 @@ mod tests {
     fn highlight(passage: &str, tags: &[&[&str]]) -> Note {
         let tags: Vec<Vec<String>> = tags.iter().map(|tag| tag.iter().map(|field| (*field).to_string()).collect()).collect();
         let tags: Vec<&[String]> = tags.iter().map(Vec::as_slice).collect();
-        Note { kind: Kind::Highlight, content: content::parse_highlight(passage, &tags, FEED_NOTE_MAX_CHARS, &[]), ..note("") }
+        Note {
+            kind: Kind::Highlight,
+            content: content::parse_highlight(passage, &tags, FEED_NOTE_MAX_CHARS, &content::Tagged::default()),
+            ..note("")
+        }
     }
 
     #[test]
@@ -3695,5 +3740,60 @@ mod tests {
         assert_eq!(seen_from(800.0), Some(0.0));
         assert_eq!(seen_from(1000.0), Some(0.0));
         assert_eq!(seen_from(1130.0), Some(130.0));
+    }
+
+    /// A note that says `text` and brings the emoji `cat`, whose picture
+    /// is at [`CAT`].
+    fn note_with_emoji(text: &str) -> Note {
+        let own = content::Tagged::of([["emoji", "cat", CAT].map(String::from).as_slice()]);
+        Note { content: content::parse_tagged(text, FEED_NOTE_MAX_CHARS, &own), ..note("") }
+    }
+
+    const CAT: &str = "https://i.example.com/cat.gif";
+
+    /// A store that has the emoji at [`CAT`], or was told it can't be had.
+    fn emoji_store(came: bool) -> ImageStore {
+        let mut images = no_images();
+        let request = ImageRequest { url: CAT.to_string(), shape: ImageShape::Emoji };
+        images.begin(&request);
+        let picture = LoadedImage::still(Handle::from_rgba(32, 32, vec![0; 32 * 32 * 4]), 128, 128);
+        images.finish(request, if came { Ok(picture) } else { Err(Unfetched::for_good("404")) });
+        images
+    }
+
+    #[test]
+    fn an_emoji_of_the_notes_own_makes_its_row_no_taller_before_or_after_it_comes() {
+        for (with, without) in [
+            ("Ideas? :cat:", "Ideas? xx"),
+            (":cat:", "xx"),
+            (":cat::cat::cat: so many", "xxxxxx so many"),
+            ("# A heading :cat:\nand a line :cat: under it", "# A heading xx\nand a line xx under it"),
+            ("| a | b |\n|---|---|\n| :cat: | two |", "| a | b |\n|---|---|\n| xx | two |"),
+        ] {
+            let (with, without) = (note_with_emoji(with), note(without));
+            let has_one = content::inline(&with.content.segments).any(|piece| matches!(piece, content::Segment::Emoji(_)));
+            assert!(has_one, "{with:?}");
+            for (size, width) in [(10, 394.0), (13, 614.0), (24, 614.0)] {
+                let plain = measured_height_with(&without, &no_images(), size, width);
+                // On its way, and here: the same row, as tall as one that
+                // says two letters in its place.
+                assert_eq!(measured_height_with(&with, &no_images(), size, width), plain, "{with:?} at {size}");
+                assert_eq!(measured_height_with(&with, &emoji_store(true), size, width), plain, "{with:?} at {size}");
+                let estimated = estimated_note_height(&with, RowSizes::new(size), width, false);
+                assert!((estimated - plain).abs() <= plain * 0.3, "{with:?} at {size}: {estimated} for {plain}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_emoji_whose_picture_cant_be_had_is_written_as_it_was() {
+        // A line that the emoji fit on and their short codes do not: the
+        // row is a line taller once the picture is known not to come.
+        let said = note_with_emoji(&":cat:".repeat(30));
+        let waiting = measured_height_with(&said, &no_images(), SIZE, WIDTH);
+        let failed = measured_height_with(&said, &emoji_store(false), SIZE, WIDTH);
+        assert!(failed > waiting, "{failed} against {waiting}");
+        // And an emoji leads nowhere.
+        assert!(said.content.segments.iter().filter_map(NoteLink::of).next().is_none());
     }
 }

@@ -67,6 +67,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Being zapped** — a bolt of lightning across the whole screen, from the panel button, when a verified zap comes in (`cosmic-applet-avestruz --strike` to see one).
 - **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture. Pictures are kept on disk, so they are not fetched again at every start.
 - **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move.
+- **Custom emoji** — the emoji a note or a reaction brings with it (NIP-30) show as their pictures, in the line, moving if they move. Read only.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking and speed.

@@ -636,8 +636,9 @@
 //! use are remembered, how often and when last, and the most used are
 //! offered first the next time; a few common ones fill the row until there
 //! are enough. That is kept in the settings of this machine and published
-//! nowhere. Custom emoji (NIP-30) are not offered, and a reaction that is
-//! one counts as a like.
+//! nowhere. Emoji that are pictures of somebody's own (NIP-30) are not
+//! offered; a reaction that is one shows as its picture (see
+//! [custom emoji](#custom-emoji)).
 //!
 //! Where: [`crate::emoji`], [`crate::views::components::reaction_menu`](mod@crate::views::components::reaction_menu).
 //!
@@ -928,6 +929,30 @@
 //! not asked for again.
 //!
 //! Where: [`crate::nostr::content`], [`crate::views::components::note_row`](mod@crate::views::components::note_row), [`crate::views::components::picture`].
+//!
+//! # Custom emoji
+//!
+//! a note may bring emoji of its own (NIP-30): a tag of it
+//! names a short code and where a picture is, and `:shortcode:` in its
+//! text is that picture, as tall as a line of the text and in the line,
+//! which wraps with it as it would with a word. One that moves, moves.
+//! Only a code the note itself has a tag for is an emoji: any other is
+//! the text it is, and so is one in code. Its place is kept from the
+//! first, empty until the picture has come, so nothing moves when it
+//! does; one whose picture can't be had is written as it was.
+//!
+//! A reaction that is such an emoji shows as its picture too: among your
+//! notifications, in the list of who reacted, and in the heart's place
+//! if it is your own, made with another client. A heart stands in for one
+//! whose picture can't be had.
+//!
+//! They are read, and not written: none is offered to react with or to
+//! put in a note, and the sets people keep of them (kinds 10030 and
+//! 30030) are not asked for. Those in names and in what profiles say are
+//! left as written.
+//!
+//! Where: [`crate::nostr::content`] ([`CustomEmoji`](crate::nostr::content::CustomEmoji)),
+//! [`crate::views::components::emoji_text`], [`crate::nostr::engagement`].
 //!
 //! # Markdown
 //!

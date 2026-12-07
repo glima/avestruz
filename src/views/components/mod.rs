@@ -31,6 +31,7 @@ pub mod badge;
 pub mod card;
 pub mod chip;
 pub mod constants;
+pub mod emoji_text;
 pub mod folded_reply;
 pub mod icons;
 pub mod link_preview;

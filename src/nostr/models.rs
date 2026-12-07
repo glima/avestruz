@@ -12,7 +12,7 @@ use nostr_sdk::prelude::{
 use crate::helpers::truncate_chars;
 use crate::nostr::article::{Article, ArticleLink};
 use crate::nostr::compose::Highlighted;
-use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, imeta, link_label};
+use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label};
 
 /// How much of what someone says about themselves is kept. It is theirs to
 /// write, at any length.
@@ -226,18 +226,18 @@ impl Note {
     fn new(event: &Event, max_chars: usize) -> Self {
         // What the note says of what it links to: how large its pictures
         // are, and which of its links are videos.
-        let attached: Vec<_> = event.tags.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
+        let tagged = Tagged::of(event.tags.iter().map(Tag::as_slice));
         let content = match event.kind {
             // What a highlight says is in its tags; its content is the
             // passage it marks.
             Kind::Highlight => {
                 let tags: Vec<&[String]> = event.tags.iter().map(Tag::as_slice).collect();
-                content::parse_highlight(&event.content, &tags, max_chars, &attached)
+                content::parse_highlight(&event.content, &tags, max_chars, &tagged)
             }
             // An article shows as a card where it is not opened: its
             // title and what sums it up, and none of what it says.
             Kind::LongFormTextNote => Content::default(),
-            _ => content::parse_attached(&event.content, max_chars, &attached),
+            _ => content::parse_tagged(&event.content, max_chars, &tagged),
         };
         Self {
             id: event.id,
@@ -304,8 +304,8 @@ impl Note {
     pub fn in_full(event: &Event) -> Self {
         let mut note = Self::new(event, usize::MAX);
         if let Some(article) = &mut note.article {
-            let attached: Vec<_> = event.tags.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
-            note.content = content::parse_article(&event.content, &attached);
+            let tagged = Tagged::of(event.tags.iter().map(Tag::as_slice));
+            note.content = content::parse_article(&event.content, &tagged);
             article.whole = true;
         }
         note
@@ -353,13 +353,13 @@ impl Note {
     /// links to. It is no note yet, and has no id of its own; the notes it
     /// quotes are for whoever has them to add.
     pub fn being_written(text: &str, said: &[Tag], author: PublicKey, now: u64) -> Self {
-        let attached: Vec<_> = said.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
+        let tagged = Tagged::of(said.iter().map(Tag::as_slice));
         Self {
             id: EventId::from_byte_array([0; 32]),
             kind: Kind::TextNote,
             author,
             created_at: now,
-            content: content::parse_attached(text, usize::MAX, &attached),
+            content: content::parse_tagged(text, usize::MAX, &tagged),
             reply_to: None,
             quoted: Vec::new(),
             repost: None,
@@ -377,10 +377,10 @@ impl Note {
             tags.push(vec!["comment".to_string(), comment.trim().to_string()]);
         }
         let fields: Vec<&[String]> = tags.iter().map(Vec::as_slice).chain(said.iter().map(Tag::as_slice)).collect();
-        let attached: Vec<_> = said.iter().filter_map(|tag| imeta(tag.as_slice())).collect();
+        let tagged = Tagged::of(said.iter().map(Tag::as_slice));
         Self {
             kind: Kind::Highlight,
-            content: content::parse_highlight(highlighted.passage.trim(), &fields, usize::MAX, &attached),
+            content: content::parse_highlight(highlighted.passage.trim(), &fields, usize::MAX, &tagged),
             ..Self::being_written("", said, author, now)
         }
     }
@@ -508,7 +508,7 @@ mod tests {
         display_name, note_reply_to, reply_to, short_npub,
     };
     use crate::nostr::article::ArticleLink;
-    use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS};
+    use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, Tagged};
     use nostr_sdk::prelude::{EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Tags, ToBech32};
     use std::collections::HashMap;
 
@@ -878,7 +878,7 @@ mod tests {
 
         let opened = Note::in_full(&event);
         assert!(opened.article.as_ref().is_some_and(|article| article.whole));
-        assert_eq!(opened.content, content::parse_article(body, &[]));
+        assert_eq!(opened.content, content::parse_article(body, &Tagged::default()));
         assert_eq!(opened.content.segments.len(), 2, "its text, and its picture where it is");
 
         // A note that names it is shown with it, once, when it is at hand.

@@ -243,7 +243,7 @@ pub fn read(event: &Event, account: PublicKey, at_hand: &HashMap<EventId, Note>)
             if !to_account || event.content == "-" || target.is_some_and(|note| !of_account(note)) {
                 return None;
             }
-            (event.pubkey, What::Reaction(Reaction::said(&event.content)), None)
+            (event.pubkey, What::Reaction(Reaction::of(event)), None)
         }
         Kind::Repost | Kind::GenericRepost => {
             if target.is_some_and(|note| !of_account(note)) {

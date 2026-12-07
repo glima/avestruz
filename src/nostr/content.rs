@@ -17,6 +17,11 @@
 //! The text is split by `nostr`'s own parser, so what counts as a URL, a
 //! `nostr:` URI or a hashtag is what the rest of the ecosystem agrees on.
 //!
+//! A note may bring emoji of its own (NIP-30): a tag names a short code
+//! and where its picture is, and `:shortcode:` in the text stands for
+//! that picture (see [`CustomEmoji`]). Only a code the note itself has a
+//! tag for is one: any other is the text it is.
+//!
 //! Before that, what the note marks as Markdown is taken for what it is
 //! (see [`markdown`]): the text comes here as runs, each in one style,
 //! and each run is read for its links, mentions and hashtags. A note that
@@ -79,6 +84,14 @@ const AUDIO_EXTENSIONS: [&str; 8] = ["mp3", "m4a", "ogg", "oga", "opus", "wav", 
 /// what a name takes, whoever it turns out to be.
 const MENTION_CHARS: usize = 16;
 
+/// How wide an emoji of the note's own is counted as: its picture is
+/// about as wide as two letters, whatever its short code is.
+const EMOJI_CHARS: usize = 2;
+
+/// How many emoji of its own a note is taken at its word for: more tags
+/// than that are not read.
+const MAX_NOTE_EMOJI: usize = 200;
+
 /// How many characters of text four of code take the room of: its
 /// letters are all as wide as the widest.
 const CODE_CHARS_PER_FOUR: usize = 5;
@@ -98,6 +111,8 @@ pub enum Segment {
     Mention(PublicKey),
     /// A hashtag, without its `#`.
     Hashtag(String),
+    /// An emoji of the note's own, where its short code stood (NIP-30).
+    Emoji(CustomEmoji),
     /// An addressable event that is no article (`naddr1…`), as the short
     /// form of its address. Not something this client opens.
     Reference(String),
@@ -120,6 +135,7 @@ impl Segment {
             Self::Link { label, .. } | Self::Reference(label) => label.clone(),
             Self::Mention(person) => named(person),
             Self::Hashtag(tag) => format!("#{tag}"),
+            Self::Emoji(emoji) => emoji.written(),
             Self::Block(Block::Code(code)) => format!(" {code} "),
             Self::Block(Block::Rule) | Self::Picture(_) => " ".to_string(),
             Self::Block(Block::Table(table)) => {
@@ -215,6 +231,97 @@ pub struct Attachment {
     /// A picture that stands for it (`image`, or else `thumb`), if it is
     /// one that would be fetched.
     pub picture: Option<String>,
+}
+
+/// An emoji a note, a reaction or a profile brings with it (NIP-30): a
+/// picture, and the short code that stands for it where it is written,
+/// between colons. `["emoji", "soapbox", "https://…/soapbox.png"]`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CustomEmoji {
+    /// Its short code, without the colons.
+    pub shortcode: String,
+    /// Where its picture is.
+    pub url: String,
+}
+
+impl CustomEmoji {
+    /// What one `emoji` tag names. `None` if it is not such a tag, if its
+    /// short code is not one (letters, digits, `_` and `-`), or if its
+    /// picture is not on the web.
+    pub fn named(tag: &[String]) -> Option<Self> {
+        let [name, shortcode, url, ..] = tag else {
+            return None;
+        };
+        let is_code = !shortcode.is_empty() && shortcode.chars().all(is_shortcode_char);
+        if name != "emoji" || !is_code {
+            return None;
+        }
+        let url = Url::parse(url.trim()).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+        Some(Self { shortcode: shortcode.clone(), url: url.to_string() })
+    }
+
+    /// The one of `known` that `written` is, if it is the short code of
+    /// one between colons and nothing else, as a reaction is.
+    pub fn alone<'a>(written: &str, known: &'a [Self]) -> Option<&'a Self> {
+        let code = written.trim().strip_prefix(':')?.strip_suffix(':')?;
+        known.iter().find(|emoji| emoji.shortcode == code)
+    }
+
+    /// As it is written: its short code between colons.
+    pub fn written(&self) -> String {
+        format!(":{}:", self.shortcode)
+    }
+}
+
+/// Whether a short code may have `c` in it. NIP-30 says letters, digits
+/// and `_`; `-` is in many that are in use.
+fn is_shortcode_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// The first emoji of `known` written in `text`, with the text before it
+/// and the text after.
+fn first_emoji<'a, 'b>(text: &'b str, known: &'a [CustomEmoji]) -> Option<(&'b str, &'a CustomEmoji, &'b str)> {
+    let mut from = 0;
+    while let Some(opens) = text[from..].find(':').map(|at| from + at) {
+        let after = &text[opens + 1..];
+        let length = after.find(|c: char| !is_shortcode_char(c)).unwrap_or(after.len());
+        let closed = after[length..].starts_with(':');
+        match known.iter().find(|emoji| closed && emoji.shortcode == after[..length]) {
+            Some(emoji) => return Some((&text[..opens], emoji, &after[length + 1..])),
+            // The colon that did not close a code may open the next.
+            None => from = opens + 1 + length,
+        }
+    }
+    None
+}
+
+/// What a note's tags say of what is in its text: of what it links to,
+/// and which emoji are its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tagged {
+    /// What it says of what it links to (NIP-92).
+    pub attached: Vec<Attachment>,
+    /// The emoji it brings (NIP-30), each short code once.
+    pub emoji: Vec<CustomEmoji>,
+}
+
+impl Tagged {
+    /// What `tags` say.
+    pub fn of<'a>(tags: impl IntoIterator<Item = &'a [String]>) -> Self {
+        let mut tagged = Self::default();
+        for tag in tags {
+            if let Some(attached) = imeta(tag) {
+                tagged.attached.push(attached);
+            } else if let Some(emoji) = CustomEmoji::named(tag)
+                && tagged.emoji.len() < MAX_NOTE_EMOJI
+                && !tagged.emoji.iter().any(|known| known.shortcode == emoji.shortcode)
+            {
+                tagged.emoji.push(emoji);
+            }
+        }
+        tagged
+    }
 }
 
 /// The text of a note that was cut, all of it: what its row shows once
@@ -412,6 +519,8 @@ struct Builder<'a> {
     content: Content,
     /// What the note says of what it links to.
     attached: &'a [Attachment],
+    /// The emoji the note brings.
+    emoji: &'a [CustomEmoji],
     /// Characters still allowed.
     room: usize,
     /// The limit was reached: nothing more is added.
@@ -428,10 +537,11 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(max_chars: usize, attached: &'a [Attachment]) -> Self {
+    fn new(max_chars: usize, tagged: &'a Tagged) -> Self {
         Self {
             content: Content { line_chars: vec![0], ..Content::default() },
-            attached,
+            attached: &tagged.attached,
+            emoji: &tagged.emoji,
             room: max_chars,
             full: false,
             gap: false,
@@ -689,6 +799,26 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Add `text` in `style`, with the emoji of the note's own that are
+    /// written in it each as the emoji it is.
+    fn words(&mut self, text: &str, style: Style) {
+        let mut rest = text;
+        while !self.full
+            && let Some((before, emoji, after)) = first_emoji(rest, self.emoji)
+        {
+            if !before.is_empty() {
+                self.text(before, style);
+            }
+            if !self.full {
+                self.whole(Segment::Emoji(emoji.clone()), EMOJI_CHARS);
+            }
+            rest = after;
+        }
+        if !self.full && !rest.is_empty() {
+            self.text(rest, style);
+        }
+    }
+
     /// Read a run of the note's text, set in `style`, for what is in it:
     /// links, the people and the notes it names, hashtags, and the text
     /// between them.
@@ -730,7 +860,7 @@ impl<'a> Builder<'a> {
                 _ if self.full => {}
                 Token::Whitespace if was_gap && self.repeats(' ') => self.gap = true,
                 Token::LineBreak if was_gap && self.repeats('\n') => self.gap = true,
-                Token::Text(text) => self.text(text, style),
+                Token::Text(text) => self.words(text, style),
                 Token::Whitespace => self.text(" ", style),
                 Token::LineBreak => self.text("\n", style),
                 Token::Hashtag(tag) => {
@@ -793,16 +923,16 @@ impl<'a> Builder<'a> {
 /// Parse a note's `content`, cutting its text at `max_chars` characters of
 /// what it shows. Of a note that is cut, all of the text is kept as well.
 pub fn parse(content: &str, max_chars: usize) -> Content {
-    parse_attached(content, max_chars, &[])
+    parse_tagged(content, max_chars, &Tagged::default())
 }
 
-/// As [`parse`], of a note that says `attached` of what it links to.
-pub fn parse_attached(content: &str, max_chars: usize, attached: &[Attachment]) -> Content {
-    let (mut cut, was_cut) = parse_up_to(content, max_chars, attached);
+/// As [`parse`], of a note whose tags say `tagged` of what is in it.
+pub fn parse_tagged(content: &str, max_chars: usize, tagged: &Tagged) -> Content {
+    let (mut cut, was_cut) = parse_up_to(content, max_chars, tagged);
     if was_cut {
         // Read once more without a limit, for the text alone: what is
         // set aside is found past the cut the first time already.
-        let (whole, _) = parse_up_to(content, usize::MAX, attached);
+        let (whole, _) = parse_up_to(content, usize::MAX, tagged);
         cut.whole = Some(Whole { segments: whole.segments, line_chars: whole.line_chars });
     }
     cut
@@ -814,8 +944,8 @@ pub fn parse_attached(content: &str, max_chars: usize, attached: &[Attachment]) 
 /// linked, between the paragraphs, and not under the text as a note's
 /// do; and no page it links to is previewed under it: an article links
 /// to many, and none of them is what it is about.
-pub fn parse_article(body: &str, attached: &[Attachment]) -> Content {
-    let mut builder = Builder::new(usize::MAX, attached);
+pub fn parse_article(body: &str, tagged: &Tagged) -> Content {
+    let mut builder = Builder::new(usize::MAX, tagged);
     builder.prose = true;
     for run in markdown::runs_of_prose(body.trim()) {
         builder.run(run);
@@ -833,12 +963,12 @@ pub fn parse_article(body: &str, attached: &[Attachment]) -> Content {
 /// names, the article, or the address, in that order. A note is set
 /// aside as a quoted one is, and shows under it. A page on the web is the
 /// page previewed, and the link that Space opens.
-pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, attached: &[Attachment]) -> Content {
+pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, tagged: &Tagged) -> Content {
     let named = |name: &'static str| tags.iter().copied().filter(move |tag| tag.first().is_some_and(|first| first == name));
     // What a tag says of itself, after what it names: `source`, `mention`.
     let marked = |tag: &[String], mark: &str| tag.len() > 2 && tag.last().is_some_and(|last| last == mark);
     let comment = named("comment").find_map(|tag| tag.get(1)).map_or("", String::as_str);
-    let mut content = parse_attached(comment, max_chars, attached);
+    let mut content = parse_tagged(comment, max_chars, tagged);
 
     let from = tags
         .iter()
@@ -891,8 +1021,8 @@ pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, atta
 
 /// `content`, with at most `max_chars` characters of its text, and
 /// whether there was more.
-fn parse_up_to(content: &str, max_chars: usize, attached: &[Attachment]) -> (Content, bool) {
-    let mut builder = Builder::new(max_chars, attached);
+fn parse_up_to(content: &str, max_chars: usize, tagged: &Tagged) -> (Content, bool) {
+    let mut builder = Builder::new(max_chars, tagged);
     for run in markdown::runs(content.trim()) {
         builder.run(run);
     }
@@ -966,9 +1096,15 @@ impl Content {
 #[cfg(test)]
 mod tests {
     use super::{
-        Attachment, Content, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, imeta, link_label,
-        parse, parse_article, parse_attached, parse_highlight,
+        Attachment, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, Tagged,
+        imeta, link_label, parse, parse_article, parse_highlight, parse_tagged,
     };
+
+    /// As [`parse_tagged`], of a note that says only `attached` of what
+    /// it links to.
+    fn parse_attached(content: &str, max_chars: usize, attached: &[Attachment]) -> Content {
+        parse_tagged(content, max_chars, &Tagged { attached: attached.to_vec(), ..Tagged::default() })
+    }
     use crate::nostr::markdown::{Block, Style};
     use nostr_sdk::prelude::{
         Coordinate, EventId, Keys, Kind, Nip19Coordinate, Nip19Event, Nip19Profile, RelayUrl, ToBech32, Url,
@@ -1607,7 +1743,7 @@ mod tests {
     fn highlight(passage: &str, tags: &[&[&str]]) -> Content {
         let tags = tagged(tags);
         let tags: Vec<&[String]> = tags.iter().map(Vec::as_slice).collect();
-        parse_highlight(passage, &tags, 10_000, &[])
+        parse_highlight(passage, &tags, 10_000, &Tagged::default())
     }
 
     #[test]
@@ -1730,7 +1866,7 @@ mod tests {
     fn an_article_is_read_as_prose_with_its_pictures_where_they_are() {
         let body = "A paragraph on\ntwo lines.\n\n![a bird](https://example.com/bird.png)\n\nAnd more, \
             see https://example.com/a/page for it.\n\n| Bird |\n|---|\n| ![one](https://example.com/in-a-table.png) |";
-        let article = parse_article(body, &[]);
+        let article = parse_article(body, &Tagged::default());
         let picture = |url: &str| NoteImage { url: url.to_string(), label: link_label(&Url::parse(url).unwrap()), size: None };
         assert_eq!(article.segments.first(), Some(&Segment::Text("A paragraph on two lines.".to_string())));
         assert_eq!(article.segments.get(1), Some(&Segment::Picture(picture("https://example.com/bird.png"))));
@@ -1751,5 +1887,95 @@ mod tests {
         assert_eq!(note.segments.first(), Some(&Segment::Text("A paragraph on\ntwo lines.\n\nAnd more, see ".to_string())));
         assert_eq!(note.images.len(), 2);
         assert_eq!(note.preview.as_deref(), Some("https://example.com/a/page"));
+    }
+
+    /// What the tags `tags` say, each given as its fields.
+    fn tagged_by(tags: &[&[&str]]) -> Tagged {
+        let tags = tagged(tags);
+        Tagged::of(tags.iter().map(Vec::as_slice))
+    }
+
+    fn emoji(shortcode: &str, url: &str) -> Segment {
+        Segment::Emoji(CustomEmoji { shortcode: shortcode.into(), url: url.into() })
+    }
+
+    #[test]
+    fn an_emoji_of_the_notes_own_stands_where_its_short_code_was() {
+        let (cat, look) = ("https://i.example.com/cat.gif", "https://cdn.example.com/look.png");
+        let own = tagged_by(&[&["emoji", "funkycat_sm", cat], &["emoji", "look-left", look], &["t", "music"]]);
+        let said = |text: &str| parse_tagged(text, 1_000, &own).segments;
+
+        assert_eq!(said(":funkycat_sm:"), [emoji("funkycat_sm", cat)]);
+        assert_eq!(said("Ideas? :look-left:"), [text("Ideas? "), emoji("look-left", look)]);
+        // Against the text on either side, and one after the other.
+        assert_eq!(
+            said("so:funkycat_sm::look-left:it goes"),
+            [text("so"), emoji("funkycat_sm", cat), emoji("look-left", look), text("it goes")]
+        );
+        // A colon that closes no code may open one.
+        assert_eq!(said("at 12:30:funkycat_sm:"), [text("at 12:30"), emoji("funkycat_sm", cat)]);
+        assert_eq!(said("::funkycat_sm::"), [text(":"), emoji("funkycat_sm", cat), text(":")]);
+        // What is marked stays marked on either side of it.
+        let bold = Style { bold: true, ..Style::default() };
+        assert_eq!(said("**a :funkycat_sm: b**"), [styled("a ", bold), emoji("funkycat_sm", cat), styled(" b", bold)]);
+        // In a link it is the link's, and in code it is as written.
+        assert_eq!(said("`:funkycat_sm:`"), [styled(":funkycat_sm:", Style { code: true, ..Style::default() })]);
+        assert!(matches!(said("https://example.com/:funkycat_sm:/x").as_slice(), [Segment::Link { .. }]));
+    }
+
+    #[test]
+    fn only_a_code_the_note_has_a_tag_for_is_an_emoji() {
+        let own = tagged_by(&[&["emoji", "known", "https://example.com/known.png"]]);
+        let said = |text: &str| parse_tagged(text, 1_000, &own).segments;
+        for written in [":unknown:", ":known", "known:", ": known :", ":KNOWN:", ":kno wn:"] {
+            assert_eq!(said(written), [text(written)], "{written}");
+        }
+        // And a note with no such tag is read as it always was.
+        assert_eq!(parse(":known: and 12:30", 1_000), parse_tagged(":known: and 12:30", 1_000, &Tagged::default()));
+        assert_eq!(parse(":known:", 1_000).segments, [text(":known:")]);
+    }
+
+    #[test]
+    fn an_emoji_tag_names_a_short_code_and_a_picture_on_the_web() {
+        let named = |fields: &[&str]| CustomEmoji::named(&tag(fields));
+        let cat = CustomEmoji { shortcode: "cat".into(), url: "https://example.com/cat.png".into() };
+        assert_eq!(named(&["emoji", "cat", "https://example.com/cat.png"]), Some(cat.clone()));
+        // The set it is from, if the tag says, is not asked about.
+        assert_eq!(named(&["emoji", "cat", "https://example.com/cat.png", "30030:abc:cats"]), Some(cat.clone()));
+        for not_one in [
+            &["emoji", "cat"][..],
+            &["emoji", "", "https://example.com/cat.png"],
+            &["emoji", "c at", "https://example.com/cat.png"],
+            &["emoji", "c:at", "https://example.com/cat.png"],
+            &["emoji", "cat", "data:image/png;base64,AAAA"],
+            &["emoji", "cat", "file:///etc/passwd"],
+            &["emoji", "cat", "not an address"],
+            &["imeta", "cat", "https://example.com/cat.png"],
+        ] {
+            assert_eq!(named(not_one), None, "{not_one:?}");
+        }
+        // A short code is named once: the first tag for it is the one.
+        let twice =
+            tagged_by(&[&["emoji", "cat", "https://example.com/cat.png"], &["emoji", "cat", "https://example.com/dog.png"]]);
+        assert_eq!(twice.emoji, [cat.clone()]);
+        // Alone, as a reaction says it.
+        assert_eq!(CustomEmoji::alone(" :cat:\n", &twice.emoji), Some(&cat));
+        for not_alone in [":cat: yes", "cat", ":dog:", "::", ""] {
+            assert_eq!(CustomEmoji::alone(not_alone, &twice.emoji), None, "{not_alone:?}");
+        }
+    }
+
+    #[test]
+    fn an_emoji_counts_as_two_letters_and_is_whole_or_not_there() {
+        let own = tagged_by(&[&["emoji", "a_very_long_short_code", "https://example.com/a.png"]]);
+        let content = parse_tagged("ab :a_very_long_short_code: cd", 1_000, &own);
+        assert_eq!(content.line_chars, [3 + 2 + 3]);
+        // As plain words, it is as it was written.
+        let words: String = content.segments.iter().map(|piece| piece.words(&|_| String::new())).collect();
+        assert_eq!(words, "ab :a_very_long_short_code: cd");
+        // Where the note is cut before it, it is left out whole.
+        let cut = parse_tagged("abcdefgh :a_very_long_short_code: cd", 9, &own);
+        assert_eq!(cut.segments, [text("abcdefgh\u{2026}")]);
+        assert!(cut.whole.is_some_and(|whole| whole.segments.len() == 3));
     }
 }

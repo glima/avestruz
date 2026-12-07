@@ -87,7 +87,8 @@
 //! | 21 | `nostr:` links | Read in the text of notes | [`crate::nostr::content`] |
 //! | 22 | Comments | Read in threads. A reply to anything but a text note is one | [`crate::nostr::compose`] |
 //! | 23 | Long-form content | Read: listed and named in notes as cards, opened in full with what answers them. Not written | [`crate::nostr::article`] |
-//! | 25 | Reactions | Counted, whatever they say. A like is a `+`; any emoji Unicode has can be reacted with. The account's own shows as what it says, if that is an emoji, and as a like otherwise: a custom emoji (NIP-30) is one of those | [`crate::nostr::engagement`], [`crate::emoji`] |
+//! | 25 | Reactions | Counted, whatever they say. A like is a `+`; any emoji Unicode has can be reacted with. The account's own shows as what it says, if that is an emoji, and as a like otherwise | [`crate::nostr::engagement`], [`crate::emoji`] |
+//! | 30 | Custom emoji | Read: shown where a note's text names one its tags have a picture for, and where a reaction is one. Not written, and emoji sets (kinds 10030, 30030) are not asked for; not shown in names or in what profiles say | [`crate::nostr::content`], [`crate::views::components::emoji_text`] |
 //! | 37 | Draft wraps | How drafts are kept. The list of private relays (kind 10013) is not used | [`crate::nostr::kept_drafts`] |
 //! | 42 | Authentication to a relay | Avestruz does not authenticate to relays. It looks for NIP-42 in what a relay says of itself, on the relays page | [`crate::nostr::relay_lists`] |
 //! | 44 | Encryption | What the account keeps to itself: private bookmarks, private relays in a list, drafts | [`crate::nostr::account`] |

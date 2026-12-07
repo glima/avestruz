@@ -74,6 +74,9 @@ pub struct Picture<Message> {
     /// How large the picture itself is: what it is laid out by.
     size: Size,
     radius: f32,
+    /// It is as large as the room it is given has, whatever its own
+    /// size: an emoji in a line of text.
+    filling: bool,
     /// What a click on it with the right button does, if anything.
     on_right_press: Option<Message>,
 }
@@ -86,8 +89,18 @@ impl<Message> Picture<Message> {
             animation: loaded.animation.clone(),
             size: Size::new(loaded.width.max(1) as f32, loaded.height.max(1) as f32),
             radius: 0.0,
+            filling: false,
             on_right_press: None,
         }
+    }
+
+    /// As large as the room it is given has, across and down, in its own
+    /// proportions: larger than it came, if the room is. What an emoji in
+    /// a line of text is, which is as tall as the line whatever it was
+    /// drawn at.
+    pub fn filling(mut self) -> Self {
+        self.filling = true;
+        self
     }
 
     /// Its corners rounded by `radius`.
@@ -108,6 +121,13 @@ impl<Message> Picture<Message> {
 fn shown(size: Size, width: f32) -> Size {
     let across = width.min(size.width);
     Size::new(across, across * size.height / size.width)
+}
+
+/// How large a picture `size` large is shown where it fills `room`: as
+/// large as fits in it, in its own proportions.
+fn filled(size: Size, room: Size) -> Size {
+    let times = (room.width / size.width).min(room.height / size.height).max(0.0);
+    Size::new(size.width * times, size.height * times)
 }
 
 /// How a picture kept at `kept` pixels is drawn in room of `room` pixels:
@@ -135,7 +155,8 @@ where
     }
 
     fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
-        layout::Node::new(shown(self.size, limits.max().width))
+        let room = limits.max();
+        layout::Node::new(if self.filling { filled(self.size, room) } else { shown(self.size, room.width) })
     }
 
     fn update(
@@ -224,7 +245,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Picture, filter, shown};
+    use super::{Picture, filled, filter, shown};
     use crate::images::LoadedImage;
     use cosmic::iced::core::image::FilterMethod;
     use cosmic::iced::core::widget::Tree;
@@ -276,6 +297,26 @@ mod tests {
         assert_eq!(shown(Size::new(300.0, 100.0), 600.0), Size::new(300.0, 100.0));
         // Taller than it is wide: as tall as that makes it.
         assert_eq!(shown(Size::new(1_000.0, 2_000.0), 600.0), Size::new(600.0, 1_200.0));
+    }
+
+    #[test]
+    fn a_picture_that_fills_its_room_is_whole_in_it_whatever_its_own_size() {
+        let room = Size::new(16.0, 16.0);
+        // Larger, smaller: as large as the room, a square in a square.
+        assert_eq!(filled(Size::new(128.0, 128.0), room), room);
+        assert_eq!(filled(Size::new(8.0, 8.0), room), room);
+        // Wider than tall, taller than wide: its longer side is the room's.
+        assert_eq!(filled(Size::new(300.0, 100.0), room), Size::new(16.0, 16.0 / 3.0));
+        assert_eq!(filled(Size::new(100.0, 400.0), room), Size::new(4.0, 16.0));
+        assert_eq!(filled(Size::new(100.0, 400.0), Size::ZERO), Size::ZERO);
+
+        // And the widget is laid out so.
+        let loaded = LoadedImage::still(Handle::from_rgba(2, 1, vec![0; 8]), 200, 100);
+        let mut picture: Picture<&str> = Picture::new(&loaded).filling();
+        let renderer = crate::views::components::testing::renderer();
+        let widget: &mut dyn Widget<&str, cosmic::Theme, cosmic::Renderer> = &mut picture;
+        let node = widget.layout(&mut Tree::empty(), &renderer, &layout::Limits::new(Size::ZERO, room));
+        assert_eq!(node.size(), Size::new(16.0, 8.0));
     }
 
     #[test]

@@ -315,7 +315,7 @@ mod tests {
         // It reads back as it was written: the passage, the page, and
         // what was said.
         let fields: Vec<&[String]> = quoted.tags.iter().map(Tag::as_slice).collect();
-        let shown = content::parse_highlight(&quoted.content, &fields, usize::MAX, &[]);
+        let shown = content::parse_highlight(&quoted.content, &fields, usize::MAX, &content::Tagged::default());
         let marked = shown.highlight.as_ref().unwrap();
         assert_eq!(marked.text, "to be,\nor not to be");
         assert!(

@@ -25,11 +25,13 @@ use cosmic::widget::{self, container, icon, text};
 
 use crate::fl;
 use crate::helpers::relative_time;
+use crate::images::ImageStore;
 use crate::messages::Message;
 use crate::nostr::engagement::Reaction;
 use crate::nostr::models::display_name;
 use crate::nostr::notifications::{Notification, What};
 use crate::nostr::outbox::Whereabouts;
+use crate::views::components::emoji_text;
 use crate::views::components::note_row::{
     NOTE_ACTION_DIM, NOTE_AVATAR_GAP, NOTE_AVATAR_SIZE, NOTE_DIVIDER_HEIGHT, NOTE_PADDING_TOP, RowContext, RowSizes,
     estimated_note_height, line_height, note_row, opening_profile, opening_thread,
@@ -150,12 +152,15 @@ fn one_line<'a>(said: impl Into<String>, size: u16, color: Color) -> Element<'a,
 
 /// What was done, as the picture a short row starts with: the emoji
 /// reacted with, a heart, the arrows of a repost, the bolt of a zap.
-fn glyph<'a>(what: &What, accent: Color) -> Element<'a, Message> {
+fn glyph<'a>(what: &What, images: &'a ImageStore, accent: Color) -> Element<'a, Message> {
     let picture = |handle: icon::Handle| -> Element<'a, Message> {
         icon::icon(handle).size(18).class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(accent) })).into()
     };
     let shown = match what {
         What::Reaction(Reaction::Emoji(emoji)) => text(emoji.clone()).size(18).shaping(Shaping::Advanced).into(),
+        // One the reaction brought with it: its picture, and a heart
+        // if that can't be had.
+        What::Reaction(Reaction::Custom(emoji)) => emoji_text::alone(images, &emoji.url, 18.0, || picture(like_icon(true))),
         What::Reaction(Reaction::Like) => picture(like_icon(true)),
         What::Repost => picture(repost_icon()),
         What::Zap { .. } => picture(zap_icon()),
@@ -199,7 +204,7 @@ fn short_row<'a>(notification: &'a Notification, context: &RowContext<'a>) -> El
         .width(Length::Fill);
 
     let body = widget::Row::new()
-        .push(glyph(&notification.what, accent))
+        .push(glyph(&notification.what, context.images, accent))
         .push(picture)
         .push(lines)
         .spacing(NOTE_AVATAR_GAP)

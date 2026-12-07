@@ -181,6 +181,9 @@ pub enum ImageShape {
     /// Its middle, in the proportions of [`THUMBNAIL_ASPECT`]: the picture
     /// beside the preview of a link.
     Thumbnail,
+    /// All of it, small: an emoji a note brings with it (NIP-30), which
+    /// stands in a line of text. It moves if it is one that does.
+    Emoji,
 }
 
 /// How many times as wide as it is tall a [`ImageShape::Strip`] is: what
@@ -193,6 +196,10 @@ pub const THUMBNAIL_ASPECT: (u32, u32) = (16, 9);
 
 /// How wide the largest avatar is shown, in points: the one on a profile.
 pub const LARGEST_AVATAR: f32 = 64.0;
+
+/// How wide and how tall an emoji a note brings is shown at the most, in
+/// points: a line of the largest text notes are set in is no taller.
+pub const LARGEST_EMOJI: f32 = 32.0;
 
 /// How wide the picture beside a link's preview is shown at the most, in
 /// points. It is as wide as its card is tall allows, which goes by the
@@ -214,6 +221,7 @@ impl ImageShape {
             Self::Circle => LARGEST_AVATAR,
             Self::Strip => POPUP_MAX_WIDTH,
             Self::Thumbnail => WIDEST_THUMBNAIL,
+            Self::Emoji => LARGEST_EMOJI,
         }
     }
 }
@@ -274,7 +282,8 @@ pub struct LoadedImage {
     /// Its pixels, as many as it takes where it is shown: see [`sized`].
     /// Of a picture that moves, its first frame.
     pub handle: Handle,
-    /// Its frames, if it moves and was asked for as it came.
+    /// Its frames, if it moves and was asked for as it came, or as an
+    /// emoji.
     pub animation: Option<Arc<Animation>>,
     /// How large the picture itself is, in the shape it was asked for in:
     /// what it is laid out by. A picture is shown no wider than this many
@@ -378,6 +387,16 @@ fn kept_size((width, height): (u32, u32), shape: ImageShape, scale: f32) -> (u32
             let across = ((width as f32).min(shape.widest()) * scale).round().max(1.0) as u32;
             return (across, in_proportion(across));
         }
+        // Whole, and in a square that large: its longer side is what
+        // is made to fit.
+        ImageShape::Emoji => {
+            let (longer, shorter) = (width.max(height), width.min(height));
+            if longer <= widest {
+                return (width, height);
+            }
+            let other = ((u64::from(shorter) * u64::from(widest) + u64::from(longer) / 2) / u64::from(longer)).max(1) as u32;
+            return if width >= height { (widest, other) } else { (other, widest) };
+        }
         ImageShape::Circle => (1, 1),
         ImageShape::Strip => (STRIP_ASPECT, 1),
         ImageShape::Thumbnail => THUMBNAIL_ASPECT,
@@ -436,10 +455,11 @@ fn sized(mut pixels: image::RgbaImage, shape: ImageShape, scale: f32) -> image::
 /// from the bytes themselves, not from the address or what the server
 /// called it.
 fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -> Result<LoadedImage, String> {
-    // One that moves, in a note, is its frames. Whatever keeps them from
-    // being read leaves the picture to be read as one that does not.
-    if shape == ImageShape::Original
-        && let Some(moving) = animated(bytes, max_decoded_bytes, MAX_ANIMATION_BYTES)
+    // One that moves, in a note, is its frames, and so is an emoji.
+    // Whatever keeps them from being read leaves the picture to be read
+    // as one that does not.
+    if matches!(shape, ImageShape::Original | ImageShape::Emoji)
+        && let Some(moving) = animated(bytes, shape, scale, max_decoded_bytes, MAX_ANIMATION_BYTES)
     {
         return Ok(moving);
     }
@@ -462,7 +482,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     // is softened over one pixel of the picture kept, not of the one that
     // came.
     let pixels = match shape {
-        ImageShape::Original => pixels,
+        ImageShape::Original | ImageShape::Emoji => pixels,
         ImageShape::Circle => middle(&pixels, (1, 1)),
         ImageShape::Strip => middle(&pixels, (STRIP_ASPECT, 1)),
         ImageShape::Thumbnail => middle(&pixels, THUMBNAIL_ASPECT),
@@ -472,7 +492,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     let (cut_width, cut_height) = pixels.dimensions();
     let times = f64::from(width) / f64::from(shrunk_width.max(1));
     let (width, height) = match shape {
-        ImageShape::Original => (width, height),
+        ImageShape::Original | ImageShape::Emoji => (width, height),
         _ if times > 1.0 => ((f64::from(cut_width) * times).round() as u32, (f64::from(cut_height) * times).round() as u32),
         _ => (cut_width, cut_height),
     };
@@ -499,6 +519,8 @@ fn shrunk(picture: image::DynamicImage, shape: ImageShape, scale: f32) -> image:
     let had = match shape {
         ImageShape::Original => width,
         ImageShape::Circle | ImageShape::Strip | ImageShape::Thumbnail => width.min(height),
+        // All of one is kept: its longer side is the one made to fit.
+        ImageShape::Emoji => width.max(height),
     };
     if had <= wanted || width == 0 || height == 0 {
         return picture;
@@ -516,11 +538,12 @@ fn frame_ms((numerator, denominator): (u32, u32)) -> u64 {
 }
 
 /// The frames `read` gives, each for as long as it says, kept at the size
-/// a picture in a note is on a screen of a pixel to the point, in no more
+/// a picture in a note is on a screen of a pixel to the point, or, of an
+/// emoji (`shape`), at the size one is on a screen of `scale`, in no more
 /// than `max_bytes` (see the [module docs](self) for what is left out of
 /// one that has more). What could not be read of them ends them where
 /// they are. `None` if that leaves fewer than two: it does not move.
-fn frames_kept(read: image::Frames<'_>, max_bytes: usize) -> Option<LoadedImage> {
+fn frames_kept(read: image::Frames<'_>, shape: ImageShape, scale: f32, max_bytes: usize) -> Option<LoadedImage> {
     // Every `stride`th frame read is kept, and the others add how long
     // they show to the one kept before them.
     let mut stride = 1;
@@ -541,8 +564,8 @@ fn frames_kept(read: image::Frames<'_>, max_bytes: usize) -> Option<LoadedImage>
         let pixels = frame.into_buffer();
         size.get_or_insert(pixels.dimensions());
         // No larger than it came, whatever the screen: there are many of
-        // them.
-        let pixels = sized(pixels, ImageShape::Original, 1.0);
+        // them. An emoji is small on any, and is made for the screen.
+        let pixels = sized(pixels, shape, if shape == ImageShape::Emoji { scale } else { 1.0 });
         bytes += pixels.as_raw().len();
         kept.push((pixels, shows));
         while bytes > max_bytes && kept.len() > 2 {
@@ -577,7 +600,7 @@ fn frames_kept(read: image::Frames<'_>, max_bytes: usize) -> Option<LoadedImage>
 /// `max_decoded_bytes`. `None` for anything else, and for one that could
 /// not be read as such: it is then read as a picture that does not move,
 /// which says what is wrong with it.
-fn animated(bytes: &[u8], max_decoded_bytes: u64, max_bytes: usize) -> Option<LoadedImage> {
+fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64, max_bytes: usize) -> Option<LoadedImage> {
     use image::codecs::gif::GifDecoder;
     use image::codecs::png::PngDecoder;
     use image::codecs::webp::WebPDecoder;
@@ -590,12 +613,13 @@ fn animated(bytes: &[u8], max_decoded_bytes: u64, max_bytes: usize) -> Option<Lo
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
             decoder.set_limits(limits).ok()?;
-            fits(decoder.dimensions()).then(|| frames_kept(decoder.into_frames(), max_bytes))?
+            fits(decoder.dimensions()).then(|| frames_kept(decoder.into_frames(), shape, scale, max_bytes))?
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
             decoder.set_limits(limits).ok()?;
-            (decoder.has_animation() && fits(decoder.dimensions())).then(|| frames_kept(decoder.into_frames(), max_bytes))?
+            (decoder.has_animation() && fits(decoder.dimensions()))
+                .then(|| frames_kept(decoder.into_frames(), shape, scale, max_bytes))?
         }
         ImageFormat::Png => {
             let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
@@ -603,7 +627,7 @@ fn animated(bytes: &[u8], max_decoded_bytes: u64, max_bytes: usize) -> Option<Lo
             if !decoder.is_apng().ok()? || !fits(decoder.dimensions()) {
                 return None;
             }
-            frames_kept(decoder.apng().ok()?.into_frames(), max_bytes)
+            frames_kept(decoder.apng().ok()?.into_frames(), shape, scale, max_bytes)
         }
         _ => None,
     }
@@ -1393,7 +1417,8 @@ mod tests {
         // each for as long as those left out after it showed.
         let colours: Vec<([u8; 3], u32)> = (0..10).map(|nth| ([nth * 20, 0, 0], 100)).collect();
         let frame = 4 * 4 * 4;
-        let thinned = animated(&gif(4, &colours), MAX_DECODED_BYTES, 4 * frame).expect("it still moves");
+        let thinned =
+            animated(&gif(4, &colours), ImageShape::Original, 1.0, MAX_DECODED_BYTES, 4 * frame).expect("it still moves");
         let animation = thinned.animation.as_ref().unwrap();
         assert_eq!(animation.frames(), 3);
         assert!(thinned.bytes() <= 4 * frame);
@@ -1402,10 +1427,10 @@ mod tests {
         assert_eq!(at(1_000), (0, 400), "as long as it was, once through");
 
         // In room for all of them, all are kept.
-        let whole = animated(&gif(4, &colours), MAX_DECODED_BYTES, 10 * frame).unwrap();
+        let whole = animated(&gif(4, &colours), ImageShape::Original, 1.0, MAX_DECODED_BYTES, 10 * frame).unwrap();
         assert_eq!(whole.animation.as_ref().unwrap().frames(), 10);
         // And what is no picture that moves is none.
-        assert!(animated(b"not a picture", MAX_DECODED_BYTES, 10 * frame).is_none());
+        assert!(animated(b"not a picture", ImageShape::Original, 1.0, MAX_DECODED_BYTES, 10 * frame).is_none());
         assert!(LoadedImage::moving(vec![(Handle::from_rgba(1, 1, vec![0; 4]), 100)], 1, 1).is_none());
     }
 
@@ -1441,7 +1466,9 @@ mod tests {
         assert!(from_kept_file(&huge).is_none());
 
         // One that moves is not kept this way.
-        let moving = animated(&gif(4, &[([255, 0, 0], 100), ([0, 255, 0], 100)]), MAX_DECODED_BYTES, 1_000_000).unwrap();
+        let moving =
+            animated(&gif(4, &[([255, 0, 0], 100), ([0, 255, 0], 100)]), ImageShape::Original, 1.0, MAX_DECODED_BYTES, 1_000_000)
+                .unwrap();
         assert!(kept_file(&moving).is_none());
     }
 
@@ -1532,5 +1559,37 @@ mod tests {
             assert!(disk.read(&refused_as, SystemTime::now()).is_none());
         });
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn an_emoji_is_kept_whole_and_small_and_moves_if_it_does() {
+        let side = super::LARGEST_EMOJI as u32;
+        let emoji = |width, height, scale| decode(&png(width, height), ImageShape::Emoji, MAX_DECODED_BYTES, scale).unwrap();
+        // Large, it is made as small as the largest one shows, on the
+        // screen it is for, and is laid out by its own size.
+        let large = emoji(512, 512, 1.0);
+        assert_eq!((kept(&large), (large.width, large.height)), ((side, side), (512, 512)));
+        assert_eq!(kept(&emoji(512, 512, 2.0)), (2 * side, 2 * side));
+        // None of it is cut away: its longer side is the one that fits.
+        assert_eq!(kept(&emoji(600, 200, 1.0)), (side, side / 3 + 1));
+        assert_eq!(kept(&emoji(200, 600, 1.0)), (side / 3 + 1, side));
+        let wide = emoji(600, 200, 1.0);
+        assert_eq!((wide.width, wide.height), (600, 200));
+        // Small, it is as it came.
+        assert_eq!(kept(&emoji(20, 16, 2.0)), (20, 16));
+
+        // One that moves keeps its frames, each as small.
+        let frames = [([255, 0, 0], 100), ([0, 255, 0], 100), ([0, 0, 255], 100)];
+        let moving = decode(&gif(200, &frames), ImageShape::Emoji, MAX_DECODED_BYTES, 1.0).unwrap();
+        let animation = moving.animation.as_ref().expect("it moves");
+        assert_eq!(animation.frames(), 3);
+        assert_eq!(kept(&moving), (side, side));
+        let Some((Handle::Rgba { width, height, .. }, _)) = animation.at(150) else { panic!("a frame of pixels") };
+        assert_eq!((*width, *height), (side, side));
+        // As any other shape it does not.
+        assert!(decode(&gif(200, &frames), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap().animation.is_none());
+        // And it is not kept on disk.
+        let asked = ImageRequest { url: "https://example.com/a.gif".into(), shape: ImageShape::Emoji };
+        assert_eq!(kept_as(&asked, 1.0), None);
     }
 }
