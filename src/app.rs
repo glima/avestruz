@@ -249,6 +249,7 @@ impl cosmic::Application for AppModel {
             reaction_suggestions,
             share_copied: None,
             picture_copied: None,
+            enlarged: None,
             bookmarks: BookmarkState::Unknown,
             bookmarks_asked_at: None,
             bookmark_pending: None,
@@ -484,6 +485,9 @@ impl cosmic::Application for AppModel {
             self.relays_answered();
         }
         let task = self.handle(message);
+        // Whatever the message did, a picture shown enlarged is over the
+        // profile it is on, and nowhere else.
+        self.enlarged_stays_on_its_profile();
         // Whatever the message did, the list on show may have got its
         // first rows by it, or be another list: it has a row marked.
         self.mark_where_the_view_is(false);
@@ -846,6 +850,14 @@ impl AppModel {
             // Profile handlers
             Message::OpenProfile(public_key) => self.handle_open_profile(public_key),
             Message::CopyNpub(public_key) => self.handle_copy_npub(public_key),
+            Message::EnlargePicture(person) => {
+                self.handle_enlarge_picture(person);
+                Task::none()
+            }
+            Message::CloseEnlarged => {
+                self.enlarged = None;
+                Task::none()
+            }
             Message::Nip05Checked { person, name, verified } => {
                 self.handle_nip05_checked(person, &name, verified);
                 Task::none()

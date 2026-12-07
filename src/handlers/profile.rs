@@ -38,6 +38,22 @@ impl AppModel {
         self.view_state == ViewState::Page && self.profile_on_top().is_some_and(|state| state.public_key == public_key)
     }
 
+    /// The picture on the profile of `person` was clicked: it shows
+    /// enlarged, over that profile, until it is clicked again or Escape
+    /// is pressed. Not if that profile is not what is on show.
+    pub fn handle_enlarge_picture(&mut self, person: PublicKey) {
+        self.enlarged = self.profile_on_show(person).then_some(person);
+    }
+
+    /// A picture shows enlarged only over the profile it is on, while
+    /// that is on show: whatever led elsewhere, by a key or otherwise, it
+    /// is not there to come back to.
+    pub(crate) fn enlarged_stays_on_its_profile(&mut self) {
+        if self.enlarged.is_some_and(|person| !self.profile_on_show(person)) {
+            self.enlarged = None;
+        }
+    }
+
     /// Whether a profile of `public_key` is open, on show or under other
     /// pages.
     fn profile_is_open(&self, public_key: PublicKey) -> bool {

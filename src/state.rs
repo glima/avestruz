@@ -1253,6 +1253,8 @@ pub struct AppModel {
     pub share_copied: Option<EventId>,
     /// The picture that was copied just now, if one was: where it is.
     pub picture_copied: Option<String>,
+    /// Whose picture shows enlarged, over their profile, if one does.
+    pub enlarged: Option<PublicKey>,
 
     /// What the account has bookmarked.
     pub bookmarks: BookmarkState,

@@ -501,6 +501,23 @@ pub fn link_line<'a>(url: &'a str, label: &'a str, accent: Color, size: u16) -> 
     rich_text(spans).size(size).wrapping(Wrapping::WordOrGlyph).width(Length::Fill).on_link_click(Message::OpenUrl).into()
 }
 
+/// `picture`, saying that it was copied, in text of `size`. Said over its
+/// corner, where it takes no room: the left one, which is over the
+/// picture however narrow that is.
+pub fn said_copied<'a>(picture: Element<'a, Message>, size: u16) -> Element<'a, Message> {
+    let said =
+        container(text(fl!("picture-copied")).size(size)).padding([2, 8]).class(cosmic::theme::Container::custom(|theme| {
+            let cosmic = theme.cosmic();
+            container::Style {
+                background: Some(Background::Color(cosmic.accent_color().into())),
+                text_color: Some(cosmic.on_accent_color().into()),
+                border: Border { radius: cosmic.corner_radii.radius_s.into(), ..Border::default() },
+                ..container::Style::default()
+            }
+        }));
+    Stack::new().push(picture).push(container(said).padding(8)).into()
+}
+
 /// One of a note's images: the picture, once it is here; the room it will
 /// take, until then; and if it can't be had, the link it came as.
 fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> Element<'a, Message> {
@@ -515,20 +532,7 @@ fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> Element<'a,
             if context.picture_copied != Some(image.url.as_str()) {
                 return picture.into();
             }
-            // Said over its corner, where it takes no room: the left one,
-            // which is over the picture however narrow that is.
-            let said = container(text(fl!("picture-copied")).size(sizes.time())).padding([2, 8]).class(
-                cosmic::theme::Container::custom(|theme| {
-                    let cosmic = theme.cosmic();
-                    container::Style {
-                        background: Some(Background::Color(cosmic.accent_color().into())),
-                        text_color: Some(cosmic.on_accent_color().into()),
-                        border: Border { radius: cosmic.corner_radii.radius_s.into(), ..Border::default() },
-                        ..container::Style::default()
-                    }
-                }),
-            );
-            Stack::new().push(picture).push(container(said).padding(8)).into()
+            said_copied(picture.into(), sizes.time())
         }
         ImageState::Loading => MediaPlaceholder::new(image.size, NOTE_IMAGE_FALLBACK_HEIGHT).radius(NOTE_IMAGE_RADIUS).into(),
         ImageState::Failed => link_line(&image.url, &image.label, accent, sizes.text()),

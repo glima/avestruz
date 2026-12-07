@@ -300,7 +300,16 @@
 //! theirs, which it is asked when the profile opens. A note there opens its
 //! thread, and Back returns to the profile where it was left.
 //!
-//! Where: [`crate::handlers::profile`], [`crate::nostr::nip05`].
+//! A click on their picture shows it enlarged: whole, and not the round
+//! middle of it, as large as it came and no larger than the popup has
+//! room for, over the profile, which is dimmed under it. It takes no
+//! room in the page, so nothing there moves, and the page is where it
+//! was when a click anywhere, or Escape, puts the picture away. A click
+//! with the right button copies it, as it does a picture in a note.
+//! Whatever leads off the profile puts it away too.
+//!
+//! Where: [`crate::handlers::profile`], [`crate::views::profile`],
+//! [`crate::nostr::nip05`].
 //!
 //! # Following
 //!

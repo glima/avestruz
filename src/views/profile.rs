@@ -5,10 +5,17 @@
 //!
 //! All of it is in one scroller, so that reading on into the notes leaves
 //! the rest behind, as wide as the popup is.
+//!
+//! A click on their picture shows it enlarged: whole, as it came and not
+//! its round middle, as large as it is and no larger than the popup has
+//! room for, over the profile, which is dimmed under it and is where it
+//! was when the picture is clicked away. It is laid over the page and
+//! takes no room in it: nothing on the page moves.
 
 use cosmic::Element;
+use cosmic::iced::widget::Stack;
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Alignment, ContentFit, Length};
+use cosmic::iced::{Alignment, Background, Border, Color, ContentFit, Length, Size, mouse};
 use cosmic::widget::{self, button, container, text};
 
 use crate::fl;
@@ -19,7 +26,7 @@ use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::nip05;
 use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
 use crate::views::components::{
-    MediaPlaceholder, POPUP_MAX_WIDTH, PlaceInScroller, avatar, link_line, list_scroller_holding, zap_icon,
+    MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, avatar, link_line, list_scroller_holding, said_copied, zap_icon,
 };
 
 /// How wide the picture on a profile is: the largest an avatar is shown,
@@ -31,6 +38,60 @@ const PROFILE_AVATAR_SIZE: f32 = LARGEST_AVATAR;
 /// shown as wide as the profile, which is no wider than the popup.
 const PROFILE_BANNER_RADIUS: f32 = 6.0;
 const PROFILE_BANNER_MAX_HEIGHT: f32 = POPUP_MAX_WIDTH / STRIP_ASPECT as f32;
+
+/// How much of the profile shows round a picture enlarged over it, at
+/// the least, how round the picture's corners are, and how dark the
+/// profile is under it: dark enough that the picture is what is looked
+/// at, in a light theme as in a dark one.
+const ENLARGED_MARGIN: f32 = 16.0;
+const ENLARGED_RADIUS: f32 = 6.0;
+const ENLARGED_DIMMED: f32 = 0.72;
+
+/// How large the room kept for an enlarged picture is across and down
+/// while it is on its way: nothing says how large it will be.
+const ENLARGED_WAITING: f32 = 240.0;
+
+/// How wide a picture `size` large shows in `room`: as wide as it is, and
+/// no wider or taller than the room, in its own proportions. Never
+/// larger than it came.
+fn enlarged_width(size: Size, room: Size) -> f32 {
+    let (width, height) = (size.width.max(1.0), size.height.max(1.0));
+    width.min(room.width).min(room.height * width / height).max(0.0)
+}
+
+/// The picture at `url` enlarged, for over a profile: the picture as it
+/// came, in the middle of the profile, which is dimmed. A click anywhere
+/// puts it away; one with the right button on the picture copies it, as
+/// it does a picture in a note, and it says so if it was `copied`.
+///
+/// It has the pointer to itself: nothing under it is pressed, scrolled
+/// or pointed at while it is there.
+fn enlarged<'a>(images: &'a ImageStore, url: &'a str, copied: bool) -> Element<'a, Message> {
+    let shown: Element<'a, Message> = match images.get(url, ImageShape::Original) {
+        ImageState::Ready(loaded) => widget::responsive(move |room| {
+            let size = Size::new(loaded.width as f32, loaded.height as f32);
+            let picture: Element<'a, Message> =
+                Picture::new(loaded).radius(ENLARGED_RADIUS).on_right_press(Message::CopyPicture(url.to_string())).into();
+            let picture = if copied { said_copied(picture, PROFILE_SMALL_SIZE) } else { picture };
+            container(container(picture).max_width(enlarged_width(size, room))).center(Length::Fill).into()
+        })
+        .into(),
+        ImageState::Loading => {
+            container(MediaPlaceholder::new(None, ENLARGED_WAITING).radius(ENLARGED_RADIUS)).max_width(ENLARGED_WAITING).into()
+        }
+        ImageState::Failed => text(fl!("profile-picture-failed")).size(PROFILE_TEXT_SIZE).into(),
+    };
+    let dimmed =
+        container(shown).center(Length::Fill).padding(ENLARGED_MARGIN).class(cosmic::theme::Container::custom(|theme| {
+            container::Style {
+                background: Some(Background::Color(Color { a: ENLARGED_DIMMED, ..Color::BLACK })),
+                text_color: Some(Color::WHITE),
+                border: Border { radius: theme.cosmic().corner_radii.radius_m.into(), ..Border::default() },
+                ..container::Style::default()
+            }
+        }));
+    widget::mouse_area(dimmed).on_press(Message::CloseEnlarged).interaction(mouse::Interaction::Idle).into()
+}
 
 /// Text sizes of a profile: the name, what the person says of themselves,
 /// and the small print.
@@ -139,7 +200,17 @@ impl AppModel {
         let profile = self.profiles.get(&state.public_key);
         let name = display_name(&self.profiles, &state.public_key);
         let picture = profile.and_then(|profile| profile.picture.as_deref());
+        let has_picture = picture.is_some();
         let picture = avatar(&self.images, picture, &state.public_key, &name, PROFILE_AVATAR_SIZE);
+        // A click on their picture shows it enlarged, if they have one.
+        let picture: Element<'a, Message> = if has_picture {
+            widget::mouse_area(picture)
+                .on_press(Message::EnlargePicture(state.public_key))
+                .interaction(mouse::Interaction::Pointer)
+                .into()
+        } else {
+            picture
+        };
 
         // The name is cut rather than wrapped when it doesn't fit.
         let mut who = widget::Column::new()
@@ -214,12 +285,109 @@ impl AppModel {
             .push(PlaceInScroller::new(&state.notes.position, &state.notes_top))
             .push(self.view_notes(&state.notes, nothing));
 
-        widget::Column::new()
+        let page: Element<'a, Message> = widget::Column::new()
             .push(self.view_profile_header())
             .push(widget::divider::horizontal::default())
             .push(
                 self.with_new_notes(list_scroller_holding(&state.notes.position, Some(&state.notes.held), content), &state.notes),
             )
-            .into()
+            .into();
+
+        // Their picture enlarged, if it was clicked: over the page, which
+        // is as it was under it.
+        let over = self
+            .enlarged
+            .filter(|person| *person == state.public_key)
+            .and_then(|person| self.profiles.get(&person))
+            .and_then(|profile| profile.picture.as_deref());
+        match over {
+            Some(url) => {
+                let copied = self.picture_copied.as_deref() == Some(url);
+                Stack::new().push(page).push(enlarged(&self.images, url, copied)).into()
+            }
+            None => page,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ENLARGED_MARGIN, enlarged, enlarged_width};
+    use crate::images::{ImageRequest, ImageShape, ImageStore, LoadedImage};
+    use crate::messages::Message;
+    use cosmic::Element;
+    use cosmic::iced::core::renderer::{Headless, Style};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+    use cosmic::iced::widget::Stack;
+    use cosmic::iced::{Color, Length, Size, mouse};
+    use cosmic::widget::image::Handle;
+
+    const URL: &str = "https://example.com/them.jpg";
+
+    /// A store that has the picture at [`URL`] as it came: `width` by
+    /// `height`, and red all over.
+    fn images_with((width, height): (u32, u32)) -> ImageStore {
+        let mut images = ImageStore::new(64_000_000).0;
+        let request = ImageRequest { url: URL.to_string(), shape: ImageShape::Original };
+        images.begin(&request);
+        let pixels = [255, 0, 0, 255].repeat(width as usize * height as usize);
+        images.finish(request, Ok(LoadedImage::still(Handle::from_rgba(width, height, pixels), width, height)));
+        images
+    }
+
+    /// How many points across and down the picture `size` large is drawn
+    /// when it is enlarged over a page `room` large, which is white, and
+    /// what is drawn in the page's corner, beside it.
+    fn drawn(size: (u32, u32), room: Size<u32>) -> ((usize, usize), [u8; 4]) {
+        let images = images_with(size);
+        let mut renderer = crate::views::components::testing::renderer();
+        let page: Element<'_, Message> = cosmic::widget::Space::new().width(Length::Fill).height(Length::Fill).into();
+        let over: Element<'_, Message> = Stack::new().push(page).push(enlarged(&images, URL, false)).into();
+        let bounds = Size::new(room.width as f32, room.height as f32);
+        let mut interface = UserInterface::build(over, bounds, Cache::default(), &mut renderer);
+        let theme = cosmic::Theme::dark();
+        let style = Style { icon_color: Color::WHITE, text_color: Color::WHITE, scale_factor: 1.0 };
+        interface.draw(&mut renderer, &theme, &style, mouse::Cursor::Unavailable);
+        let pixels = renderer.screenshot(room, 1.0, Color::WHITE);
+        let at = |x: u32, y: u32| -> [u8; 4] {
+            let from = (y * room.width + x) as usize * 4;
+            pixels[from..from + 4].try_into().unwrap()
+        };
+        let red = |pixel: [u8; 4]| pixel[0] > 200 && pixel[1] < 40 && pixel[2] < 40;
+        let across = (0..room.width).filter(|x| red(at(*x, room.height / 2))).count();
+        let down = (0..room.height).filter(|y| red(at(room.width / 2, *y))).count();
+        ((across, down), at(room.width / 2, 4))
+    }
+
+    #[test]
+    fn an_enlarged_picture_is_as_large_as_it_came_and_no_larger_than_there_is_room_for() {
+        let room = Size::new(400.0, 500.0);
+        // It fits: as it came.
+        assert_eq!(enlarged_width(Size::new(300.0, 200.0), room), 300.0);
+        // Too wide, too tall: as wide as leaves it in the room, either way.
+        assert_eq!(enlarged_width(Size::new(1000.0, 1000.0), room), 400.0);
+        assert_eq!(enlarged_width(Size::new(300.0, 1000.0), room), 150.0);
+        // A small one is not blown up; and no size or room is no reason
+        // to fail.
+        assert_eq!(enlarged_width(Size::new(48.0, 48.0), room), 48.0);
+        assert_eq!(enlarged_width(Size::new(0.0, 0.0), room), 1.0);
+        assert_eq!(enlarged_width(Size::new(300.0, 200.0), Size::ZERO), 0.0);
+    }
+
+    #[test]
+    fn it_is_drawn_whole_in_the_middle_of_a_dimmed_page() {
+        let room = Size::new(400, 500);
+        let margin = 2 * ENLARGED_MARGIN as usize;
+        // One that fits is drawn as large as it came.
+        let ((across, down), beside) = drawn((300, 200), room);
+        assert!(across.abs_diff(300) <= 2 && down.abs_diff(200) <= 2, "{across} by {down}");
+        // The page under it is dimmed: white is no longer white there.
+        assert!(beside.iter().take(3).all(|channel| *channel < 110), "{beside:?}");
+        // One larger than the room is drawn as large as the room has, less
+        // the margin, in its own proportions.
+        let ((across, down), _) = drawn((1000, 1000), room);
+        assert!(across.abs_diff(400 - margin) <= 2 && down.abs_diff(400 - margin) <= 2, "{across} by {down}");
+        let ((across, down), _) = drawn((300, 1200), room);
+        assert!(down.abs_diff(500 - margin) <= 2 && across.abs_diff((500 - margin) / 4) <= 2, "{across} by {down}");
     }
 }

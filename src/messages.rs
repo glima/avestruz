@@ -256,6 +256,10 @@ pub enum Message {
     OpenProfile(PublicKey),
     /// Copy this person's `npub` to the clipboard
     CopyNpub(PublicKey),
+    /// The picture on this person's profile was clicked: show it enlarged, over their profile
+    EnlargePicture(PublicKey),
+    /// The enlarged picture was clicked: put it away
+    CloseEnlarged,
     /// The domain in the name this person gives as theirs was asked whether it is
     Nip05Checked { person: PublicKey, name: String, verified: bool },
     /// Follow this person, or stop following them. `first_list` when the account

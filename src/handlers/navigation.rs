@@ -590,10 +590,14 @@ impl AppModel {
         }
     }
 
-    /// Escape was pressed: put away what was opened last. A menu open
-    /// over the list, if one is; the popup itself otherwise, as a click
-    /// outside it would, with everything in it kept as it is.
+    /// Escape was pressed: put away what was opened last. A picture shown
+    /// enlarged, or a menu open over the list, if one is; the popup
+    /// itself otherwise, as a click outside it would, with everything in
+    /// it kept as it is.
     pub fn handle_escape(&mut self) -> Task<cosmic::Action<Message>> {
+        if self.enlarged.take().is_some() {
+            return Task::none();
+        }
         let who = self.who_menu.take().is_some() | self.via_menu.take().is_some() | self.seen_menu.take().is_some();
         if who || self.repost_menu.is_some() || self.reaction_menu.is_some() || self.menu_open || self.videos.speed_menu() {
             self.repost_menu = None;
@@ -647,6 +651,7 @@ impl AppModel {
         self.menu_open = false;
         self.share_copied = None;
         self.picture_copied = None;
+        self.enlarged = None;
         self.videos.pause();
         self.keep_draft()
     }
