@@ -9,7 +9,7 @@
 //! | `k` | The one before |
 //! | Home | The very top: its first row is marked |
 //! | Page Down, Page Up | A page further down what is on show, or up: most of what is in view, in any view that scrolls |
-//! | `l`, Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
+//! | Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
 //! | `y` | Copy a link to the marked note that anyone can open, as the chain link under it does |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
 //! | →, ← | Show all of the marked note, if it is a long one, and cut it again: what the button under its text does |
@@ -18,6 +18,7 @@
 //! | `c` | Write a new note, as the pencil above the feed does |
 //! | `r` | Reply to the marked note, as the arrow under it does |
 //! | `R` | Offer the ways to pass the marked note on, as its repost action does: see below |
+//! | `l` | Offer what to react to the marked note with, as its like does, with the keyboard at the like: → and ← go along what is offered, Enter takes it, and `l` again or Escape puts it away. The last of them is the way to every emoji there is, where what is typed finds one and Enter takes the first found. Not for a note the account reacted to |
 //! | `z` | Zap the marked note, as the bolt under it does |
 //! | `b` | Bookmark the marked note, or take its bookmark off, as the ribbon under it does |
 //! | `B` | Show the bookmarks, over the list on show |
@@ -102,7 +103,7 @@ use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
 use crate::nostr::thread::ShownRow;
 use crate::previews::PreviewState;
-use crate::state::{AppModel, Expanded, FeedState, Page, Passing, PasteAs, RepostMenu, Step, ViewState};
+use crate::state::{AppModel, Expanded, FeedState, Page, Passing, PasteAs, ReactionMenu, RepostMenu, Step, ViewState};
 use crate::views::components::{RowHeights, RowSizes, Showing, estimated_note_height, estimated_notification_height};
 use crate::views::search::search_input_id;
 use crate::views::thread::estimated_row_height;
@@ -494,8 +495,9 @@ impl AppModel {
     /// exactly. After a jump over rows never shown, a row above may be
     /// off by what its estimate was, as scrolling up to it would be.
     pub fn handle_step_note(&mut self, step: Step) -> Task<cosmic::Action<Message>> {
-        // With the repost menu open, the keys are the menu's.
-        if self.repost_menu.is_some() {
+        // With the repost menu open, or what to react with on offer, the
+        // keys are the menu's.
+        if self.repost_menu.is_some() || self.reaction_menu.is_some() {
             return self.handle_step_choice(step);
         }
         if !self.keys_are_the_lists() {
@@ -553,9 +555,14 @@ impl AppModel {
         Some(row)
     }
 
-    /// `l` or Enter was pressed: open the row the keyboard is at (see
+    /// Enter was pressed: open the row the keyboard is at (see
     /// [`Self::row_at_the_keys`]), as a click on it does.
     pub fn handle_open_marked(&mut self) -> Task<cosmic::Action<Message>> {
+        // With what to react with on offer, the key takes what the
+        // keyboard is at in it.
+        if self.reaction_menu.is_some() && self.popup.is_some() {
+            return self.take_reaction_at_the_keys();
+        }
         // With the repost menu open, the key takes what the keyboard is
         // at in it.
         if let Some(menu) = self.repost_menu.filter(|_| self.popup.is_some()) {
@@ -634,7 +641,14 @@ impl AppModel {
     /// the left), as the button under its text does, and with what that
     /// does to where the list is. Nothing, of a note that is not long, or
     /// that shows so already (see [`folds`]).
+    ///
+    /// With what to react with on offer, which is a row, the arrows go
+    /// along it.
     pub fn handle_fold_marked(&mut self, in_full: bool) -> Task<cosmic::Action<Message>> {
+        if self.reaction_menu.is_some() && self.popup.is_some() {
+            self.step_reaction(in_full);
+            return Task::none();
+        }
         let Some(id) = self.row_at_the_keys().and_then(|row| row.note) else {
             return Task::none();
         };
@@ -684,10 +698,34 @@ impl AppModel {
         Task::none()
     }
 
-    /// An arrow up or down was pressed, or `j` or `k` with the repost
-    /// menu open: the keyboard goes to the next of the ways the menu
-    /// offers, or the one before. Nothing, with no such menu open.
+    /// `l` was pressed: offer what to react to the note the keyboard is
+    /// at with, as its like does, with the keyboard at the first of them,
+    /// which is the like; or put the offer away, if it is showing. Not to
+    /// an account that can't publish, and not for a note it reacted to: a
+    /// note is reacted to once.
+    pub fn handle_react_marked(&mut self) -> Task<cosmic::Action<Message>> {
+        if self.reaction_menu.take().is_some() || !self.can_publish() {
+            return Task::none();
+        }
+        if let Some(note) = self.row_at_the_keys().and_then(|row| row.note) {
+            let reacted = self.engagement.get(&note).is_some_and(|engagement| engagement.reaction.is_some());
+            if !reacted {
+                self.repost_menu = None;
+                self.reaction_menu = Some(ReactionMenu { at: Some(0), ..ReactionMenu::new(note) });
+            }
+        }
+        Task::none()
+    }
+
+    /// An arrow up or down was pressed, or `j` or `k` with a menu open:
+    /// the keyboard goes to the next of the ways the repost menu offers,
+    /// or the one before; or to the next of what is offered to react
+    /// with. Nothing, with no such menu open.
     pub fn handle_step_choice(&mut self, step: Step) -> Task<cosmic::Action<Message>> {
+        if self.reaction_menu.is_some() && self.popup.is_some() {
+            self.step_reaction(step == Step::Next);
+            return Task::none();
+        }
         if let Some(menu) = self.repost_menu.filter(|_| self.popup.is_some()) {
             let reposted = self.engagement.get(&menu.note).is_some_and(|engagement| engagement.reposted);
             self.repost_menu = Some(RepostMenu { at: stepped_way(Passing::open_to(reposted), menu.at, step), ..menu });
@@ -855,6 +893,32 @@ mod tests {
             client: None,
             article: None,
         }
+    }
+
+    #[test]
+    fn the_keyboard_goes_along_what_is_offered_to_react_with_and_no_further() {
+        use crate::state::ReactionMenu;
+        // The like, three emoji, and the way to the rest: five.
+        let offered = 5;
+        let step = |at, forward| ReactionMenu::stepped(at, offered, forward);
+        // It opens at the like; right and left go along the row, and
+        // stop at either end.
+        assert_eq!(step(Some(0), true), Some(1));
+        assert_eq!(step(Some(3), true), Some(4));
+        assert_eq!(step(Some(4), true), Some(4));
+        assert_eq!(step(Some(1), false), Some(0));
+        assert_eq!(step(Some(0), false), Some(0));
+        // A menu a click opened has the keyboard at nothing: right comes
+        // to the first, and left to the last.
+        assert_eq!(step(None, true), Some(0));
+        assert_eq!(step(None, false), Some(4));
+        // Fewer offered than there were, and none at all.
+        assert_eq!(ReactionMenu::stepped(Some(4), 2, false), Some(0));
+        assert_eq!(ReactionMenu::stepped(Some(4), 2, true), Some(1));
+        assert_eq!(ReactionMenu::stepped(None, 0, true), None);
+        // As a click opens it, the keyboard is at nothing.
+        let note = nostr_sdk::prelude::EventId::from_byte_array([1; 32]);
+        assert_eq!(ReactionMenu::new(note).at, None);
     }
 
     #[test]

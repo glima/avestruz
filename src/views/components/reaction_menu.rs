@@ -14,6 +14,7 @@ use cosmic::Element;
 use cosmic::iced::widget::scrollable;
 use cosmic::iced::widget::text::Shaping;
 use cosmic::iced::{Alignment, Color, Length};
+use cosmic::widget::button::Catalog;
 use cosmic::widget::{self, button, container, icon, text, text_input};
 use nostr_sdk::prelude::EventId;
 
@@ -49,14 +50,27 @@ pub fn emoji_search_id() -> widget::Id {
     EMOJI_SEARCH.clone()
 }
 
+/// How something to react with looks while the keyboard is at it: as one
+/// the pointer is over, wherever the pointer is.
+fn at_the_keys() -> cosmic::theme::Button {
+    use cosmic::theme::Button::Text;
+    cosmic::theme::Button::Custom {
+        active: Box::new(|focused, theme| theme.hovered(focused, false, &Text)),
+        hovered: Box::new(|focused, theme| theme.hovered(focused, false, &Text)),
+        pressed: Box::new(|focused, theme| theme.pressed(focused, false, &Text)),
+        disabled: Box::new(|theme| theme.disabled(&Text)),
+    }
+}
+
 /// `shown`, in the room one thing to react with has, doing `on_press`
-/// when pressed.
-fn cell<'a>(shown: impl Into<Element<'a, Message>>, on_press: Message) -> Element<'a, Message> {
+/// when pressed: shown as one the pointer is over if the keyboard is `at`
+/// it.
+fn cell_at<'a>(shown: impl Into<Element<'a, Message>>, on_press: Message, at: bool) -> Element<'a, Message> {
     button::custom(container(shown).center(Length::Fill))
         .padding(0)
         .width(Length::Fixed(EMOJI_CELL))
         .height(Length::Fixed(EMOJI_CELL))
-        .class(cosmic::theme::Button::Text)
+        .class(if at { at_the_keys() } else { cosmic::theme::Button::Text })
         .on_press(on_press)
         .into()
 }
@@ -66,9 +80,15 @@ fn cell<'a>(shown: impl Into<Element<'a, Message>>, on_press: Message) -> Elemen
 /// one colour would take the colour of a button otherwise, where it is
 /// what is said and not what is done.
 fn emoji_cell<'a>(note: EventId, emoji: &str) -> Element<'a, Message> {
+    emoji_cell_at(note, emoji, false)
+}
+
+/// As [`emoji_cell`], shown as one the pointer is over if the keyboard is
+/// `at` it.
+fn emoji_cell_at<'a>(note: EventId, emoji: &str, at: bool) -> Element<'a, Message> {
     let color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let shown = text(emoji.to_string()).size(EMOJI_SIZE).shaping(Shaping::Advanced).class(cosmic::theme::Text::Color(color));
-    cell(shown, Message::React(note, Reaction::Emoji(emoji.to_string())))
+    cell_at(shown, Message::React(note, Reaction::Emoji(emoji.to_string())), at)
 }
 
 /// What is offered, set apart from what it is over as a menu is.
@@ -77,19 +97,20 @@ fn offered<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message>
 }
 
 /// The row offered first: the like, each of `suggested`, and the way to
-/// every other emoji.
-fn reaction_row<'a>(note: EventId, suggested: &[String]) -> Element<'a, Message> {
+/// every other emoji. The keyboard is at the one that is `at` among them,
+/// if it is at one, which shows as one the pointer is over.
+fn reaction_row<'a>(note: EventId, suggested: &[String], at: Option<usize>) -> Element<'a, Message> {
     let like = widget::tooltip(
-        cell(icon::icon(like_icon(false)).size(EMOJI_SIZE), Message::React(note, Reaction::Like)),
+        cell_at(icon::icon(like_icon(false)).size(EMOJI_SIZE), Message::React(note, Reaction::Like), at == Some(0)),
         text(fl!("note-like")).size(12),
         widget::tooltip::Position::Top,
     );
     let more = widget::tooltip(
-        cell(icon::from_name("view-more-symbolic").size(16), Message::OpenEmojiPicker),
+        cell_at(icon::from_name("view-more-symbolic").size(16), Message::OpenEmojiPicker, at == Some(suggested.len() + 1)),
         text(fl!("note-react-more")).size(12),
         widget::tooltip::Position::Top,
     );
-    let emoji = suggested.iter().map(|emoji| emoji_cell(note, emoji));
+    let emoji = suggested.iter().enumerate().map(|(place, emoji)| emoji_cell_at(note, emoji, at == Some(place + 1)));
     offered(widget::Row::with_children(std::iter::once(like.into()).chain(emoji).chain([more.into()])).align_y(Alignment::Center))
 }
 
@@ -97,8 +118,10 @@ fn reaction_row<'a>(note: EventId, suggested: &[String]) -> Element<'a, Message>
 /// groups, and the emoji of the group chosen or those found.
 fn emoji_picker<'a>(note: EventId, picker: &'a EmojiPicker) -> Element<'a, Message> {
     let across = PICKER_COLUMNS as f32 * EMOJI_CELL + PICKER_SCROLLBAR_ROOM;
-    let search =
-        text_input(fl!("emoji-search-placeholder"), &picker.typed).id(emoji_search_id()).on_input(Message::EmojiSearchTyped);
+    let search = text_input(fl!("emoji-search-placeholder"), &picker.typed)
+        .id(emoji_search_id())
+        .on_input(Message::EmojiSearchTyped)
+        .on_submit(|_| Message::EmojiSearchSubmitted);
 
     // The groups, each stood for by its first emoji; the one on show is
     // marked, unless what is typed has put a search in its place.
@@ -140,6 +163,6 @@ fn emoji_picker<'a>(note: EventId, picker: &'a EmojiPicker) -> Element<'a, Messa
 pub fn reaction_menu<'a>(menu: &'a ReactionMenu, suggested: &[String]) -> Element<'a, Message> {
     match &menu.picker {
         Some(picker) => emoji_picker(menu.note, picker),
-        None => reaction_row(menu.note, suggested),
+        None => reaction_row(menu.note, suggested, menu.at),
     }
 }

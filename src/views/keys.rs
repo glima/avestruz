@@ -81,7 +81,7 @@ impl AppModel {
                 (&["j", "k"], fl!("keys-step")),
                 (&["Home"], fl!("keys-top")),
                 (&["Page Down", "Page Up"], fl!("keys-page")),
-                (&["l", "Enter"], fl!("keys-open")),
+                (&["Enter"], fl!("keys-open")),
                 (&["h", "Backspace"], fl!("keys-go-back")),
                 (&["."], fl!("keys-new")),
                 (&["c"], fl!("keys-compose")),
@@ -97,6 +97,7 @@ impl AppModel {
             vec![
                 (&["r"], fl!("keys-reply")),
                 (&["R"], fl!("keys-repost")),
+                (&["l"], fl!("keys-react")),
                 (&["z"], fl!("keys-zap")),
                 (&["b"], fl!("keys-bookmark")),
                 (&["a"], fl!("keys-author")),

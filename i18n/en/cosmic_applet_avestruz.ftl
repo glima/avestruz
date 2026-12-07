@@ -183,6 +183,7 @@ keys-play = Play the marked note's video, or hold it. If a link comes first in t
 keys-fold = Show all of the marked note, if it is a long one, and cut it again
 keys-reply = Reply to the marked note
 keys-repost = Repost or quote the marked note: the arrows up and down choose which, and Enter does it
+keys-react = React to the marked note: the arrows to the side choose what with, and Enter does it
 keys-zap = Zap the marked note
 keys-bookmark = Bookmark the marked note, or take its bookmark off
 keys-author = Show the profile of the marked note's author

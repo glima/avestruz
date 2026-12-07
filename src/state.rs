@@ -1019,6 +1019,33 @@ pub struct ReactionMenu {
     pub note: EventId,
     /// Every emoji there is, to pick from, once asked for.
     pub picker: Option<EmojiPicker>,
+    /// Which of what is offered first the keyboard is at, once the
+    /// keyboard was used on the menu: the like is the first, the emoji
+    /// offered come after it, and the way to all the others is the last.
+    /// It is shown as one the pointer is over, and Enter takes it.
+    pub at: Option<usize>,
+}
+
+impl ReactionMenu {
+    /// The menu for `note`, as a click opens it: the keyboard at nothing.
+    pub fn new(note: EventId) -> Self {
+        Self { note, picker: None, at: None }
+    }
+
+    /// Where the keyboard is among `offered` things after a step from
+    /// where it is: the next, or the one before, and no further than the
+    /// first or the last. From none of them, the first, or the last if
+    /// the step is back.
+    #[must_use]
+    pub fn stepped(at: Option<usize>, offered: usize, forward: bool) -> Option<usize> {
+        let last = offered.checked_sub(1)?;
+        Some(match (at, forward) {
+            (None, true) => 0,
+            (None, false) => last,
+            (Some(at), true) => (at + 1).min(last),
+            (Some(at), false) => at.min(last).saturating_sub(1),
+        })
+    }
 }
 
 /// Every emoji there is, to pick one from: a group of them at a time, or

@@ -132,7 +132,7 @@
 //! | `k` | The one before |
 //! | Home | The very top, and its first note |
 //! | Page Down, Page Up | A page down what is on show, and up: most of what is in view, in any view that scrolls, the settings and the like too |
-//! | `l` or Enter | Open the marked note: its thread; a folded answer in a thread, in full |
+//! | Enter | Open the marked note: its thread; a folded answer in a thread, in full |
 //! | `y` | Copy a share link to the marked note |
 //! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
 //! | → and ← | Show all of the marked note, if it is a long one, and cut it again |
@@ -141,6 +141,7 @@
 //! | `c` | Write a new note |
 //! | `r` | Reply to the marked note |
 //! | `R` | Repost or quote the marked note: its menu opens, the arrows up and down choose which, and Enter does it |
+//! | `l` | React to the marked note: what to react with opens, with the like marked; the arrows to the side choose, and Enter does it. The last choice is every emoji there is: type to find one, and Enter takes the first found |
 //! | `z` | Zap the marked note |
 //! | `b` | Bookmark the marked note, or take its bookmark off |
 //! | `B` | Show the bookmarks |
@@ -273,7 +274,7 @@
 //! network: itself, those it follows, and whoever the provider ranks
 //! high enough. An answer from outside it shows **folded**: one line
 //! with who wrote it, "Outside your network", and how many answers are
-//! under it, and nothing of what it says; a click, or `l` or Enter with
+//! under it, and nothing of what it says; a click, or Enter with
 //! the keyboard at it, shows it in full. The note the thread was opened
 //! for is never folded, nor what it answers, nor anything whoever
 //! started the thread wrote, nor an answer that somebody in the network
@@ -783,7 +784,7 @@
 //! contact list.
 //! A reply, a mention or a quote from somebody outside your network (see
 //! Threads) shows folded here as there: one line with who wrote it and
-//! when, which a click, or `l` or Enter, shows in full. It is not counted
+//! when, which a click, or Enter, shows in full. It is not counted
 //! as new, and lights no dot. A reaction, a repost or a zap is one line
 //! already, and shows whoever it is from.
 //!

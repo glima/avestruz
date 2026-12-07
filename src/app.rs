@@ -410,7 +410,8 @@ impl cosmic::Application for AppModel {
                         Key::Named(Named::Home) => Some(Message::StepNote(Step::Top)),
                         Key::Named(Named::PageDown) => Some(Message::Page { down: true }),
                         Key::Named(Named::PageUp) => Some(Message::Page { down: false }),
-                        Key::Character("l") | Key::Named(Named::Enter) => Some(Message::OpenMarked),
+                        Key::Named(Named::Enter) => Some(Message::OpenMarked),
+                        Key::Character("l") => Some(Message::ReactMarked),
                         Key::Character("h") => Some(Message::GoBack),
                         Key::Named(Named::Backspace) => Some(Message::Backspace { held: repeat }),
                         Key::Character(".") => Some(Message::ShowWaiting),
@@ -523,6 +524,7 @@ impl AppModel {
             Message::FoldMarked { in_full } => self.handle_fold_marked(in_full),
             Message::ReplyMarked => self.handle_reply_marked(),
             Message::RepostMarked => self.handle_repost_marked(),
+            Message::ReactMarked => self.handle_react_marked(),
             Message::StepChoice(step) => self.handle_step_choice(step),
             Message::ZapMarked => self.handle_zap_marked(),
             Message::BookmarkMarked => self.handle_bookmark_marked(),
@@ -883,6 +885,7 @@ impl AppModel {
                 Task::none()
             }
             Message::OpenEmojiPicker => self.handle_open_emoji_picker(),
+            Message::EmojiSearchSubmitted => self.handle_emoji_search_submitted(),
             Message::EmojiSearchTyped(typed) => {
                 self.handle_emoji_search_typed(typed);
                 Task::none()

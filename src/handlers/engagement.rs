@@ -184,7 +184,7 @@ impl AppModel {
         self.via_menu = None;
         self.seen_menu = None;
         let showing = self.reaction_menu.as_ref().is_some_and(|menu| menu.note == id);
-        self.reaction_menu = (!showing).then_some(ReactionMenu { note: id, picker: None });
+        self.reaction_menu = (!showing).then(|| ReactionMenu::new(id));
     }
 
     /// Show every emoji there is, in place of the few offered first, with
@@ -200,6 +200,52 @@ impl AppModel {
     /// The emoji picker, if it is open.
     fn emoji_picker_mut(&mut self) -> Option<&mut EmojiPicker> {
         self.reaction_menu.as_mut()?.picker.as_mut()
+    }
+
+    /// How many things the row offered first has: the like, the emoji
+    /// offered, and the way to all the others.
+    fn reactions_offered(&self) -> usize {
+        self.reaction_suggestions.len() + 2
+    }
+
+    /// The keyboard goes to the next of what is offered to react with, or
+    /// to the one before: along the row offered first. Not among every
+    /// emoji there is, where what is typed finds one.
+    pub(crate) fn step_reaction(&mut self, forward: bool) {
+        let offered = self.reactions_offered();
+        if let Some(menu) = self.reaction_menu.as_mut().filter(|menu| menu.picker.is_none()) {
+            menu.at = ReactionMenu::stepped(menu.at, offered, forward);
+        }
+    }
+
+    /// Take what the keyboard is at in the row offered first: the like,
+    /// one of the emoji offered, or the way to all the others. Nothing,
+    /// if it is at none of them.
+    pub(crate) fn take_reaction_at_the_keys(&mut self) -> Task<cosmic::Action<Message>> {
+        let Some((note, at)) =
+            self.reaction_menu.as_ref().filter(|menu| menu.picker.is_none()).and_then(|menu| Some((menu.note, menu.at?)))
+        else {
+            return Task::none();
+        };
+        match at.checked_sub(1) {
+            None => self.handle_react(note, Reaction::Like),
+            Some(place) => match self.reaction_suggestions.get(place).cloned() {
+                Some(emoji) => self.handle_react(note, Reaction::Emoji(emoji)),
+                None => self.handle_open_emoji_picker(),
+            },
+        }
+    }
+
+    /// Enter was pressed in the field an emoji is found by: react with
+    /// the first of those found, which is the one at the top left.
+    pub fn handle_emoji_search_submitted(&mut self) -> Task<cosmic::Action<Message>> {
+        let Some((note, picker)) = self.reaction_menu.as_ref().and_then(|menu| Some((menu.note, menu.picker.as_ref()?))) else {
+            return Task::none();
+        };
+        match emoji::found(&picker.typed, picker.group).first() {
+            Some(first) => self.handle_react(note, Reaction::Emoji((*first).to_string())),
+            None => Task::none(),
+        }
     }
 
     /// What to find an emoji by was typed.

@@ -3089,7 +3089,7 @@ mod tests {
         // On offer: the like first, then the emoji used most, then the
         // way to the others. The heart puts the offer away, and so does a
         // click anywhere else, which does nothing more.
-        let menu = ReactionMenu { note: said.id, picker: None };
+        let menu = ReactionMenu::new(said.id);
         let offered = |x: f32| clicked_down_reacting(&said, None, Some(&menu), x);
         let pressed = |x: f32| offered(x).into_iter().filter(|came| !came.ends_with("close")).collect::<Vec<_>>();
         assert_eq!(pressed(cell(0.0)), ["reactions", "like"]);
@@ -3100,12 +3100,15 @@ mod tests {
         assert!(offered(WIDTH / 2.0 + 150.0).iter().all(|came| came == "close"), "beside it, the row does nothing");
 
         // For another note it is not this row's to show.
-        let another = ReactionMenu { note: EventId::from_byte_array([9; 32]), picker: None };
+        let another = ReactionMenu::new(EventId::from_byte_array([9; 32]));
         assert!(clicked_down_reacting(&said, None, Some(&another), cell(1.0)).iter().all(|came| came != "emoji"));
 
         // Every emoji there is, once asked for: the groups, and under
         // them the emoji, each of which reacts.
-        let picking = ReactionMenu { note: said.id, picker: Some(EmojiPicker { typed: String::new(), group: Group::Flags }) };
+        let picking = ReactionMenu {
+            picker: Some(EmojiPicker { typed: String::new(), group: Group::Flags }),
+            ..ReactionMenu::new(said.id)
+        };
         let picked = clicked_down_reacting(&said, None, Some(&picking), cell(1.0));
         assert!(picked.iter().any(|came| came == "group") && picked.iter().any(|came| came == "emoji"), "{picked:?}");
 

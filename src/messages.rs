@@ -128,6 +128,8 @@ pub enum Message {
     ShareMarked,
     /// Space was pressed there: play the video the note the keyboard is at links to first, or hold it; or follow its link, if that is first
     PlayMarked,
+    /// `l` was pressed there: offer what to react to the note the keyboard is at with, or put the offer away
+    ReactMarked,
     /// The arrow to the right, or to the left, was pressed there: show all of the long note the keyboard is at, or cut it again
     FoldMarked {
         /// All of it (the arrow to the right), or cut (the one to the left).
@@ -434,6 +436,8 @@ pub enum Message {
     OpenEmojiPicker,
     /// What to find an emoji by was typed
     EmojiSearchTyped(String),
+    /// Enter was pressed there: react with the first emoji found
+    EmojiSearchSubmitted,
     /// Show this group of emoji to pick from
     EmojiGroup(Group),
     /// React to this note: with a like, or with an emoji
