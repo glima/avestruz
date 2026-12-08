@@ -113,6 +113,7 @@ impl AppModel {
                 (&["Ctrl+Enter"], fl!("keys-publish")),
                 (&["Ctrl+P"], fl!("keys-preview")),
                 (&[":"], fl!("keys-emoji")),
+                (&["@"], fl!("keys-mention")),
                 (&["Alt+B", "Alt+F"], fl!("keys-word-move")),
                 (&["Alt+Backspace", "Alt+D"], fl!("keys-word-delete")),
                 (&["Ctrl+U", "Ctrl+K"], fl!("keys-line-delete")),

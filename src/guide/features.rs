@@ -158,6 +158,7 @@
 //! | Ctrl+U, Ctrl+K | In the composer: rub out up to the start of the line, or up to its end |
 //! | Ctrl+E | In the composer: to the end of the line |
 //! | `:` | In the composer, with two letters or more of an emoji's short code after it: offers the emoji; the arrows up and down mark one, Enter or Tab takes it, Esc puts them away |
+//! | `@` | In the composer, with the start of a name after it: offers who it may be, those you follow first; the same keys take one |
 //! | Ctrl+Shift+S | Save a picture of the popup, as it shows, to your pictures folder (`avestruz-<date>_<time>.png`) |
 //!
 //! The note the keyboard is at has a short bar beside it, in the accent
@@ -492,7 +493,7 @@
 //! relay has taken it; until then the text stays in the composer. Notes,
 //! replies, comments, reposts and reactions go to the account's own relays and,
 //! for the people they name, to the relays those people read, as their
-//! relay lists say (NIP-65): two for each. Hashtags
+//! relay lists say (NIP-65): all of them. Hashtags
 //! and people mentioned are tagged, and a reply names its conversation as
 //! NIP-10 says; an answer to a comment, or to what comments are about, goes
 //! out as a comment (NIP-22). With **Say it was written with Avestruz**
@@ -538,6 +539,22 @@
 //! whole between two colons (`:tada:`) is its emoji at once. The short
 //! codes are GitHub's. A colon in a time, in an address or after a
 //! letter starts none ([`crate::handlers::completing`]).
+//!
+//! Somebody is named the same way: an at sign and the start of their
+//! name (`@fi`) offers who it may be in a list under the text, with their
+//! picture, and after their name what tells two of the same name apart:
+//! the name they give at a domain, for those you follow, and for anyone
+//! else their key cut short, since nobody has checked that name. Those you
+//! follow come first, then anyone else whose name is known here, as
+//! those in the conversation are; what is known of those you follow is
+//! read when the composer opens. The same keys take one. The one taken
+//! stands in the text as `@name`, which is what you read while you write;
+//! what goes out names them by their key (`nostr:npub1…`, NIP-27), which
+//! every client shows as their name, and tags them, so that it is sent
+//! where they read. Preview shows it as it will be. Only a name taken
+//! from the list is somebody: `@name` typed out by hand is the text it
+//! is, since a name is nobody's alone; and an at sign after a letter, as
+//! in an address, starts nothing ([`crate::nostr::mentions`]).
 //!
 //! Text pasted into a new note from a page in a browser comes with the
 //! page's address, where the browser says it (Firefox and Chromium do,

@@ -68,6 +68,7 @@ pub mod engagement;
 pub mod feed;
 pub mod kept_drafts;
 pub mod markdown;
+pub mod mentions;
 pub mod models;
 pub mod nip05;
 pub mod notifications;

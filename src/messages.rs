@@ -362,12 +362,12 @@ pub enum Message {
     ComposePastedText { text: String, from: Option<String> },
     /// What was pasted from a page is meant as this: a quote of the page, the text alone, or nothing
     PasteAs(PasteAs),
-    /// An arrow was pressed while emoji are offered for what is typed after a colon: mark the next, or the one before
-    EmojiHintStep(Step),
-    /// One of the emoji offered was taken: the one at this place, or the one marked
-    EmojiHintChoose(Option<usize>),
-    /// Escape was pressed while emoji are offered: put them away
-    EmojiHintClose,
+    /// An arrow was pressed while emoji are offered for what is typed after a colon, or people for what is typed after an at sign: mark the next, or the one before
+    HintStep(Step),
+    /// One of those offered was taken: the one at this place, or the one marked
+    HintChoose(Option<usize>),
+    /// Escape was pressed while they are offered: put them away
+    HintClose,
     /// The passage a new note is about was taken out: it is a note of its own again
     DropHighlight,
     /// The file so numbered is on a media server, or isn't

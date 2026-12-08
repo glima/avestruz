@@ -61,6 +61,7 @@ use crate::nostr::client::{NostrService, RelayUse};
 use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::engagement::{Doer, Engagement, Left, Mark};
 use crate::nostr::feed::{Feed, Pending};
+use crate::nostr::mentions::Mentioned;
 use crate::nostr::models::{HandlerAddress, Note, Profile};
 use crate::nostr::notifications::Notifications;
 use crate::nostr::relay_info::RelayInfo;
@@ -798,10 +799,28 @@ pub struct Composer {
     /// The emoji offered for the short code that is being typed where
     /// the cursor is, if one is (see [`crate::handlers::completing`]).
     pub emoji: Option<EmojiHint>,
+    /// The people offered for the name that is being typed after an at
+    /// sign where the cursor is, if one is: never while emoji are.
+    pub mention: Option<MentionHint>,
+    /// The names in the text that stand for somebody, each taken from
+    /// those offered: what goes out names them by key (see
+    /// [`crate::nostr::mentions`]).
+    pub mentions: Vec<Mentioned>,
     /// The passage a new note is about, and the page it is from, if it
     /// is to go out as a highlight of that page (NIP-84): what is
     /// written is then what is said of the passage.
     pub highlight: Option<Highlighted>,
+}
+
+/// The people offered for a name that is being typed in the composer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MentionHint {
+    /// What is typed of the name, after its at sign.
+    pub typed: String,
+    /// Who it may be, the likeliest first: never nobody.
+    pub found: Vec<PublicKey>,
+    /// Which of them is marked: the one Enter takes.
+    pub at: usize,
 }
 
 /// The emoji offered for a short code that is being typed in the

@@ -2944,7 +2944,10 @@ impl NostrService {
     /// ever keeps the newest, and the answer is read back from there: a
     /// relay that is behind doesn't undo a newer profile already seen.
     pub async fn fetch_profiles(&self, authors: Vec<PublicKey>) -> Vec<(PublicKey, Profile)> {
-        let fetched = match self.fetch(vec![Filter::new().kind(Kind::Metadata).authors(authors.clone())]).await {
+        // Many at once, when it is everyone the account follows: in
+        // filters no relay finds too long.
+        let asking = |chunk: &[PublicKey]| Filter::new().kind(Kind::Metadata).authors(chunk.iter().copied());
+        let fetched = match self.fetch(authors.chunks(AUTHORS_PER_FILTER).map(asking).collect()).await {
             Ok(events) => newest_profiles(events),
             Err(e) => {
                 tracing::warn!("profiles could not be fetched: {e:?}");

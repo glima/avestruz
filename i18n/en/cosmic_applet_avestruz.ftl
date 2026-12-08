@@ -197,6 +197,7 @@ keys-help = Show this list
 keys-publish = Publish what is being written
 keys-preview = See what is being written as it will show, and go back to writing it
 keys-emoji = While writing, with two letters or more of an emoji's name after it: offers the emoji (↑ ↓, Enter)
+keys-mention = While writing, with the start of a name after it: offers who to mention, those you follow first (↑ ↓, Enter)
 keys-word-move = While writing: back a word, or forward one
 keys-word-delete = While writing: delete the word before the cursor, or the one after (also Ctrl+W, Ctrl+Backspace and Ctrl+Delete)
 keys-line-delete = While writing: delete to the start of the line, or to its end (Ctrl+E goes to its end)

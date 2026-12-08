@@ -85,6 +85,7 @@ use crate::nostr::blossom;
 use crate::nostr::client::{NostrService, PublishError};
 use crate::nostr::compose::{self, Target};
 use crate::nostr::feed::Listing;
+use crate::nostr::mentions;
 use crate::nostr::models::Note;
 use crate::state::{AppModel, Composer, Preview, ViewState};
 use crate::views::compose::COMPOSE_EDITOR_ID;
@@ -173,10 +174,11 @@ fn going_out_with(mut said: Vec<Tag>, named: bool) -> Vec<Tag> {
 }
 
 /// What is in `composer` as it would go out: the text, without the space
-/// around it, and under the text of a quote the address of the note it
-/// quotes.
+/// around it and with the people it names by name named by key, and under
+/// the text of a quote the address of the note it quotes.
 fn outgoing(composer: &Composer) -> String {
-    let text = composer.content.text().trim().to_string();
+    // Those it names by name, it names by key (see `nostr::mentions`).
+    let text = mentions::written_out(composer.content.text().trim(), &composer.mentions);
     match (composer.target, &composer.about) {
         (Target::Quote(_), Some(quoted)) => compose::quote(&text, quoted),
         _ => text,
@@ -226,8 +228,16 @@ impl AppModel {
         if !self.can_publish() {
             return Task::none();
         }
-        let mut content = Content::with_text(self.drafts.get(target));
+        // What was kept names people by key: by name again here, as far
+        // as their names are known.
+        let name_of = |person: &PublicKey| Some(self.profiles.get(person)?.plain_name()?.into_owned());
+        let (written, named) = mentions::shown(self.drafts.get(target), name_of);
+        let mut content = Content::with_text(&written);
         content.perform(Action::Move(Motion::DocumentEnd));
+        // Whoever is followed may be named: what is known of them is at
+        // hand by the time an at sign is typed.
+        let follows = self.follows.clone().unwrap_or_default();
+        let people = self.look_up_people(follows);
         self.composer = Some(Composer {
             target,
             about,
@@ -239,11 +249,13 @@ impl AppModel {
             preview: None,
             pasting: None,
             emoji: None,
+            mention: None,
+            mentions: named,
             highlight: self.drafts.highlighted(target).cloned(),
         });
         self.compose_tabs.activate_position(WRITE_TAB);
         self.view_state = ViewState::Compose;
-        focus(COMPOSE_EDITOR_ID.clone())
+        Task::batch([focus(COMPOSE_EDITOR_ID.clone()), people])
     }
 
     /// Writing, or looking at how what is written would show, was chosen
@@ -377,7 +389,7 @@ impl AppModel {
             // `handlers::completing`.
             let closed = matches!(action, Action::Edit(Edit::Insert(':')));
             composer.content.perform(action);
-            self.complete_emoji(closed);
+            self.complete_what_is_typed(closed);
         }
     }
 
@@ -477,7 +489,8 @@ impl AppModel {
         let Some(composer) = &self.composer else {
             return Task::none();
         };
-        let (target, text) = (composer.target, composer.content.text());
+        // Kept as it would go out: who it names, by key.
+        let (target, text) = (composer.target, mentions::written_out(&composer.content.text(), &composer.mentions));
         self.drafts.set_highlighted(target, composer.highlight.clone());
         self.drafts.set(target, text);
         self.send_draft(target)
@@ -735,10 +748,11 @@ mod tests {
     use super::{Leaving, RUBBING_OUT, going_out_with, held_from_rubbing_out, is_the_same_with_more, outgoing};
     use crate::config::Config;
     use crate::nostr::compose::{self, Target};
+    use crate::nostr::mentions;
     use crate::nostr::models::Note;
     use crate::state::Composer;
     use cosmic::widget::text_editor::Content;
-    use nostr_sdk::prelude::{EventId, Keys, Tag};
+    use nostr_sdk::prelude::{EventId, FinalizeEvent, Keys, Tag};
     use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
@@ -755,6 +769,8 @@ mod tests {
             preview: None,
             pasting: None,
             emoji: None,
+            mention: None,
+            mentions: Vec::new(),
             highlight: None,
         }
     }
@@ -784,6 +800,16 @@ mod tests {
         assert!(outgoing(&composer(Target::Quote(quoted.id), Some(quoted.clone()), "")).starts_with("nostr:nevent1"));
         // What a reply answers is in its tags, not in what it says.
         assert_eq!(outgoing(&composer(Target::Reply(quoted.id), Some(quoted), "gn to you")), "gn to you");
+
+        // Somebody named by name goes out named by key, and is tagged.
+        let friend = Keys::generate().public_key();
+        let mut naming = composer(Target::Note, None, " gm @friend, and @stranger ");
+        naming.mentions.push(mentions::Mentioned { written: "@friend".into(), person: friend });
+        let said = outgoing(&naming);
+        assert_eq!(said, format!("gm {}, and @stranger", mentions::by_key(&friend)));
+        let me = Keys::generate();
+        let sent = compose::build(&said, None, me.public_key()).finalize(&me).unwrap();
+        assert_eq!(sent.tags.public_keys().collect::<Vec<_>>(), [friend]);
     }
 
     #[test]

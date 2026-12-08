@@ -606,10 +606,11 @@ impl AppModel {
             self.videos.close_speed_menu();
             Task::none()
         } else if self.view_state == ViewState::Compose
-            && self.composer.as_mut().is_some_and(|composer| composer.emoji.take().is_some())
+            && self.composer.as_mut().is_some_and(|composer| composer.emoji.take().is_some() | composer.mention.take().is_some())
         {
-            // Emoji were offered for what is typed after a colon: they
-            // are put away.
+            // Emoji were offered for what is typed after a colon, or
+            // people for what is typed after an at sign: they are put
+            // away.
             Task::none()
         } else if self.pasting_is_asked() {
             // Asked what was pasted is meant as: nothing, it is not

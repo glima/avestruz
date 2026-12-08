@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-//! Handlers for the emoji offered while one is being written: a colon
-//! and the start of its short code, typed in the composer.
+//! Handlers for what is offered while it is being written in the
+//! composer: the emoji, for a colon and the start of a short code; and
+//! the people, for an at sign and the start of a name.
 //!
 //! After everything that is done to the text, what is on the cursor's
 //! line before the cursor is looked at (see [`emoji::typed_code`]). If
@@ -18,6 +19,14 @@
 //! at once: `:tada:` is what is written wherever emoji are written this
 //! way, by those who know the name and need no list.
 //!
+//! People are offered the same way, under the text, for what follows an
+//! at sign: those the account follows first, then anyone else it knows
+//! the name of (see [`mentions::offered`]). The one taken stands in the
+//! text as an at sign and their name, and what is written remembers whose
+//! name that is: it goes out as their key (see [`crate::nostr::mentions`]).
+//! Never both at once: what is typed is after a colon or after an at
+//! sign.
+//!
 //! ```mermaid
 //! flowchart TD
 //!     edit["Something is done to the text"] --> closed{"A colon was typed that closes a short code?"}
@@ -29,16 +38,19 @@
 //!     offer -->|"Esc"| away
 //! ```
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use cosmic::iced::core::text::editor::{Cursor, Position};
 use cosmic::iced::widget::operation::focus;
 use cosmic::prelude::*;
 use cosmic::widget::text_editor::{Action, Content, Edit};
+use nostr_sdk::prelude::PublicKey;
 
 use crate::emoji::{self, COMPLETED_FROM, COMPLETED_MAX, Used};
 use crate::messages::Message;
-use crate::state::{AppModel, EmojiHint, Step};
+use crate::nostr::mentions::{self, Mentioned};
+use crate::state::{AppModel, EmojiHint, MentionHint, Step};
 use crate::views::compose::COMPOSE_EDITOR_ID;
 
 /// What is on the cursor's line of `content` before the cursor, where
@@ -83,37 +95,115 @@ fn completed(content: &mut Content, closed: bool, used: &[Used]) -> Option<Emoji
     (!found.is_empty()).then(|| EmojiHint { typed: typed.to_string(), found, at: 0 })
 }
 
+/// Which of `offered` things is marked after a step from the one `at`:
+/// the next, or the one before, around from the last to the first.
+fn stepped(at: usize, offered: usize, step: Step) -> usize {
+    let offered = offered.max(1);
+    match step {
+        Step::Next => (at + 1) % offered,
+        Step::Previous => (at + offered - 1) % offered,
+        Step::Top => 0,
+    }
+}
+
+/// How `person`, called `name` if they are called anything, is written
+/// in a text that has `mentions`: an at sign and their name, with whose
+/// name that is to remember; or their key as a note names them, with
+/// nothing to remember, if they have no name that can stand in a line or
+/// the name already stands for somebody else.
+fn written_for(person: PublicKey, name: Option<&str>, mentions: &[Mentioned]) -> (String, Option<Mentioned>) {
+    let written = name.and_then(mentions::as_written);
+    let taken = |written: &String| mentions.iter().any(|known| known.written == *written && known.person != person);
+    match written.filter(|written| !taken(written)) {
+        Some(written) => (written.clone(), Some(Mentioned { written, person })),
+        None => (mentions::by_key(&person), None),
+    }
+}
+
 impl AppModel {
     /// Something was done to the text in the composer: offer the emoji
     /// for the short code that is being typed in it now, if one is, and
-    /// have one typed whole be its emoji. `closed` is whether what was
-    /// done was typing a colon.
-    pub(crate) fn complete_emoji(&mut self, closed: bool) {
-        if let Some(composer) = self.composer.as_mut() {
-            composer.emoji = completed(&mut composer.content, closed, &self.config.reaction_emojis);
+    /// have one typed whole be its emoji; or the people for the name
+    /// that is being typed, if one is. `closed` is whether what was done
+    /// was typing a colon.
+    pub(crate) fn complete_what_is_typed(&mut self, closed: bool) {
+        let Some(composer) = self.composer.as_mut() else {
+            return;
+        };
+        composer.emoji = completed(&mut composer.content, closed, &self.config.reaction_emojis);
+        composer.mention = None;
+        if composer.emoji.is_some() {
+            return;
+        }
+        let before = before_cursor(&composer.content);
+        let Some(typed) = before.as_deref().and_then(mentions::typed_name) else {
+            return;
+        };
+        // Those the account follows, and whoever else it knows of.
+        let follows: HashSet<&PublicKey> = self.follows.iter().flatten().collect();
+        let own = self.account.as_ref().map(|account| account.public_key);
+        let people = self
+            .profiles
+            .iter()
+            .filter(|(person, _)| Some(**person) != own)
+            .map(|(person, profile)| (*person, profile, follows.contains(person)));
+        let found = mentions::offered(typed, people, mentions::OFFERED_MAX);
+        if !found.is_empty() {
+            composer.mention = Some(MentionHint { typed: typed.to_string(), found, at: 0 });
         }
     }
 
-    /// An arrow was pressed while emoji are offered: mark the next of
-    /// them, or the one before, around from the last to the first.
-    pub fn handle_emoji_hint_step(&mut self, step: Step) {
-        if let Some(hint) = self.composer.as_mut().and_then(|composer| composer.emoji.as_mut()) {
-            let offered = hint.found.len().max(1);
-            hint.at = match step {
-                Step::Next => (hint.at + 1) % offered,
-                Step::Previous => (hint.at + offered - 1) % offered,
-                Step::Top => 0,
-            };
+    /// An arrow was pressed while emoji or people are offered: mark the
+    /// next of them, or the one before, around from the last to the
+    /// first.
+    pub fn handle_hint_step(&mut self, step: Step) {
+        let Some(composer) = self.composer.as_mut() else {
+            return;
+        };
+        if let Some(hint) = composer.emoji.as_mut() {
+            hint.at = stepped(hint.at, hint.found.len(), step);
+        } else if let Some(hint) = composer.mention.as_mut() {
+            hint.at = stepped(hint.at, hint.found.len(), step);
         }
+    }
+
+    /// One of the people offered was taken: the one at `which`, or the
+    /// one marked. Their name stands where the at sign and what was typed
+    /// after it were, with a space after it, and is remembered as theirs.
+    fn choose_mention(&mut self, hint: &MentionHint, which: Option<usize>) {
+        let Some(person) = hint.found.get(which.unwrap_or(hint.at)).copied() else {
+            return;
+        };
+        let name = self.profiles.get(&person).and_then(|profile| profile.plain_name()).map(|name| name.into_owned());
+        let Some(composer) = self.composer.as_mut() else {
+            return;
+        };
+        // Only while it is still what is before the cursor: the text is
+        // written to between its being offered and its being taken.
+        let typed = format!("@{}", hint.typed);
+        if !before_cursor(&composer.content).is_some_and(|before| before.ends_with(&typed)) {
+            return;
+        }
+        let (written, mentioned) = written_for(person, name.as_deref(), &composer.mentions);
+        replace_before_cursor(&mut composer.content, typed.len(), &format!("{written} "));
+        if let Some(mentioned) = mentioned.filter(|mentioned| !composer.mentions.contains(mentioned)) {
+            composer.mentions.push(mentioned);
+        }
+        composer.error = None;
     }
 
     /// One of the emoji offered was taken: the one at `which`, or the
     /// one marked. It stands where the colon and what was typed after it
-    /// were, with a space after it, and the keyboard is in the text.
-    pub fn handle_emoji_hint_choose(&mut self, which: Option<usize>) -> Task<cosmic::Action<Message>> {
+    /// were, with a space after it, and the keyboard is in the text. Or
+    /// one of the people offered was (see [`Self::choose_mention`]).
+    pub fn handle_hint_choose(&mut self, which: Option<usize>) -> Task<cosmic::Action<Message>> {
         let Some(composer) = self.composer.as_mut().filter(|composer| !composer.publishing) else {
             return Task::none();
         };
+        if let Some(hint) = composer.mention.take() {
+            self.choose_mention(&hint, which);
+            return focus(COMPOSE_EDITOR_ID.clone());
+        }
         let Some(hint) = composer.emoji.take() else {
             return Task::none();
         };
@@ -127,10 +217,11 @@ impl AppModel {
         focus(COMPOSE_EDITOR_ID.clone())
     }
 
-    /// The emoji offered are put away, until more is typed.
-    pub fn handle_emoji_hint_close(&mut self) {
+    /// What is offered is put away, until more is typed.
+    pub fn handle_hint_close(&mut self) {
         if let Some(composer) = self.composer.as_mut() {
             composer.emoji = None;
+            composer.mention = None;
         }
     }
 }
@@ -204,5 +295,49 @@ mod tests {
         // complete.
         content.perform(Action::Select(Motion::Left));
         assert_eq!(before_cursor(&content), None);
+    }
+
+    #[test]
+    fn somebody_taken_is_written_by_name_unless_the_name_wont_do() {
+        use super::written_for;
+        use crate::nostr::mentions::{self, Mentioned};
+        use nostr_sdk::prelude::Keys;
+
+        let (ann, other_ann, nameless) =
+            (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
+        // By name, remembered as theirs.
+        let named = Mentioned { written: "@ann".into(), person: ann };
+        assert_eq!(written_for(ann, Some("ann"), &[]), ("@ann".to_string(), Some(named.clone())));
+        // Again, the same; and what the text makes of it going out.
+        let known = [named.clone()];
+        assert_eq!(written_for(ann, Some("ann"), &known), ("@ann".to_string(), Some(named)));
+        assert_eq!(mentions::written_out("gm @ann", &known), format!("gm {}", mentions::by_key(&ann)));
+        // Another of the same name, one with none, and one whose name
+        // can't stand in a line: by key, with nothing to remember.
+        for (person, name) in [(other_ann, Some("ann")), (nameless, None), (nameless, Some("two\nlines"))] {
+            assert_eq!(written_for(person, name, &known), (mentions::by_key(&person), None));
+        }
+    }
+
+    #[test]
+    fn a_name_is_offered_for_while_it_is_typed_and_the_one_taken_stands_in_its_place() {
+        use crate::nostr::mentions::typed_name;
+
+        // Typed a letter at a time: what is before the cursor names
+        // someone from the first letter after the at sign.
+        let mut content = Content::new();
+        let mut names = Vec::new();
+        for c in "gm @fia".chars() {
+            content.perform(Action::Edit(Edit::Insert(c)));
+            names.push(before_cursor(&content).as_deref().and_then(typed_name).map(str::to_string));
+        }
+        let expected =
+            [None, None, None, None, Some("f"), Some("fi"), Some("fia")].map(|name: Option<&str>| name.map(str::to_string));
+        assert_eq!(names, expected);
+        // Taken: the name, and a space, where the at sign and the
+        // letters were.
+        replace_before_cursor(&mut content, "@fia".len(), "@fiatjaf ");
+        assert_eq!(content.text().trim_end_matches('\n'), "gm @fiatjaf ");
+        assert_eq!(before_cursor(&content).as_deref().and_then(typed_name), None, "nothing is offered after it");
     }
 }

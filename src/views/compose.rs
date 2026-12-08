@@ -26,7 +26,7 @@ use cosmic::Element;
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::widget::text::{Shaping, Wrapping};
-use cosmic::iced::{Alignment, Border, Length, Point};
+use cosmic::iced::{Alignment, Border, Color, Length, Point};
 use cosmic::widget::popover::{Position, popover};
 use cosmic::widget::text_editor::{Binding, Catalog, KeyPress, Motion, Status, Style, text_editor};
 use cosmic::widget::{self, button, container, text};
@@ -34,10 +34,12 @@ use nostr_sdk::prelude::PublicKey;
 
 use crate::fl;
 use crate::helpers::{relative_time, truncate_chars, unix_now};
+use crate::images::ImageStore;
 use crate::messages::Message;
 use crate::nostr::compose::{Highlighted, Target};
-use crate::nostr::models::{Note, Profile, display_name};
-use crate::state::{AppModel, Composer, EmojiHint, PasteAs, Pasting, Preview, Step, Upload};
+use crate::nostr::models::{Note, Profile, display_name, short_npub};
+use crate::nostr::nip05;
+use crate::state::{AppModel, Composer, EmojiHint, MentionHint, PasteAs, Pasting, Preview, Step, Upload};
 use crate::views::components::emoji_text::{self, Set};
 use crate::views::components::{LIST_SCROLL_ID, MENU_GAP, avatar, choices, menu_of, note_being_written};
 
@@ -164,7 +166,8 @@ fn command_line_binding(press: &KeyPress, editing: Editing) -> Option<Binding<Me
 /// command line (see [`command_line_binding`]); and the rest is the
 /// editor's own.
 ///
-/// While emoji are offered for what is typed after a colon,
+/// While emoji are offered for what is typed after a colon, or people
+/// for what is typed after an at sign,
 /// the keys that go through a list are theirs: the arrows up and down
 /// mark another, Enter or Tab takes the one marked, and Escape puts
 /// them away (see [`crate::handlers::completing`]).
@@ -176,10 +179,10 @@ fn key_binding(press: KeyPress, editing: Editing) -> Option<Binding<Message>> {
     let plain = !press.modifiers.command() && !press.modifiers.alt() && !press.modifiers.shift();
     if offered && plain && matches!(press.status, Status::Focused { .. }) {
         let theirs = match press.key {
-            Key::Named(Named::ArrowDown) => Some(Message::EmojiHintStep(Step::Next)),
-            Key::Named(Named::ArrowUp) => Some(Message::EmojiHintStep(Step::Previous)),
-            Key::Named(Named::Enter | Named::Tab) => Some(Message::EmojiHintChoose(None)),
-            Key::Named(Named::Escape) => Some(Message::EmojiHintClose),
+            Key::Named(Named::ArrowDown) => Some(Message::HintStep(Step::Next)),
+            Key::Named(Named::ArrowUp) => Some(Message::HintStep(Step::Previous)),
+            Key::Named(Named::Enter | Named::Tab) => Some(Message::HintChoose(None)),
+            Key::Named(Named::Escape) => Some(Message::HintClose),
             _ => None,
         };
         if let Some(theirs) = theirs {
@@ -260,9 +263,52 @@ fn view_emoji_hint(hint: &EmojiHint) -> Element<'_, Message> {
                 .clip(true)
                 .into(),
         ];
-        (shown, Message::EmojiHintChoose(Some(place)))
+        (shown, Message::HintChoose(Some(place)))
     });
     menu_of(rows, Some(hint.at), EMOJI_HINT_WIDTH)
+}
+
+/// How wide the list of the people offered for what is typed after an at
+/// sign is, and how large the picture of each is in it.
+const MENTION_HINT_WIDTH: f32 = 300.0;
+const MENTION_HINT_AVATAR: f32 = 22.0;
+
+/// The people offered for the name that is being typed, `hint`: each
+/// with their picture, their name, and after it, quietly, what tells two
+/// of the same name apart; the likeliest first, and the one Enter takes
+/// marked. A click on one takes that one.
+///
+/// What tells them apart is the name they give at a domain, for those in
+/// `follows`, and for anyone else their key cut short: nobody has checked
+/// that the name at a domain is theirs, and anyone can give any, so it is
+/// only shown of those the account chose to follow.
+fn view_mention_hint<'a>(
+    hint: &'a MentionHint,
+    profiles: &'a HashMap<PublicKey, Profile>,
+    follows: &[PublicKey],
+    images: &'a ImageStore,
+) -> Element<'a, Message> {
+    let quiet: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let quiet = Color { a: 0.6, ..quiet };
+    let rows = hint.found.iter().enumerate().map(|(place, person)| {
+        let profile = profiles.get(person);
+        let name = display_name(profiles, person);
+        let picture = profile.and_then(|profile| profile.picture.as_deref());
+        let claimed = profile.filter(|_| follows.contains(person)).and_then(|profile| profile.nip05.as_deref());
+        let told_apart = claimed.map_or_else(|| short_npub(person), nip05::shown);
+        let shown: Vec<Element<'a, Message>> = vec![
+            avatar(images, picture, person, &name, MENTION_HINT_AVATAR),
+            widget::Space::new().width(8).into(),
+            container(emoji_text::name(profiles, images, person, 13, cosmic::font::default())).clip(true).into(),
+            widget::Space::new().width(8).into(),
+            container(text(told_apart).size(11).wrapping(Wrapping::None).class(cosmic::theme::Text::Color(quiet)))
+                .width(Length::Fill)
+                .clip(true)
+                .into(),
+        ];
+        (shown, Message::HintChoose(Some(place)))
+    });
+    menu_of(rows, Some(hint.at), MENTION_HINT_WIDTH)
 }
 
 /// How much of the address of a page text was copied from the question
@@ -452,10 +498,13 @@ impl AppModel {
         // meant as, the text is not written to: the keys are the
         // answer's. Nor is it while how it would show is looked at.
         let asked = composer.leaving || composer.pasting.is_some();
-        // The emoji offered for what is typed after a colon, while the
-        // text is what is written to.
-        let hint = composer.emoji.as_ref().filter(|_| !asked && composer.preview.is_none());
-        let offered = hint.is_some();
+        // The emoji offered for what is typed after a colon, or the
+        // people for what is typed after an at sign, while the text is
+        // what is written to.
+        let written_to = !asked && composer.preview.is_none();
+        let hint = composer.emoji.as_ref().filter(|_| written_to);
+        let naming = composer.mention.as_ref().filter(|_| written_to);
+        let offered = hint.is_some() || naming.is_some();
         // Where the cursor is on its line, for the keys that rub out up
         // to an end of it.
         let at = composer.content.cursor().position;
@@ -483,9 +532,12 @@ impl AppModel {
         // over what is under it: they take no room, so nothing under
         // the text moves as they come and go.
         let under = popover(widget::Space::new().width(Length::Fill)).position(Position::Point(Point::new(0.0, MENU_GAP)));
-        let under = match hint {
-            Some(hint) => under.popup(view_emoji_hint(hint)),
-            None => under,
+        let under = match (hint, naming) {
+            (Some(hint), _) => under.popup(view_emoji_hint(hint)),
+            (None, Some(naming)) => {
+                under.popup(view_mention_hint(naming, &self.profiles, self.follows.as_deref().unwrap_or_default(), &self.images))
+            }
+            (None, None) => under,
         };
         let editor: Element<'_, Message> = widget::Column::new().push(editor).push(under).into();
 
@@ -730,11 +782,11 @@ mod tests {
 
         let plain = Modifiers::empty();
         let pressed = |named: Named, offered: bool| bound(Key::Named(named), plain, offered);
-        assert!(matches!(pressed(Named::ArrowDown, true), Some(Message::EmojiHintStep(Step::Next))));
-        assert!(matches!(pressed(Named::ArrowUp, true), Some(Message::EmojiHintStep(Step::Previous))));
-        assert!(matches!(pressed(Named::Enter, true), Some(Message::EmojiHintChoose(None))));
-        assert!(matches!(pressed(Named::Tab, true), Some(Message::EmojiHintChoose(None))));
-        assert!(matches!(pressed(Named::Escape, true), Some(Message::EmojiHintClose)));
+        assert!(matches!(pressed(Named::ArrowDown, true), Some(Message::HintStep(Step::Next))));
+        assert!(matches!(pressed(Named::ArrowUp, true), Some(Message::HintStep(Step::Previous))));
+        assert!(matches!(pressed(Named::Enter, true), Some(Message::HintChoose(None))));
+        assert!(matches!(pressed(Named::Tab, true), Some(Message::HintChoose(None))));
+        assert!(matches!(pressed(Named::Escape, true), Some(Message::HintClose)));
         // With none offered they are the text's, as ever.
         for named in [Named::ArrowDown, Named::ArrowUp, Named::Enter, Named::Tab, Named::Escape] {
             assert!(pressed(named, false).is_none(), "{named:?}");

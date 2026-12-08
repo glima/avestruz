@@ -647,13 +647,13 @@ impl AppModel {
             Message::ComposePasted(pasted) => self.handle_compose_pasted(pasted),
             Message::ComposePastedText { text, from } => self.handle_compose_pasted_text(text, from),
             Message::PasteAs(meant) => self.handle_paste_as(meant),
-            Message::EmojiHintStep(step) => {
-                self.handle_emoji_hint_step(step);
+            Message::HintStep(step) => {
+                self.handle_hint_step(step);
                 Task::none()
             }
-            Message::EmojiHintChoose(which) => self.handle_emoji_hint_choose(which),
-            Message::EmojiHintClose => {
-                self.handle_emoji_hint_close();
+            Message::HintChoose(which) => self.handle_hint_choose(which),
+            Message::HintClose => {
+                self.handle_hint_close();
                 Task::none()
             }
             Message::DropHighlight => self.handle_drop_highlight(),
