@@ -3581,6 +3581,56 @@ mod tests {
         assert!(!came.is_empty());
     }
 
+    /// A classified listing that says all a listing may.
+    fn listing_event() -> Signed {
+        EventBuilder::new(Kind::Custom(30402), "Three gears, one owner.\n\nCollected from the workshop, or sent.")
+            .tags([
+                Tag::identifier("bicycle"),
+                Tag::custom("title", ["A bicycle, little used"]),
+                Tag::custom("summary", ["Three gears, one owner."]),
+                Tag::custom("price", ["150", "EUR"]),
+                Tag::custom("location", ["Lisbon"]),
+                Tag::custom("image", ["https://example.com/one.jpg"]),
+                Tag::custom("image", ["https://example.com/two.jpg"]),
+                Tag::custom("image", ["https://example.com/three.jpg"]),
+                Tag::hashtag("bikes"),
+            ])
+            .finalize(&Keys::generate())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_classified_listing_is_a_card_as_an_article_is_and_opened_all_it_says() {
+        let event = listing_event();
+        let (card, whole) = (Note::from(event.clone()), Note::in_full(&event));
+        assert!(card.article.as_ref().is_some_and(|article| article.classified.is_some()));
+        assert!(card.content.segments.is_empty(), "none of what it says is in its row");
+        // In its row it is as tall as an article is.
+        let article = Note::from(article_event(None, false, ""));
+        for (size, width) in [(10, 394.0), (13, 614.0), (24, 614.0)] {
+            assert_eq!(
+                measured_height_with(&card, &no_images(), size, width),
+                measured_height_with(&article, &no_images(), size, width)
+            );
+        }
+        // A click on it is one on the row, which opens it.
+        let came = pressed_down(&card, None, mouse::Button::Left, 300.0);
+        assert!(!came.is_empty() && came.iter().all(|message| matches!(message, Message::OpenThread(id, _) if *id == card.id)));
+
+        // Opened, the pictures it gives beside its first are under what
+        // it says, and the row is about as tall as it was taken to be.
+        let pictures = whole.content.segments.iter().filter(|segment| matches!(segment, content::Segment::Picture(_))).count();
+        assert_eq!(pictures, 2);
+        for (size, width) in [(10, 394.0), (13, 614.0), (24, 614.0)] {
+            let measured = measured_height_with(&whole, &no_images(), size, width);
+            let estimated = estimated_note_height(&whole, RowSizes::new(size), width, false);
+            assert!(
+                (estimated - measured).abs() <= measured * 0.3,
+                "estimated {estimated}, measured {measured} at size {size}, width {width}"
+            );
+        }
+    }
+
     #[test]
     fn an_opened_article_is_all_it_says_under_what_it_says_of_itself() {
         let event = article_event(Some("What sums it up."), true, ARTICLE_BODY);

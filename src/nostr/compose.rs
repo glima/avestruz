@@ -57,7 +57,7 @@ use nostr_sdk::prelude::{
     ToBech32, nip22,
 };
 
-use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
+use crate::nostr::article::ArticleLink;
 use crate::nostr::content::{self, Quote, Segment};
 use crate::nostr::models::{Note, reply_to};
 
@@ -157,8 +157,8 @@ fn content_tags(text: &str, author: PublicKey) -> Vec<Tag> {
     }
     // An article is quoted by its address (NIP-18), which says who wrote
     // it.
-    for ArticleLink { author: quoted, identifier, relay, .. } in said.articles {
-        let coordinate = Coordinate::new(ARTICLE_KIND, quoted).identifier(identifier);
+    for ArticleLink { kind, author: quoted, identifier, relay, .. } in said.articles {
+        let coordinate = Coordinate::new(kind, quoted).identifier(identifier);
         tags.push(Nip18Tag::QuoteAddress { coordinate, relay_hint: relay }.into());
         if quoted != author && seen_people.insert(quoted) {
             tags.push(Tag::public_key(quoted));

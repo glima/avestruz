@@ -69,6 +69,11 @@ article-card = Article · { $minutes } min read
 article-card-by = Article by { $name } · { $minutes } min read
 article-read = { $minutes } min read · last edited { $when }
 article-untitled = Untitled
+classified-card = Listing
+classified-card-by = Listing by { $name }
+classified-sold = Sold
+classified-price-per = { $price } per { $per }
+classified-edited = last edited { $when }
 article-not-found = That article could not be found.
 site-card = Website · { $files ->
         [one] 1 file

@@ -16,7 +16,6 @@
 
 use nostr_sdk::prelude::{Coordinate, EventId, Kind, Nip19Coordinate, Nip19Event, PublicKey, RelayUrl, ToBech32};
 
-use crate::nostr::article::ARTICLE_KIND;
 use crate::nostr::outbox::public;
 
 /// Where a share link leads: the site that shows the note it names.
@@ -42,11 +41,12 @@ pub fn share_link(id: EventId, author: PublicKey, kind: Kind, seen_on: &[RelayUr
 }
 
 /// As [`share_link`], to the article `author` wrote and called
-/// `identifier`: named by its address (`naddr`), which is the article
+/// `identifier`, or the classified listing, whichever `kind` is the
+/// kind of: named by its address (`naddr`), which is the article
 /// however often it is changed, and not by the id of one version of it.
-pub fn article_share_link(author: PublicKey, identifier: &str, seen_on: &[RelayUrl]) -> String {
+pub fn article_share_link(kind: Kind, author: PublicKey, identifier: &str, seen_on: &[RelayUrl]) -> String {
     let hints = seen_on.iter().filter(|relay| public(relay)).take(SHARE_HINTS).cloned();
-    let named = Nip19Coordinate::new(Coordinate::new(ARTICLE_KIND, author).identifier(identifier), hints);
+    let named = Nip19Coordinate::new(Coordinate::new(kind, author).identifier(identifier), hints);
     // An address always encodes; the gateway alone stands in if it ever
     // did not.
     format!("{SHARE_GATEWAY}{}", named.to_bech32().unwrap_or_default())
@@ -85,7 +85,8 @@ mod tests {
     #[test]
     fn a_share_link_to_an_article_names_it_by_its_address() {
         let author = Keys::generate().public_key();
-        let link = article_share_link(author, "on-birds", &[relay("wss://one.example.com"), relay("ws://127.0.0.1:10547")]);
+        let seen_on = [relay("wss://one.example.com"), relay("ws://127.0.0.1:10547")];
+        let link = article_share_link(Kind::LongFormTextNote, author, "on-birds", &seen_on);
         assert!(link.starts_with("https://njump.me/naddr1"), "{link}");
         let named = Nip19Coordinate::from_bech32(link.strip_prefix(SHARE_GATEWAY).unwrap()).unwrap();
         assert_eq!((named.kind, named.public_key, named.identifier.as_str()), (Kind::LongFormTextNote, author, "on-birds"));

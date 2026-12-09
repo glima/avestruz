@@ -10,7 +10,7 @@ use nostr_sdk::prelude::{
 };
 
 use crate::helpers::truncate_chars;
-use crate::nostr::article::{Article, ArticleLink};
+use crate::nostr::article::{ARTICLE_KIND, Article, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::compose::Highlighted;
 use crate::nostr::content::{
     self, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label,
@@ -249,8 +249,9 @@ impl Note {
                 content::parse_highlight(&event.content, &tags, max_chars, &tagged)
             }
             // An article shows as a card where it is not opened: its
-            // title and what sums it up, and none of what it says.
-            Kind::LongFormTextNote => Content::default(),
+            // title and what sums it up, and none of what it says. And
+            // so does a classified listing.
+            kind if kind == ARTICLE_KIND || kind == CLASSIFIED_KIND => Content::default(),
             _ => content::parse_tagged(&event.content, max_chars, &tagged),
         };
         Self {
@@ -316,12 +317,21 @@ impl Note {
 
     /// A note with all it says: how the note a thread was opened for
     /// shows. An article is then all the article, read as one is (see
-    /// [`content::parse_article`]).
+    /// [`content::parse_article`]); and a classified listing has under
+    /// what it says the pictures it gives beside its first, which is
+    /// over it, each as a picture what it says would link to.
     pub fn in_full(event: &Event) -> Self {
         let mut note = Self::new(event, usize::MAX);
         if let Some(article) = &mut note.article {
             let tagged = Tagged::of(event.tags.iter().map(Tag::as_slice));
-            note.content = content::parse_article(&event.content, &tagged);
+            let more = article.classified.iter().flat_map(|listing| &listing.more_pictures);
+            // Not one what it says shows already, and none whose address
+            // would end the link to it early.
+            let more: String = more
+                .filter(|picture| !event.content.contains(picture.as_str()) && !picture.contains([')', ' ']))
+                .map(|picture| format!("\n\n![]({picture})"))
+                .collect();
+            note.content = content::parse_article(&format!("{}{more}", event.content), &tagged);
             article.whole = true;
         }
         note
@@ -955,8 +965,13 @@ mod tests {
         assert_eq!(opened.content.segments.len(), 2, "its text, and its picture where it is");
 
         // A note that names it is shown with it, once, when it is at hand.
-        let link =
-            ArticleLink { author: keys.public_key(), identifier: "on-birds".to_string(), relay: None, label: String::new() };
+        let link = ArticleLink {
+            kind: event.kind,
+            author: keys.public_key(),
+            identifier: "on-birds".to_string(),
+            relay: None,
+            label: String::new(),
+        };
         assert!(listed.is_article_at(&link));
         assert!(!listed.is_article_at(&ArticleLink { identifier: "another".to_string(), ..link.clone() }));
         let mut naming = Note::from(EventBuilder::new(Kind::TextNote, "see").finalize(&keys).unwrap());

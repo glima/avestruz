@@ -504,8 +504,8 @@
 //! Avestruz says what it is, its name, icon and website (kind 31990),
 //! for a client that would show those, and the kinds of event it shows
 //! as something to read (profiles, notes, reposts, comments, highlights,
-//! articles and websites kept on Nostr), for one that tells its user
-//! what an app is for;
+//! articles, classified listings and websites kept on Nostr), for one
+//! that tells its user what an app is for;
 //! `just handler` publishes that event from `resources/handler.json`
 //! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
 //! carries such a tag, whoever wrote it and with whatever,
@@ -755,6 +755,30 @@
 //!
 //! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article),
 //! [`crate::nostr::content::parse_article`].
+//!
+//! # Classified listings
+//!
+//! A classified listing (NIP-99, kind 30402) is something offered: for
+//! sale, for hire, to give away. It is made as an article is, and shows
+//! where an article shows and the same way: as a card in the feed and on
+//! a profile, when someone followed publishes one; as a card under a
+//! note that names it by its address; and opened, with all it says, and
+//! what answers it under it. It is not in the list of articles alone.
+//!
+//! Where an article says how long it takes to read, a listing says what
+//! it offers: that it is sold, if it says so; what it asks, as an amount
+//! and what it is in, and for each of what if it is asked more than once
+//! ("15 EUR per day"); and where it is. A price that is no number in
+//! something is left out. Opened, its first picture is over what it
+//! says, as an article's is, and the others it gives are under it, each
+//! as a picture in what is read. A listing that is not out, or not any
+//! more (kind 30403), is not read.
+//!
+//! Avestruz shows a listing and no more: nothing is bought, reserved or
+//! paid for here, and whoever offers it is written to as anybody is, in
+//! an answer under it.
+//!
+//! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article).
 //!
 //! # Websites kept on Nostr
 //!

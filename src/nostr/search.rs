@@ -20,7 +20,7 @@ use std::collections::HashSet;
 
 use nostr_sdk::prelude::{Event, EventId, Filter, FromBech32, Kind, Nip19, PublicKey, RelayUrl, Timestamp};
 
-use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
+use crate::nostr::article::{ARTICLE_KIND, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::content::short_reference;
 use crate::nostr::models::{Note, Profile};
 use crate::nostr::nip05;
@@ -151,7 +151,9 @@ pub fn filter(words: &str, what: SearchFor) -> Filter {
     match what {
         SearchFor::People => Filter::new().kind(Kind::Metadata).search(words).limit(PEOPLE_LIMIT),
         // Articles are among the notes: each shows as its card.
-        SearchFor::Notes => Filter::new().kinds([Kind::TextNote, Kind::Comment, ARTICLE_KIND]).search(words).limit(NOTES_LIMIT),
+        SearchFor::Notes => {
+            Filter::new().kinds([Kind::TextNote, Kind::Comment, ARTICLE_KIND, CLASSIFIED_KIND]).search(words).limit(NOTES_LIMIT)
+        }
     }
 }
 

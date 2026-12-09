@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 //! Long-form writing (NIP-23, kind 30023): what an article says of itself
-//! in its tags, and how long it takes to read.
+//! in its tags, and how long it takes to read. And classified listings
+//! (NIP-99, kind 30402), which are made as articles are and say more.
 //!
 //! An article is no note. It has a title, a line that sums it up, a
 //! picture and topics, all in its tags, and what it says is Markdown
@@ -15,6 +16,14 @@
 //! picture, its title, and what sums it up. All of it is shown where it
 //! is opened, as the note a thread is for (see [`Note::in_full`]).
 //!
+//! A classified listing is something offered: for sale, for hire, to
+//! give away. It is an article in everything above, by NIP-99's own
+//! account, and so it is one here: an [`Article`] that is
+//! [`Classified`], with what it asks for what it offers, where that is,
+//! whether it is gone, and as many pictures as its author gave it. It
+//! shows where an article shows, as a card that says so. Avestruz shows
+//! a listing and no more: nothing is bought here.
+//!
 //! [`Note::in_full`]: crate::nostr::models::Note::in_full
 
 use nostr_sdk::prelude::{Event, Kind, Nip19Coordinate, PublicKey, RelayUrl};
@@ -24,6 +33,73 @@ use crate::helpers::truncate_chars;
 
 /// The kind of event an article is.
 pub(crate) const ARTICLE_KIND: Kind = Kind::LongFormTextNote;
+
+/// The kind of event a classified listing is (NIP-99). The kind beside
+/// it, 30403, is a listing that is not out, or not any more: not read.
+pub(crate) const CLASSIFIED_KIND: Kind = Kind::Custom(30402);
+
+/// How many pictures of a listing are kept beside its first, and how
+/// much of where it is and of each part of its price.
+const MAX_MORE_PICTURES: usize = 12;
+const LOCATION_MAX_CHARS: usize = 80;
+const AMOUNT_MAX_CHARS: usize = 20;
+const CURRENCY_MAX_CHARS: usize = 8;
+const PERIOD_MAX_CHARS: usize = 12;
+
+/// What a listing asks for what it offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Price {
+    /// How much, as it is written: figures, and at most one point.
+    pub amount: String,
+    /// In what: a currency's code, in capitals, or `sats`.
+    pub currency: String,
+    /// For each of what, if it is asked more than once: `month`, `hour`.
+    pub per: Option<String>,
+}
+
+impl Price {
+    /// What the fields of a `price` tag after its name say, if they say
+    /// a price: an amount that is a number, in something, and for each
+    /// of what if that is a word.
+    fn of(fields: &[String]) -> Option<Self> {
+        let amount = fields.first()?.trim();
+        let figures = amount.bytes().filter(u8::is_ascii_digit).count();
+        let is_number = figures > 0
+            && amount.len() <= AMOUNT_MAX_CHARS
+            && amount.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && amount.bytes().filter(|b| *b == b'.').count() <= 1;
+        let currency = fields.get(1)?.trim();
+        let is_code = !currency.is_empty() && currency.len() <= CURRENCY_MAX_CHARS && currency.chars().all(char::is_alphanumeric);
+        if !is_number || !is_code {
+            return None;
+        }
+        // The codes of currencies are written in capitals; the small
+        // parts of a bitcoin are written as a word.
+        let currency = match currency.to_lowercase().as_str() {
+            "sat" | "sats" => "sats".to_string(),
+            _ => currency.to_uppercase(),
+        };
+        let per = fields
+            .get(2)
+            .map(|per| per.trim().to_lowercase())
+            .filter(|per| !per.is_empty() && per.len() <= PERIOD_MAX_CHARS && per.chars().all(char::is_alphabetic));
+        Some(Self { amount: amount.to_string(), currency, per })
+    }
+}
+
+/// What a classified listing says beside what an article does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Classified {
+    /// What it asks, if it says.
+    pub price: Option<Price>,
+    /// Where what it offers is, if it says.
+    pub location: Option<String>,
+    /// Whether it says what it offered is gone.
+    pub sold: bool,
+    /// The pictures it gives beside its first, which is the article's:
+    /// each once, of those that can be fetched.
+    pub more_pictures: Vec<String>,
+}
 
 /// How much of an article's title and of what sums it up is kept: both
 /// are the author's to write, at any length.
@@ -60,12 +136,15 @@ pub struct Article {
     /// Whether the note this is of has all the article says: the note a
     /// thread is for. Elsewhere it has none of it, and shows as a card.
     pub whole: bool,
+    /// What it says as a classified listing, if it is one.
+    pub classified: Option<Classified>,
 }
 
 impl Article {
-    /// What `event` says of itself, if it is an article.
+    /// What `event` says of itself, if it is an article or a classified
+    /// listing.
     pub fn of(event: &Event) -> Option<Self> {
-        if event.kind != ARTICLE_KIND {
+        if event.kind != ARTICLE_KIND && event.kind != CLASSIFIED_KIND {
             return None;
         }
         let said = |name: &str| {
@@ -88,27 +167,49 @@ impl Article {
                 topics.push(topic);
             }
         }
+        // Nothing but `https` is fetched: the pictures it names that can
+        // be, each once, in its order.
+        let mut pictures: Vec<String> = Vec::new();
+        for tag in event.tags.iter().map(|tag| tag.as_slice()).filter(|tag| tag.first().is_some_and(|first| first == "image")) {
+            let picture = tag.get(1).and_then(|image| Url::parse(image.trim()).ok()).filter(|url| url.scheme() == "https");
+            if let Some(picture) = picture.map(String::from).filter(|picture| !pictures.contains(picture)) {
+                pictures.push(picture);
+            }
+        }
+        let mut pictures = pictures.into_iter();
+        let image = pictures.next();
+        let classified = (event.kind == CLASSIFIED_KIND).then(|| {
+            let fields = |name: &str| {
+                event.tags.iter().map(|tag| tag.as_slice()).find(|tag| tag.first().is_some_and(|first| first == name))
+            };
+            Classified {
+                price: fields("price").and_then(|tag| Price::of(tag.get(1..)?)),
+                location: said("location")
+                    .map(|place| truncate_chars(&place.replace('\n', " "), LOCATION_MAX_CHARS).into_owned()),
+                sold: said("status").is_some_and(|status| status.eq_ignore_ascii_case("sold")),
+                more_pictures: pictures.take(MAX_MORE_PICTURES).collect(),
+            }
+        });
         Some(Self {
             title: truncate_chars(title.trim(), TITLE_MAX_CHARS).into_owned(),
             summary: said("summary").map(|summary| truncate_chars(&summary, SUMMARY_MAX_CHARS).into_owned()),
-            // Nothing but `https` is fetched.
-            image: said("image")
-                .and_then(|image| Url::parse(&image).ok())
-                .filter(|url| url.scheme() == "https")
-                .map(String::from),
+            image,
             topics,
             identifier,
             minutes: reading_minutes(&event.content),
             whole: false,
+            classified,
         })
     }
 }
 
-/// An article a note names by its address (`nostr:naddr1…`). Shown under
-/// the note's text, as the card of the article when that is at hand, and
-/// as a link to it when it isn't.
+/// An article a note names by its address (`nostr:naddr1…`), or a
+/// classified listing. Shown under the note's text, as the card of the
+/// article when that is at hand, and as a link to it when it isn't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArticleLink {
+    /// Which it is: an article, or a classified listing.
+    pub kind: Kind,
     /// Who wrote it and what they called it: its address.
     pub author: PublicKey,
     pub identifier: String,
@@ -121,9 +222,11 @@ pub struct ArticleLink {
 
 impl ArticleLink {
     /// The article `address` is the address of, with `label` to stand for
-    /// it. `None` for the address of what is no article.
+    /// it. `None` for the address of what is no article, and no
+    /// classified listing.
     pub fn at(address: Nip19Coordinate, label: String) -> Option<Self> {
-        (address.kind == ARTICLE_KIND).then(|| Self {
+        (address.kind == ARTICLE_KIND || address.kind == CLASSIFIED_KIND).then(|| Self {
+            kind: address.kind,
             author: address.public_key,
             identifier: address.identifier.clone(),
             relay: address.relays.into_iter().next(),
@@ -134,7 +237,8 @@ impl ArticleLink {
     /// Whether this is the address of the article `article`, which
     /// `author` wrote.
     pub fn names(&self, author: &PublicKey, article: &Article) -> bool {
-        self.author == *author && self.identifier == article.identifier
+        let classified = self.kind == CLASSIFIED_KIND;
+        self.author == *author && self.identifier == article.identifier && classified == article.classified.is_some()
     }
 }
 
@@ -157,7 +261,9 @@ pub fn reading_minutes(text: &str) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{ARTICLE_KIND, Article, MAX_TOPICS, reading_minutes};
+    use super::{
+        ARTICLE_KIND, Article, ArticleLink, CLASSIFIED_KIND, Classified, MAX_MORE_PICTURES, MAX_TOPICS, Price, reading_minutes,
+    };
     use nostr_sdk::prelude::{Event, EventBuilder, FinalizeEvent, Keys, Kind, Tag, Timestamp};
 
     fn article(tags: Vec<Tag>, body: &str) -> Event {
@@ -236,5 +342,91 @@ mod tests {
         assert_eq!(reading_minutes(&"word ".repeat(1_100)), 5);
         // Written without spaces: counted by the character.
         assert_eq!(reading_minutes(&"\u{9ce5}".repeat(900)), 3);
+    }
+
+    fn classified(tags: Vec<Tag>) -> Article {
+        let event = EventBuilder::new(CLASSIFIED_KIND, "A bicycle, little used.")
+            .tags(tags.into_iter().chain([Tag::identifier("bicycle"), tag("title", "A bicycle")]))
+            .finalize(&Keys::generate())
+            .unwrap();
+        Article::of(&event).unwrap()
+    }
+
+    #[test]
+    fn a_classified_listing_is_an_article_that_says_what_it_asks_and_where() {
+        let said = classified(vec![
+            tag("summary", "Three gears, one owner."),
+            Tag::custom("image", ["https://example.com/one.jpg", "800x600"]),
+            tag("image", "https://example.com/two.jpg"),
+            tag("image", "http://example.com/plain.jpg"),
+            tag("image", "https://example.com/one.jpg"),
+            Tag::custom("price", ["150", "eur"]),
+            tag("location", " Lisbon\nPortugal "),
+            tag("status", "SOLD"),
+            Tag::hashtag("Bikes"),
+        ]);
+        assert_eq!((said.title.as_str(), said.identifier.as_str()), ("A bicycle", "bicycle"));
+        assert_eq!(said.summary.as_deref(), Some("Three gears, one owner."));
+        assert_eq!(said.topics, ["bikes"]);
+        // The first picture is the article's; the rest that can be
+        // fetched are the listing's, each once.
+        assert_eq!(said.image.as_deref(), Some("https://example.com/one.jpg"));
+        let listing = said.classified.unwrap();
+        assert_eq!(listing.more_pictures, ["https://example.com/two.jpg"]);
+        assert_eq!(listing.price, Some(Price { amount: "150".into(), currency: "EUR".into(), per: None }));
+        assert_eq!(listing.location.as_deref(), Some("Lisbon Portugal"));
+        assert!(listing.sold);
+
+        // One that says none of it is a listing all the same; and an
+        // article is none.
+        assert_eq!(classified(vec![]).classified, Some(Classified::default()));
+        assert_eq!(Article::of(&article(vec![Tag::custom("price", ["1", "USD"])], "")).unwrap().classified, None);
+        // Only so many pictures are kept.
+        let many = (0..40).map(|n| tag("image", &format!("https://example.com/{n}.jpg"))).collect();
+        assert_eq!(classified(many).classified.unwrap().more_pictures.len(), MAX_MORE_PICTURES);
+    }
+
+    #[test]
+    fn a_price_is_an_amount_in_something_and_for_each_of_what() {
+        let price = |fields: &[&str]| Price::of(&fields.iter().map(|field| (*field).to_string()).collect::<Vec<_>>());
+        let asked = |amount: &str, currency: &str, per: Option<&str>| {
+            Some(Price { amount: amount.into(), currency: currency.into(), per: per.map(String::from) })
+        };
+        assert_eq!(price(&["50", "USD"]), asked("50", "USD", None));
+        assert_eq!(price(&["15", "eur", "Month"]), asked("15", "EUR", Some("month")));
+        assert_eq!(price(&[" 0.0005 ", "btc", ""]), asked("0.0005", "BTC", None));
+        assert_eq!(price(&["21000", "SATS"]), asked("21000", "sats", None));
+        assert_eq!(price(&["0", "USD"]), asked("0", "USD", None));
+        // For each of what is a word, or is left out.
+        assert_eq!(price(&["5", "USD", "per 2 weeks"]), asked("5", "USD", None));
+        // No number, two points, no figures, nothing it is in, or
+        // something that is no code.
+        for bad in
+            [&["cheap", "USD"][..], &["1.2.3", "USD"], &[".", "USD"], &["-5", "USD"], &["5"], &["5", ""], &["5", "US D"], &[]]
+        {
+            assert_eq!(price(bad), None, "{bad:?}");
+        }
+        assert_eq!(price(&[&"9".repeat(30), "USD"]), None);
+    }
+
+    #[test]
+    fn an_address_names_an_article_or_a_listing_and_not_one_for_the_other() {
+        use nostr_sdk::prelude::{Coordinate, Nip19Coordinate};
+
+        let keys = Keys::generate();
+        let at = |kind: Kind| {
+            ArticleLink::at(
+                Nip19Coordinate::new(Coordinate::new(kind, keys.public_key()).identifier("bicycle"), []),
+                String::new(),
+            )
+        };
+        let (written, offered) = (at(ARTICLE_KIND).unwrap(), at(CLASSIFIED_KIND).unwrap());
+        assert_eq!((written.kind, offered.kind), (ARTICLE_KIND, CLASSIFIED_KIND));
+        assert_eq!(at(Kind::Custom(30403)), None, "one that is not out is not read");
+
+        let listing = EventBuilder::new(CLASSIFIED_KIND, "").tags([Tag::identifier("bicycle")]).finalize(&keys).unwrap();
+        let listing = Article::of(&listing).unwrap();
+        assert!(offered.names(&keys.public_key(), &listing));
+        assert!(!written.names(&keys.public_key(), &listing), "an article of the same name is another thing");
     }
 }

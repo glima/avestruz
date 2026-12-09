@@ -79,7 +79,7 @@ use nostr_sdk::prelude::{
 
 use crate::drafts::Draft;
 use crate::nostr::account::{SignError, Signer};
-use crate::nostr::article::{ARTICLE_KIND, ArticleLink};
+use crate::nostr::article::{ARTICLE_KIND, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::blossom;
 use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
 use crate::nostr::compose::Target;
@@ -438,10 +438,19 @@ const AUTHORS_PER_FILTER: usize = 250;
 /// The kinds of event a row shows as a note: text notes; comments
 /// (NIP-22), which are replies to what is not a text note; highlights
 /// (NIP-84), each a passage somebody marked in something they read;
-/// articles (NIP-23), each of which a row shows the card of; and
-/// websites kept on Nostr (NIP-5A) and snapshots of them, likewise.
-const NOTE_KINDS: [Kind; 7] =
-    [Kind::TextNote, Kind::Comment, Kind::Highlight, ARTICLE_KIND, ROOT_SITE_KIND, NAMED_SITE_KIND, SNAPSHOT_KIND];
+/// articles (NIP-23) and classified listings (NIP-99), each of which a
+/// row shows the card of; and websites kept on Nostr (NIP-5A) and
+/// snapshots of them, likewise.
+const NOTE_KINDS: [Kind; 8] = [
+    Kind::TextNote,
+    Kind::Comment,
+    Kind::Highlight,
+    ARTICLE_KIND,
+    CLASSIFIED_KIND,
+    ROOT_SITE_KIND,
+    NAMED_SITE_KIND,
+    SNAPSHOT_KIND,
+];
 
 /// The kinds of event that answer another: what a conversation is made
 /// of, under the note that started it.
@@ -450,11 +459,12 @@ const REPLY_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
 /// The kinds of event a list of what people posted is asked for: what a
 /// row shows as a note, and the reposts of such (NIP-18), each of which
 /// lists the note it passes on.
-const LISTED_KINDS: [Kind; 9] = [
+const LISTED_KINDS: [Kind; 10] = [
     Kind::TextNote,
     Kind::Comment,
     Kind::Highlight,
     ARTICLE_KIND,
+    CLASSIFIED_KIND,
     ROOT_SITE_KIND,
     NAMED_SITE_KIND,
     SNAPSHOT_KIND,
@@ -498,7 +508,7 @@ impl Addressed {
 
 impl From<&ArticleLink> for Addressed {
     fn from(link: &ArticleLink) -> Self {
-        Self { kind: ARTICLE_KIND, author: link.author, identifier: Some(link.identifier.clone()), relay: link.relay.clone() }
+        Self { kind: link.kind, author: link.author, identifier: Some(link.identifier.clone()), relay: link.relay.clone() }
     }
 }
 
@@ -2002,7 +2012,10 @@ impl NostrService {
         // What answers an article names it by its address, which stays
         // when the article is changed: the id it had when it was
         // answered may be of a version that is gone.
-        let address = found.get(&focused).filter(|note| note.kind == ARTICLE_KIND).and_then(Event::coordinate);
+        let address = found
+            .get(&focused)
+            .filter(|note| note.kind == ARTICLE_KIND || note.kind == CLASSIFIED_KIND)
+            .and_then(Event::coordinate);
         if let Some(address) = &address {
             filters.push(Filter::new().kinds(REPLY_KINDS).coordinate(address).limit(THREAD_LIMIT));
         }
@@ -3083,12 +3096,12 @@ mod tests {
     use crate::drafts::Draft;
     use crate::nostr::account::testing::{Approves, with_remote_signer_for};
     use crate::nostr::account::{SignError, Signer};
-    use crate::nostr::article::ARTICLE_KIND;
+    use crate::nostr::article::{ARTICLE_KIND, CLASSIFIED_KIND};
     use crate::nostr::blossom;
     use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
     use crate::nostr::compose;
     use crate::nostr::compose::{Highlighted, Target};
-    use crate::nostr::content::FEED_NOTE_MAX_CHARS;
+    use crate::nostr::content::{FEED_NOTE_MAX_CHARS, Segment};
     use crate::nostr::engagement::{self, Engagement, Reaction};
     use crate::nostr::feed::Listing;
     use crate::nostr::kept_drafts::DRAFT_KIND;
@@ -4457,6 +4470,94 @@ mod tests {
     }
 
     #[test]
+    fn a_classified_listing_is_listed_named_and_opened_as_an_article_is() {
+        with_relays("classifieds", 2, 20, async |service, relays, urls| {
+            let (me, seller, buyer) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let listing = EventBuilder::new(CLASSIFIED_KIND, "Three gears.\n\nOne owner.")
+                .tags([
+                    Tag::identifier("bicycle"),
+                    Tag::custom("title", ["A bicycle"]),
+                    Tag::custom("price", ["150", "EUR"]),
+                    Tag::custom("location", ["Lisbon"]),
+                    Tag::custom("image", ["https://example.com/one.jpg"]),
+                    Tag::custom("image", ["https://example.com/two.jpg"]),
+                ])
+                .custom_created_at(Timestamp::from_secs(100))
+                .finalize(&seller)
+                .unwrap();
+            // An article of the same name by the same hand is another
+            // thing; and a listing that is not out is not read.
+            let article = article_by(&seller, "bicycle", "On bicycles.", 90);
+            let unlisted = EventBuilder::new(Kind::Custom(30403), "not out")
+                .tags([Tag::identifier("bicycle")])
+                .custom_created_at(Timestamp::from_secs(95))
+                .finalize(&seller)
+                .unwrap();
+            let naming = note_by(&me, &format!("for sale {}", naddr(&listing, &[])), 200, vec![]);
+            // Somebody asks about it, naming it by its address.
+            let address = listing.coordinate().unwrap().to_string();
+            let asking = EventBuilder::new(Kind::Comment, "still there?")
+                .tags([
+                    Tag::parse(["A", &address, ""]).unwrap(),
+                    Tag::parse(["K", "30402"]).unwrap(),
+                    Tag::parse(["a", &address, ""]).unwrap(),
+                    Tag::parse(["k", "30402"]).unwrap(),
+                ])
+                .custom_created_at(Timestamp::from_secs(150))
+                .finalize(&buyer)
+                .unwrap();
+            relays[0].add_event(relay_list(&seller, &[&urls[1]], &[])).await.unwrap();
+            relays[0].add_event(naming.clone()).await.unwrap();
+            for event in [listing.clone(), article.clone(), unlisted, asking.clone()] {
+                relays[1].add_event(event).await.unwrap();
+            }
+
+            // Among what its author posted, it is a row of its card,
+            // which says what it asks and where; and the note that
+            // names it is shown with it, and not with the article.
+            let theirs = service.fetch_feed(Listing::Notes, &[seller.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&theirs), [listing.id, article.id]);
+            let card = theirs[0].article.as_ref().unwrap();
+            let offered = card.classified.as_ref().unwrap();
+            assert_eq!((card.title.as_str(), card.whole), ("A bicycle", false));
+            assert_eq!(
+                offered.price.as_ref().map(|price| (price.amount.as_str(), price.currency.as_str())),
+                Some(("150", "EUR"))
+            );
+            assert_eq!(offered.location.as_deref(), Some("Lisbon"));
+            assert!(theirs[0].content.segments.is_empty() && theirs[1].article.as_ref().is_some_and(|a| a.classified.is_none()));
+            // A list of articles alone has no listing in it.
+            let articles = service.fetch_feed(Listing::Articles, &[seller.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&articles), [article.id]);
+
+            let page = service.fetch_feed(Listing::Notes, &[me.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&page[0].quoted), [listing.id]);
+            let link = page[0].content.articles[0].clone();
+            assert_eq!(link.kind, CLASSIFIED_KIND);
+            assert_eq!(service.article(link).await.map(|event| event.id), Some(listing.id));
+
+            // Opened, it is all it says, with the pictures it gives
+            // beside its first under that; and what asks about it by its
+            // address is under it.
+            let thread = service.thread(Source::Relays, listing.id, &Whereabouts::default()).await.unwrap();
+            let opened = thread.iter().find(|note| note.id == listing.id).unwrap();
+            assert!(opened.article.as_ref().is_some_and(|article| article.whole));
+            let pictures: Vec<&str> = opened
+                .content
+                .segments
+                .iter()
+                .filter_map(|segment| match segment {
+                    Segment::Picture(picture) => Some(picture.url.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pictures, ["https://example.com/two.jpg"], "the first is over what it says");
+            assert!(matches!(opened.content.segments.first(), Some(Segment::Text(text)) if text.starts_with("Three gears")));
+            assert!(thread.iter().any(|note| note.id == asking.id), "{:?}", ids(&thread));
+        });
+    }
+
+    #[test]
     fn what_answers_an_article_is_found_by_its_address() {
         with_relays("article-answers", 1, 20, async |service, relays, _| {
             let (writer, reader) = (Keys::generate(), Keys::generate());
@@ -5210,6 +5311,7 @@ mod tests {
                 Kind::Highlight,
                 Kind::Custom(15128),
                 ARTICLE_KIND,
+                Kind::Custom(30402),
                 Kind::Custom(35128),
             ])
         );

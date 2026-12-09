@@ -19,7 +19,7 @@ impl AppModel {
         let note = self.note_at_hand(id)?;
         let seen_on = self.seen_on.get(&id).map(Vec::as_slice).unwrap_or_default();
         Some(match &note.article {
-            Some(article) => article_share_link(note.author, &article.identifier, seen_on),
+            Some(article) => article_share_link(note.kind, note.author, &article.identifier, seen_on),
             None => share_link(note.id, note.author, note.kind, seen_on),
         })
     }

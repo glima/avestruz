@@ -501,10 +501,10 @@ announce-nostr:
 
 # The kinds of event Avestruz says it handles, which are those it shows
 # as something to read: profiles, notes, reposts of either sort, comments,
-# highlights, articles, and websites kept on Nostr and snapshots of them.
-# Not what it only counts (reactions, zaps) or keeps for the account (its
-# lists).
-handler-kinds := '0 1 6 16 1111 5128 9802 15128 30023 35128'
+# highlights, articles, classified listings, and websites kept on Nostr
+# and snapshots of them. Not what it only counts (reactions, zaps) or
+# keeps for the account (its lists).
+handler-kinds := '0 1 6 16 1111 5128 9802 15128 30023 30402 35128'
 
 # Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, and the kinds it handles, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
 handler *relays:

@@ -2,7 +2,10 @@
 
 //! An article (NIP-23) where it is shown: its card, in a list and under a
 //! note that names it, and what stands over and under what it says where
-//! it is opened.
+//! it is opened. A classified listing (NIP-99) is shown the same way,
+//! and says on the small line of each what it asks and where it is, and
+//! that it is gone if it is, where an article says how long it takes to
+//! read.
 //!
 //! The card is the one the preview of a link has, and as tall: the
 //! article's picture at its left end, and beside it what it is and how
@@ -26,7 +29,7 @@ use crate::fl;
 use crate::helpers::relative_time;
 use crate::images::{ImageShape, ImageState, STRIP_ASPECT};
 use crate::messages::Message;
-use crate::nostr::article::{Article, ArticleLink};
+use crate::nostr::article::{Article, ArticleLink, Classified, Price};
 use crate::nostr::models::{Note, display_name};
 use crate::nostr::outbox::Whereabouts;
 use crate::views::components::link_preview::{Page, link_preview_height, page_card};
@@ -51,6 +54,23 @@ const SUMMARY_GAP: f32 = 10.0;
 /// has not been laid out: as a row takes it.
 const CHAR_WIDTH_PER_SIZE: f32 = 0.48;
 
+/// What `price` asks, as it is said: how much, in what, and for each of
+/// what if it is asked more than once.
+fn asked(price: &Price) -> String {
+    let once = format!("{} {}", price.amount, price.currency);
+    match &price.per {
+        Some(per) => fl!("classified-price-per", price = once.as_str(), per = per.as_str()),
+        None => once,
+    }
+}
+
+/// What a listing says of what it offers, each thing on its own: that
+/// it is gone, what it asks, and where it is.
+fn offered(listing: &Classified) -> Vec<String> {
+    let sold = listing.sold.then(|| fl!("classified-sold"));
+    sold.into_iter().chain(listing.price.as_ref().map(asked)).chain(listing.location.clone()).collect()
+}
+
 /// What an article is called where it says nothing of that.
 fn title(article: &Article) -> String {
     if article.title.is_empty() { fl!("article-untitled") } else { article.title.clone() }
@@ -69,11 +89,15 @@ pub fn article_card_height(sizes: RowSizes) -> f32 {
 pub fn article_card<'a>(note: &'a Note, article: &'a Article, pressed: bool, context: &RowContext<'a>) -> Element<'a, Message> {
     // Under a note that names it, who wrote it is said too: in its own
     // row that stands over it.
-    let over = if pressed {
-        let name = display_name(context.profiles, &note.author);
-        fl!("article-card-by", name = name.as_ref(), minutes = article.minutes)
-    } else {
-        fl!("article-card", minutes = article.minutes)
+    let name = display_name(context.profiles, &note.author);
+    let over = match (&article.classified, pressed) {
+        (None, true) => fl!("article-card-by", name = name.as_ref(), minutes = article.minutes),
+        (None, false) => fl!("article-card", minutes = article.minutes),
+        // What it is, and then what it offers.
+        (Some(listing), by) => {
+            let what = if by { fl!("classified-card-by", name = name.as_ref()) } else { fl!("classified-card") };
+            std::iter::once(what).chain(offered(listing)).collect::<Vec<_>>().join(" \u{b7} ")
+        }
     };
     let card = page_card(
         Page {
@@ -148,10 +172,14 @@ pub fn article_head<'a>(note: &'a Note, article: &'a Article, context: &RowConte
         .wrapping(Wrapping::WordOrGlyph)
         .width(Length::Fill);
     let when = relative_time(now, note.created_at);
-    let small = text(fl!("article-read", minutes = article.minutes, when = when.as_str()))
-        .size(sizes.time())
-        .wrapping(Wrapping::None)
-        .class(cosmic::theme::Text::Color(quiet));
+    let read = match &article.classified {
+        None => fl!("article-read", minutes = article.minutes, when = when.as_str()),
+        Some(listing) => {
+            let edited = fl!("classified-edited", when = when.as_str());
+            offered(listing).into_iter().chain([edited]).collect::<Vec<_>>().join(" \u{b7} ")
+        }
+    };
+    let small = text(read).size(sizes.time()).wrapping(Wrapping::None).class(cosmic::theme::Text::Color(quiet));
     let small = container(small).width(Length::Fill).height(line_height(sizes.time())).clip(true);
 
     let summary = article.summary.as_deref().map(|summary| {
