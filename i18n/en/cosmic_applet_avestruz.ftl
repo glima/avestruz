@@ -181,6 +181,7 @@ profile-copy-npub = Copy npub
 profile-npub-copied = Copied
 profile-picture-failed = This picture could not be loaded.
 profile-verified = This name is theirs: its domain says so
+profile-recommends = Recommends
 profile-follow = Follow
 profile-unfollow = Unfollow
 profile-follow-anyway = Follow anyway

@@ -337,8 +337,20 @@
 //! with the right button copies it, as it does a picture in a note.
 //! Whatever leads off the profile puts it away too.
 //!
+//! The apps somebody recommends (NIP-89, kind 31989, one event for each
+//! kind of event they recommend any for) are listed under that, as
+//! **Recommends**: each once, the one recommended last first, as a small
+//! rounded label with the app's picture and its name. Only apps that
+//! were found are listed, and nothing where there are none. A press on
+//! one shows [the card of that app](#apps) under them, as a note that
+//! names it shows it, and a press on it again puts the card away. What
+//! the store has of them shows at once; the relays are asked when the
+//! profile opens, and what they have replaces it. If the list comes to
+//! be there while the notes under it are being read, the note at the
+//! top of what is in view is kept where it is.
+//!
 //! Where: [`crate::handlers::profile`], [`crate::views::profile`],
-//! [`crate::nostr::nip05`].
+//! [`crate::nostr::nip05`], [`crate::nostr::app`].
 //!
 //! # Following
 //!

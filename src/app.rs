@@ -785,6 +785,15 @@ impl AppModel {
                 Task::none()
             }
             Message::CollapseNote(id) => self.handle_collapse_note(id),
+            Message::RecommendedApps { person, asked, apps } => self.handle_recommended_apps(person, asked, apps),
+            Message::ShowRecommendedApp(person, which) => {
+                self.handle_show_recommended_app(person, which);
+                Task::none()
+            }
+            Message::ToggleRecommendedAppCard(person) => {
+                self.handle_toggle_recommended_app_card(person);
+                Task::none()
+            }
             Message::ToggleAppCard(note, which) => {
                 self.handle_toggle_app_card(note, which);
                 Task::none()

@@ -35,6 +35,7 @@ use crate::fl;
 use crate::helpers::{compact_count, relative_time, truncate_chars};
 use crate::images::{ImageShape, ImageState, ImageStore};
 use crate::messages::Message;
+use crate::nostr::app::AppLink;
 use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::content::{Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
@@ -44,7 +45,7 @@ use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
 use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ShareMenu, Sharing, ViaMenu, WHO_SHOWN, WhoMenu};
 use crate::video::Videos;
-use crate::views::components::app_card::{app_card, app_card_height};
+use crate::views::components::app_card::{AppShown, Showing, app_card, app_card_height};
 use crate::views::components::article::{
     article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
 };
@@ -788,13 +789,19 @@ fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'
             [Segment::Block(apart)] => Some(block(apart, context, &faces)),
             [Segment::Picture(which)] => content.images.get(*which).map(|image| note_image(image, context)),
             [Segment::Video(which)] => content.videos.get(*which).map(|video| note_video(video, context)),
-            [Segment::App(which)] => {
-                content.apps.get(*which).map(|link| app_card(link, note.app_named(link), (note.id, *which), context))
-            }
+            [Segment::App(which)] => content.apps.get(*which).map(|link| note_app(note, *which, link, context)),
             text => Some(lines(text, context, &faces, false, Length::Fill)),
         });
     }
     column.into()
+}
+
+/// The card of the `which`th app `note` names, which `link` is the
+/// address of: all the app says, if that card was asked for all of it
+/// in this list.
+fn note_app<'a>(note: &'a Note, which: usize, link: &'a AppLink, context: &RowContext<'a>) -> Element<'a, Message> {
+    let showing = Showing { in_full: context.expanded.has_app(&note.id, which), toggle: Message::ToggleAppCard(note.id, which) };
+    app_card(AppShown::named(link, note.app_named(link)), showing, context)
 }
 
 /// One of a note's videos: what plays it, or what plays what is sound
@@ -1433,7 +1440,7 @@ pub(super) fn said<'a>(
     // The apps that do not stand in the text, as the pictures that
     // don't.
     for (which, link) in note.content.apps_under(in_full) {
-        column = column.push(app_card(link, note.app_named(link), (note.id, which), context));
+        column = column.push(note_app(note, which, link, context));
     }
     if let Some(page) = &note.content.preview {
         column = column.push_maybe(if context.videos.opened.contains(page) {

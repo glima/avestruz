@@ -25,6 +25,7 @@ use crate::nostr::feed::FeedMode;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::nip05;
 use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
+use crate::views::components::app_card::{AppShown, Showing, app_card, app_chip};
 use crate::views::components::emoji_text::{self, Set};
 use crate::views::components::{
     MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, avatar, link_line, list_scroller_holding, said_copied, zap_icon,
@@ -99,6 +100,10 @@ fn enlarged<'a>(images: &'a ImageStore, url: &'a str, copied: bool) -> Element<'
 const PROFILE_NAME_SIZE: u16 = 18;
 const PROFILE_TEXT_SIZE: u16 = 13;
 const PROFILE_SMALL_SIZE: u16 = 11;
+
+/// The room between two of the apps somebody recommends, across and
+/// down.
+const PROFILE_APP_GAP: f32 = 6.0;
 
 /// The picture across the top of a profile: once it is here, a strip as
 /// wide as the profile; until then, the room it will take; nothing, if it
@@ -280,7 +285,33 @@ impl AppModel {
                 .align_y(Alignment::Center);
             person = person.push(address);
         }
-        person.into()
+        person.push_maybe(self.view_profile_apps(state)).into()
+    }
+
+    /// The apps the person of `state` recommends (NIP-89), if they
+    /// recommend any that were found: each as a small rounded label with
+    /// its picture and its name, on as many lines as they take; and
+    /// under them the card of the one that was pressed, if one was.
+    fn view_profile_apps<'a>(&'a self, state: &'a ProfileState) -> Option<Element<'a, Message>> {
+        if state.apps.is_empty() {
+            return None;
+        }
+        let person = state.public_key;
+        let shown = state.app_shown.filter(|shown| shown.which < state.apps.len());
+        let chips = state.apps.iter().enumerate().fold(widget::Row::new().spacing(PROFILE_APP_GAP), |chips, (which, app)| {
+            let chosen = shown.is_some_and(|shown| shown.which == which);
+            chips.push(app_chip(app, &self.images, PROFILE_TEXT_SIZE, chosen, Message::ShowRecommendedApp(person, which)))
+        });
+        let heading = text(fl!("profile-recommends")).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::None);
+        let mut apps = widget::Column::new().push(heading).push(chips.wrap().vertical_spacing(PROFILE_APP_GAP)).spacing(6);
+        if let Some((shown, app)) = shown.and_then(|shown| Some((shown, state.apps.get(shown.which)?))) {
+            // Drawn as a card in a note of theirs is, with what the list
+            // of their notes is drawn with.
+            let context = self.row_context(&state.notes.expanded, None);
+            let showing = Showing { in_full: shown.in_full, toggle: Message::ToggleRecommendedAppCard(person) };
+            apps = apps.push(app_card(AppShown::found(app), showing, &context));
+        }
+        Some(apps.into())
     }
 
     /// Render the profile view, of the profile `state`.

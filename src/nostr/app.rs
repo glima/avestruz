@@ -21,8 +21,15 @@
 //!
 //! The same event is what the "via" of a note leads to (see
 //! [`crate::handlers::via`]).
+//!
+//! Somebody recommends apps in events of another kind (31989): one for
+//! each kind of event, naming the apps they would have others show that
+//! kind with, each by its address. All the apps somebody recommends, for
+//! whatever, are listed on their profile ([`recommended`]).
 
-use nostr_sdk::prelude::{Event, Nip19Coordinate, PublicKey};
+use std::collections::HashMap;
+
+use nostr_sdk::prelude::{Event, Kind, Nip19Coordinate, PublicKey};
 
 use crate::helpers::truncate_chars;
 use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Profile};
@@ -37,6 +44,51 @@ const KINDS_MAX: usize = 40;
 const NIPS_MAX: usize = 60;
 const PLATFORMS_MAX: usize = 6;
 const RELATED_MAX: usize = 4;
+
+/// The kind of the event in which somebody recommends apps for a kind
+/// of event (NIP-89).
+pub(crate) const RECOMMENDATION_KIND: Kind = Kind::Custom(31989);
+
+/// How many of the apps somebody recommends are kept: more than anybody
+/// uses, and no more than a profile has room to list.
+const RECOMMENDED_MAX: usize = 24;
+
+/// Where the apps that `events` recommend say what they are, each once:
+/// `events` are somebody's recommendations (NIP-89, kind 31989), of which
+/// the newest for each kind of event counts. In the order they are
+/// recommended in, the newest recommendation first; with the relay each
+/// is said to be on, where one is said. No more than
+/// [`RECOMMENDED_MAX`] of them.
+pub fn recommended(events: &[Event]) -> Vec<HandlerAddress> {
+    // The newest for what each is of: an older one was replaced by it.
+    let mut newest: HashMap<String, &Event> = HashMap::new();
+    for event in events.iter().filter(|event| event.kind == RECOMMENDATION_KIND) {
+        let of = event.tags.identifier().unwrap_or_default();
+        match newest.get(&of) {
+            Some(known) if (known.created_at, known.id) >= (event.created_at, event.id) => {}
+            _ => {
+                newest.insert(of, event);
+            }
+        }
+    }
+    let mut newest: Vec<&Event> = newest.into_values().collect();
+    newest.sort_by_key(|event| (std::cmp::Reverse(event.created_at), event.id));
+
+    let mut apps: Vec<HandlerAddress> = Vec::new();
+    for tag in newest.iter().flat_map(|event| event.tags.iter()).map(|tag| tag.as_slice()) {
+        let [name, address, after @ ..] = tag else {
+            continue;
+        };
+        let app = (name == "a").then(|| HandlerAddress::parse(address, after.first().map(String::as_str))).flatten();
+        if let Some(app) = app
+            && apps.len() < RECOMMENDED_MAX
+            && !apps.iter().any(|known| known.author == app.author && known.identifier == app.identifier)
+        {
+            apps.push(app);
+        }
+    }
+    apps
+}
 
 /// What stands in what a platform tag says for what is opened: what
 /// tells such a tag from any other (NIP-89).
@@ -72,13 +124,7 @@ impl AppLink {
 
     /// Whether `app` is the one this is the address of.
     pub fn names(&self, app: &App) -> bool {
-        self.address.author == app.author && self.address.identifier == app.identifier
-    }
-
-    /// What the address calls the app, cut if it runs long: what it is
-    /// known by until it says what it is called.
-    pub fn called(&self) -> String {
-        truncate_chars(&self.address.identifier, NAME_MAX_CHARS).into_owned()
+        app.is_at(&self.address)
     }
 }
 
@@ -140,6 +186,17 @@ fn once<Said: PartialEq>(said: impl Iterator<Item = Said>, most: usize) -> Vec<S
 }
 
 impl App {
+    /// Whether this is the app that says what it is at `address`.
+    pub fn is_at(&self, address: &HandlerAddress) -> bool {
+        address.author == self.author && address.identifier == self.identifier
+    }
+
+    /// What the app is called: what it says it is called, or else what
+    /// its address calls it, cut if it runs long.
+    pub fn called(&self) -> String {
+        self.said.name.clone().unwrap_or_else(|| truncate_chars(&self.identifier, NAME_MAX_CHARS).into_owned())
+    }
+
     /// What `event` says, if it is one in which an app says what it is.
     pub fn of(event: &Event) -> Option<Self> {
         if event.kind != HANDLER_KIND {
@@ -185,8 +242,54 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, AppLink};
-    use nostr_sdk::prelude::{Coordinate, EventBuilder, FinalizeEvent, Keys, Kind, Nip19Coordinate, RelayUrl, Tag};
+    use super::{App, AppLink, recommended};
+    use nostr_sdk::prelude::{Coordinate, EventBuilder, FinalizeEvent, Keys, Kind, Nip19Coordinate, RelayUrl, Tag, Timestamp};
+
+    #[test]
+    fn the_apps_somebody_recommends_are_those_their_newest_recommendations_name_each_once() {
+        let (me, maker, other) = (Keys::generate(), Keys::generate(), Keys::generate());
+        let app = |keys: &Keys, called: &str| format!("31990:{}:{called}", keys.public_key().to_hex());
+        let recommending = |of: &str, at: u64, apps: &[&[&str]]| {
+            let named = apps.iter().map(|fields| Tag::parse(std::iter::once("a").chain(fields.iter().copied())).unwrap());
+            EventBuilder::new(Kind::Custom(31989), "")
+                .tags(std::iter::once(Tag::identifier(of)).chain(named))
+                .custom_created_at(Timestamp::from_secs(at))
+                .finalize(&me)
+                .unwrap()
+        };
+        let (reader, player, editor, gone) =
+            (app(&maker, "reader"), app(&other, "player"), app(&maker, "editor"), app(&other, "gone"));
+        let events = [
+            // For notes: two apps, one said to be on a relay, and what
+            // is no app at all.
+            recommending("1", 300, &[&[&reader, "wss://relay.example.com", "web"], &[&player], &["30023:abc:an-article"]]),
+            // For articles, later: one of those again, and another.
+            recommending("30023", 400, &[&[&editor, "not a relay"], &[&reader]]),
+            // For notes, before: replaced by the one above.
+            recommending("1", 100, &[&[&gone]]),
+            // And what recommends nothing.
+            EventBuilder::new(Kind::TextNote, "").tags([Tag::parse(["a", gone.as_str()]).unwrap()]).finalize(&me).unwrap(),
+        ];
+        let apps = recommended(&events);
+        let named: Vec<(&str, bool)> = apps.iter().map(|app| (app.identifier.as_str(), app.relay.is_some())).collect();
+        // The newest recommendation first, each app once, as it was
+        // first named.
+        assert_eq!(named, [("editor", false), ("reader", false), ("player", false)]);
+        assert_eq!(apps[0].author, maker.public_key());
+        // The same events in another order name the same apps.
+        let mut turned = events.to_vec();
+        turned.reverse();
+        assert_eq!(recommended(&turned), apps);
+        // The relay an app is said to be on is kept where it is one.
+        let hinted = recommended(&events[..1]);
+        assert_eq!(hinted[0].relay, Some(RelayUrl::parse("wss://relay.example.com").unwrap()));
+        // No more than a profile lists.
+        let many: Vec<String> = (0..40).map(|n| app(&maker, &format!("app-{n}"))).collect();
+        let many: Vec<[&str; 1]> = many.iter().map(|app| [app.as_str()]).collect();
+        let many: Vec<&[&str]> = many.iter().map(|one| one.as_slice()).collect();
+        assert_eq!(recommended(&[recommending("1", 1, &many)]).len(), 24);
+        assert!(recommended(&[]).is_empty());
+    }
 
     #[test]
     fn an_app_is_what_its_event_says_and_its_address_names_it() {
@@ -240,7 +343,8 @@ mod tests {
         };
         let link = AppLink::at(&address(31990, "avestruz"), "naddr1…".into()).unwrap();
         assert!(link.names(&app));
-        assert_eq!((link.address.relay.as_ref(), link.called().as_str()), (Some(&relay), "avestruz"));
+        assert_eq!((link.address.relay.as_ref(), link.address.identifier.as_str()), (Some(&relay), "avestruz"));
+        assert_eq!(app.called(), "Avestruz");
         assert!(link.address.is_of(&event));
         // Another app of theirs, and somebody else's of that name.
         assert!(!AppLink::at(&address(31990, "other"), String::new()).unwrap().names(&app));

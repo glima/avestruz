@@ -79,7 +79,7 @@ use nostr_sdk::prelude::{
 
 use crate::drafts::Draft;
 use crate::nostr::account::{SignError, Signer};
-use crate::nostr::app::{App, AppLink};
+use crate::nostr::app::{self, App, AppLink, RECOMMENDATION_KIND};
 use crate::nostr::article::{ARTICLE_KIND, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::blossom;
 use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
@@ -346,6 +346,10 @@ const QUOTES_WAIT: Duration = Duration::from_secs(4);
 /// then, and the relays of whoever signed it have to be found first.
 const HANDLER_WAIT: Duration = Duration::from_secs(8);
 
+/// How many of somebody's recommendations of apps are asked for: one for
+/// each kind of event they recommend any for, which is a few.
+const RECOMMENDATIONS_LIMIT: usize = 100;
+
 /// How many notes one filter asks for by id.
 const IDS_PER_FILTER: usize = 100;
 
@@ -521,10 +525,16 @@ impl From<&ArticleLink> for Addressed {
     }
 }
 
+impl From<&HandlerAddress> for Addressed {
+    fn from(address: &HandlerAddress) -> Self {
+        let HandlerAddress { author, identifier, relay } = address.clone();
+        Self { kind: HANDLER_KIND, author, identifier: Some(identifier), relay }
+    }
+}
+
 impl From<&AppLink> for Addressed {
     fn from(link: &AppLink) -> Self {
-        let HandlerAddress { author, identifier, relay } = link.address.clone();
-        Self { kind: HANDLER_KIND, author, identifier: Some(identifier), relay }
+        Self::from(&link.address)
     }
 }
 
@@ -1535,6 +1545,47 @@ impl NostrService {
         // at the address counts. The store's too: what was sent is in it.
         let stored = self.events(Source::Store, vec![asking.clone()]).await.unwrap_or_default();
         newest_handler(sent.into_iter().chain(stored).filter(|event| address.is_of(event)).collect())
+    }
+
+    /// The apps `person` recommends (NIP-89), each as it says what it is,
+    /// as far as the store has them: what a profile lists at once, of
+    /// somebody whose profile was opened before.
+    pub async fn stored_recommended_apps(&self, person: PublicKey) -> Vec<App> {
+        self.recommended_apps(person, Source::Store).await
+    }
+
+    /// The apps `person` recommends, after asking for them: the
+    /// account's own relays and those `person` writes to are asked for
+    /// what they recommend, with [`HANDLER_WAIT`] between them, and then
+    /// each app is asked for where it may be (see
+    /// [`Self::addressed_at`]), afresh, since an app says something else
+    /// of itself with every release. What the store had counts too.
+    pub async fn fetch_recommended_apps(&self, person: PublicKey) -> Vec<App> {
+        self.recommended_apps(person, Source::Relays).await
+    }
+
+    /// The apps `person` recommends, in the order they recommend them
+    /// in, as far as `source` has what they recommend and the apps
+    /// themselves. One that is nowhere is left out.
+    async fn recommended_apps(&self, person: PublicKey, source: Source) -> Vec<App> {
+        let asking = Filter::new().kind(RECOMMENDATION_KIND).author(person).limit(RECOMMENDATIONS_LIMIT);
+        let mut said = self.events(Source::Store, vec![asking.clone()]).await.unwrap_or_default();
+        if source == Source::Relays {
+            let own =
+                async { self.fetch_within(vec![asking.clone()], QUOTES_WAIT).await.map(Iterator::collect).unwrap_or_default() };
+            let theirs = self.ask_their_relays(std::slice::from_ref(&person), Listed::Write, true, |_| vec![asking.clone()]);
+            match tokio::time::timeout(HANDLER_WAIT, join(own, theirs)).await {
+                Ok((own, theirs)) => said.extend([own, theirs].concat()),
+                Err(_) => tracing::debug!("the relays somebody's recommendations may be on took too long to ask"),
+            }
+        }
+        // A relay sends what it is asked for or it doesn't: only what
+        // they recommend counts.
+        said.retain(|event| event.kind == RECOMMENDATION_KIND && event.pubkey == person);
+        let addresses = app::recommended(&said);
+        let wanted: Vec<Addressed> = addresses.iter().map(Addressed::from).collect();
+        let found: Vec<App> = self.addressed_at(&wanted, source, QUOTES_WAIT, true).await.iter().filter_map(App::of).collect();
+        addresses.iter().filter_map(|address| found.iter().find(|app| app.is_at(address)).cloned()).collect()
     }
 
     /// What `relay`, which something is said to be on, sends for
@@ -4506,6 +4557,64 @@ mod tests {
             let listed: Vec<_> = theirs.iter().map(|note| note.site.as_ref().map(|site| site.which.clone())).collect();
             assert_eq!(listed, [Some(Which::Named("paper".into())), Some(Which::Root), Some(Which::Snapshot(before.id))]);
             assert!(theirs.iter().all(|note| note.content.segments.is_empty()), "a site says nothing itself");
+        });
+    }
+
+    #[test]
+    fn the_apps_somebody_recommends_are_found_where_they_write_and_where_each_app_is() {
+        with_relays("recommended", 3, 20, async |service, relays, urls| {
+            use crate::nostr::app::{App, RECOMMENDATION_KIND};
+
+            let (person, maker, far) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let app_by = |keys: &Keys, called: &str, name: &str, at: u64| {
+                EventBuilder::new(HANDLER_KIND, format!(r#"{{"name":"{name}"}}"#))
+                    .tag(Tag::identifier(called))
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(keys)
+                    .unwrap()
+            };
+            let address = |app: &Event| format!("31990:{}:{}", app.pubkey.to_hex(), app.tags.identifier().unwrap_or_default());
+            let recommending = |of: &str, at: u64, apps: Vec<Vec<String>>| {
+                let named = apps.into_iter().map(|fields| Tag::custom("a", fields));
+                EventBuilder::new(RECOMMENDATION_KIND, "")
+                    .tags(std::iter::once(Tag::identifier(of)).chain(named))
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(&person)
+                    .unwrap()
+            };
+            // One app is where its maker writes; one only where the
+            // recommendation says it is; and one is nowhere.
+            let reader = app_by(&maker, "reader", "Reader", 90);
+            let player = app_by(&far, "player", "Player", 70);
+            let lost = app_by(&far, "gone", "Gone", 60);
+            // What they recommend is where they write, and nowhere else:
+            // for notes, and later for articles.
+            let for_notes = recommending("1", 100, vec![vec![address(&reader)], vec![address(&lost)]]);
+            let for_articles =
+                recommending("30023", 200, vec![vec![address(&player), urls[2].to_string()], vec![address(&reader)]]);
+            relays[0].add_event(relay_list(&person, &[&urls[1]], &[])).await.unwrap();
+            relays[0].add_event(relay_list(&maker, &[&urls[1]], &[])).await.unwrap();
+            for event in [for_notes, for_articles, reader] {
+                relays[1].add_event(event).await.unwrap();
+            }
+            relays[2].add_event(player).await.unwrap();
+            // Somebody else's recommendations are not theirs.
+            let others = EventBuilder::new(RECOMMENDATION_KIND, "")
+                .tags([Tag::identifier("1"), Tag::custom("a", [address(&lost)])])
+                .finalize(&far)
+                .unwrap();
+            relays[1].add_event(others).await.unwrap();
+
+            // Nothing of it is in the store yet.
+            assert!(service.stored_recommended_apps(person.public_key()).await.is_empty());
+            let names = |apps: Vec<App>| apps.into_iter().map(|app| app.called()).collect::<Vec<_>>();
+            // Asked for, they are found: the newest recommendation
+            // first, each app once, and the one that is nowhere left out.
+            assert_eq!(names(service.fetch_recommended_apps(person.public_key()).await), ["Player", "Reader"]);
+            // And the store has them from then on.
+            assert_eq!(names(service.stored_recommended_apps(person.public_key()).await), ["Player", "Reader"]);
+            // Somebody who recommends nothing has none.
+            assert!(service.fetch_recommended_apps(maker.public_key()).await.is_empty());
         });
     }
 

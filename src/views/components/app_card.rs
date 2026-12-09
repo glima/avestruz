@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 //! An app that says what it is on Nostr (NIP-89) where it is shown: a
-//! card, where a note names it.
+//! card, where a note names it; and, on the profile of somebody who
+//! recommends it, a small rounded label with its picture and its name
+//! ([`app_chip`]), which shows the card under it when it is pressed.
 //!
 //! The card says what the app says of itself, laid out as a profile is.
 //! Across its top is the picture the app gives for there, all of it, or
@@ -24,7 +26,8 @@
 //! how many more there are, and a press on it has the card show all of
 //! them, and all of what the app says it is, growing down from where it
 //! is; what puts that away again is then at its foot. Which cards show
-//! all is each list's own (see [`Expanded`](crate::state::Expanded)).
+//! all is each list's own (see [`Expanded`](crate::state::Expanded)),
+//! and each profile's, of the one it shows.
 //!
 //! Until the app is found the card has what its address calls it, and
 //! says that no more is known. Pressed anywhere else, it opens the app's
@@ -36,10 +39,11 @@ use cosmic::iced::widget::Stack;
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Background, Border, Color, Length, mouse};
 use cosmic::widget::{self, container, text};
-use nostr_sdk::prelude::{EventId, Kind};
+use nostr_sdk::prelude::{Kind, PublicKey};
 
 use crate::fl;
-use crate::images::{ImageShape, ImageState, STRIP_ASPECT};
+use crate::helpers::truncate_chars;
+use crate::images::{ImageShape, ImageState, ImageStore, STRIP_ASPECT};
 use crate::messages::Message;
 use crate::nostr::app::{App, AppLink};
 use crate::nostr::client::is_shown;
@@ -101,6 +105,10 @@ const HEADING_WIDTH_PER_SIZE: f32 = 6.5;
 /// and where it runs.
 const ABOUT_LINES: f32 = 2.0;
 const LABEL_ROWS: [usize; 5] = [1, 1, 2, 1, 1];
+
+/// How much of what its address calls an app is shown, until the app
+/// has said what it is called.
+const CALLED_MAX_CHARS: usize = 64;
 
 /// Where the NIP numbered `nip` is written down.
 fn nip_address(nip: &str) -> String {
@@ -258,18 +266,56 @@ struct Look {
     pressed: bool,
 }
 
+/// What is behind a label `height` tall: `fill`, with ends as round as
+/// the label is tall.
+fn pill(fill: Color, height: f32) -> cosmic::theme::Container<'static> {
+    cosmic::theme::Container::custom(move |_theme| container::Style {
+        background: Some(Background::Color(fill)),
+        border: Border { radius: (height / 2.0).into(), ..Border::default() },
+        ..container::Style::default()
+    })
+}
+
+/// What is behind a label, set apart or not, of a card drawn in `ink`
+/// with `accent` for what is set apart.
+fn label_fill(apart: bool, ink: Color, accent: Color) -> Color {
+    if apart { Color { a: LABEL_APART_ALPHA, ..accent } } else { Color { a: LABEL_ALPHA, ..ink } }
+}
+
+/// A label with a round picture at its start: `face`, and what it
+/// `says`, set in `size`, on `fill`.
+fn faced<'a>(
+    face: Element<'a, Message>,
+    says: String,
+    size: u16,
+    fill: Color,
+) -> container::Container<'a, Message, cosmic::Theme> {
+    let says = text(says).size(size).wrapping(Wrapping::None);
+    container(widget::Row::new().push(face).push(says).spacing(LABEL_GAP).align_y(Alignment::Center))
+        .padding([LABEL_PADDING[0], LABEL_PADDING[1], LABEL_PADDING[0], LABEL_PADDING[0]])
+        .class(pill(fill, line_height(size) + 2.0 * LABEL_PADDING[0]))
+}
+
+/// An app somebody recommends, as it is listed on their profile: a
+/// rounded label with its picture, round, and what it is called, set in
+/// `size`. It is set apart if it is the one `chosen`, whose card shows;
+/// and a press on it says `on_press`.
+pub fn app_chip<'a>(app: &App, images: &'a ImageStore, size: u16, chosen: bool, on_press: Message) -> Element<'a, Message> {
+    let theme = cosmic::theme::active();
+    let (ink, accent): (Color, Color) = (theme.cosmic().on_bg_color().into(), theme.cosmic().accent_text_color().into());
+    let called = app.called();
+    let face = avatar(images, app.said.picture.as_deref(), &app.author, &called, line_height(size));
+    let chip = faced(face, called, size, label_fill(chosen, ink, accent));
+    widget::mouse_area(chip).on_press(on_press).interaction(mouse::Interaction::Pointer).into()
+}
+
 /// A small rounded label that says `says`, set apart or not; and a
 /// press on it says `on_press`, if it says anything.
 fn label<'a>(says: String, apart: bool, on_press: Option<Message>, look: Look) -> Element<'a, Message> {
-    let fill = if apart { Color { a: LABEL_APART_ALPHA, ..look.accent } } else { Color { a: LABEL_ALPHA, ..look.ink } };
-    let radius = label_height(look.sizes) / 2.0;
-    let label = container(text(says).size(look.sizes.time()).wrapping(Wrapping::None)).padding(LABEL_PADDING).class(
-        cosmic::theme::Container::custom(move |_theme| container::Style {
-            background: Some(Background::Color(fill)),
-            border: Border { radius: radius.into(), ..Border::default() },
-            ..container::Style::default()
-        }),
-    );
+    let fill = label_fill(apart, look.ink, look.accent);
+    let label = container(text(says).size(look.sizes.time()).wrapping(Wrapping::None))
+        .padding(LABEL_PADDING)
+        .class(pill(fill, label_height(look.sizes)));
     match on_press.filter(|_| look.pressed) {
         Some(on_press) => widget::mouse_area(label).on_press(on_press).interaction(mouse::Interaction::Pointer).into(),
         None => label.into(),
@@ -283,11 +329,11 @@ fn label_width(says: &str, sizes: RowSizes) -> f32 {
 
 /// How the labels of a card are laid out.
 #[derive(Debug, Clone, Copy)]
-enum Flow {
+enum Flow<'m> {
     /// As many as there is room for, in a card this wide inside, on the
     /// rows each thing has; the last says how many more there are, and a
-    /// press on it asks for all of them.
-    Counted { width: f32, more: (EventId, usize) },
+    /// press on it says `more`, which asks for all of them.
+    Counted { width: f32, more: &'m Message },
     /// All of them, on as many rows as they take.
     All,
 }
@@ -295,7 +341,7 @@ enum Flow {
 /// One thing the app says of itself: what it is (`heading`), and
 /// `labels`, laid out as `flow` says on no more than `rows` rows, or on
 /// as many as they take. Nothing, if the app says nothing of it.
-fn labelled<'a>(heading: String, labels: Vec<Label>, rows: usize, flow: Flow, look: Look) -> Option<Element<'a, Message>> {
+fn labelled<'a>(heading: String, labels: Vec<Label>, rows: usize, flow: Flow<'_>, look: Look) -> Option<Element<'a, Message>> {
     if labels.is_empty() {
         return None;
     }
@@ -307,7 +353,7 @@ fn labelled<'a>(heading: String, labels: Vec<Label>, rows: usize, flow: Flow, lo
             let all = labels.into_iter().fold(widget::Row::new().spacing(LABEL_GAP), |row, label| row.push(shown(label)));
             all.wrap().vertical_spacing(LABEL_GAP).into()
         }
-        Flow::Counted { width, more: (note, which) } => {
+        Flow::Counted { width, more } => {
             let widths: Vec<f32> = labels.iter().map(|label| label_width(&label.says, look.sizes)).collect();
             let room = (width - heading_width).max(0.0);
             let (placed, left_out) = flowed(&widths, room, rows, label_width("+99", look.sizes));
@@ -320,8 +366,7 @@ fn labelled<'a>(heading: String, labels: Vec<Label>, rows: usize, flow: Flow, lo
                     on_the_row = on_the_row.push_maybe(labels.get_mut(which).and_then(Option::take).map(shown));
                 }
                 if at == last && left_out > 0 {
-                    let all = Message::ToggleAppCard(note, which);
-                    on_the_row = on_the_row.push(label(format!("+{left_out}"), false, Some(all), look));
+                    on_the_row = on_the_row.push(label(format!("+{left_out}"), false, Some(more.clone()), look));
                 }
                 column = column.push(on_the_row);
             }
@@ -334,29 +379,21 @@ fn labelled<'a>(heading: String, labels: Vec<Label>, rows: usize, flow: Flow, lo
     Some(widget::Row::new().push(heading).push(container(said).width(Length::Fill).clip(true)).into())
 }
 
-/// What is under the head of the card of the app `link` names: who
-/// speaks for the app and where its website is, what it says it is, and
-/// what else `app` says of itself, if it is at hand, as `flow` says.
-fn body<'a>(link: &'a AppLink, app: Option<&'a App>, context: RowContext<'a>, look: Look, flow: Flow) -> Element<'a, Message> {
+/// What is under the head of the card of the app `of`: who speaks for
+/// the app and where its website is, what it says it is, and what else
+/// it says of itself, if that is at hand, as `flow` says.
+fn body<'a>(of: AppShown<'a>, context: RowContext<'a>, look: Look, flow: Flow<'_>) -> Element<'a, Message> {
     let sizes = look.sizes;
+    let app = of.app;
     let said = app.map(|app| &app.said);
 
     // Who speaks for it, as a label with their picture in it, and
     // where its website is.
-    let author = &link.address.author;
+    let author = &of.author;
     let whose = display_name(context.profiles, author);
     let picture = context.profiles.get(author).and_then(|profile| profile.picture.as_deref());
     let face = avatar(context.images, picture, author, &whose, line_height(sizes.time()));
-    let by = text(fl!("app-by", name = whose.as_ref())).size(sizes.time()).wrapping(Wrapping::None);
-    let radius = label_height(sizes) / 2.0;
-    let fill = Color { a: LABEL_ALPHA, ..look.ink };
-    let by = container(widget::Row::new().push(face).push(by).spacing(LABEL_GAP).align_y(Alignment::Center))
-        .padding([LABEL_PADDING[0], LABEL_PADDING[1], LABEL_PADDING[0], LABEL_PADDING[0]])
-        .class(cosmic::theme::Container::custom(move |_theme| container::Style {
-            background: Some(Background::Color(fill)),
-            border: Border { radius: radius.into(), ..Border::default() },
-            ..container::Style::default()
-        }));
+    let by = faced(face, fl!("app-by", name = whose.as_ref()), sizes.time(), label_fill(false, look.ink, look.accent));
     let website = said.and_then(|said| said.website.as_ref()).map(|website| {
         let website = text(website.label.as_str()).size(sizes.preview_description()).wrapping(Wrapping::None);
         cut_line(website.class(cosmic::theme::Text::Color(look.accent)))
@@ -402,12 +439,12 @@ fn body<'a>(link: &'a AppLink, app: Option<&'a App>, context: RowContext<'a>, lo
     container(parts).padding([PART_SPACING, PADDING, PADDING, PADDING]).width(Length::Fill).into()
 }
 
-/// The head of the card of the app `link` names: the picture `app`
-/// gives for across the top, all of it; its own picture over the foot
-/// of that; and beside it its name, or what its address calls it.
-fn head<'a>(link: &'a AppLink, app: Option<&'a App>, context: &RowContext<'a>, look: Look) -> Element<'a, Message> {
+/// The head of the card of the app `of`: the picture it gives for
+/// across the top, all of it; its own picture over the foot of that;
+/// and beside it its name, or what its address calls it.
+fn head<'a>(of: AppShown<'a>, context: &RowContext<'a>, look: Look) -> Element<'a, Message> {
     let sizes = look.sizes;
-    let said = app.map(|app| &app.said);
+    let said = of.app.map(|app| &app.said);
     // The room the picture across the top takes: as wide as the card
     // has room for, and as tall as a picture of those proportions is at
     // that width, the same whether the picture is there, is on its way,
@@ -427,12 +464,11 @@ fn head<'a>(link: &'a AppLink, app: Option<&'a App>, context: &RowContext<'a>, l
         .push(container(across).padding(BANNER_FRAME))
         .push(widget::Space::new().height(Length::Fixed(under_banner_height(sizes))));
 
-    let title: String = said.and_then(|said| said.name.clone()).unwrap_or_else(|| link.called());
+    let title: String = of.called();
     // The app's picture, with a ring of what the card stands on around
     // it; and a little of the text's colour behind it, for a picture
     // drawn on nothing to show on either theme.
-    let picture =
-        avatar(context.images, said.and_then(|said| said.picture.as_deref()), &link.address.author, &title, PICTURE_SIZE);
+    let picture = avatar(context.images, said.and_then(|said| said.picture.as_deref()), &of.author, &title, PICTURE_SIZE);
     let round = |fill: Color, across: f32| {
         cosmic::theme::Container::custom(move |_theme| container::Style {
             background: Some(Background::Color(fill)),
@@ -459,39 +495,72 @@ fn head<'a>(link: &'a AppLink, app: Option<&'a App>, context: &RowContext<'a>, l
         .into()
 }
 
-/// The card of the app `link` names, where a note names it: what `app`
-/// says, if that is at hand. It is the `which`th app the note `note`
-/// names: what tells this card from another, for whether it shows all
-/// the app says or as much as a card first does.
-pub fn app_card<'a>(
-    link: &'a AppLink,
+/// Which app a card is of: whose it is and what they called it, and
+/// what it says of itself, if that is at hand.
+#[derive(Debug, Clone, Copy)]
+pub struct AppShown<'a> {
+    author: PublicKey,
+    identifier: &'a str,
     app: Option<&'a App>,
-    (note, which): (EventId, usize),
-    context: &RowContext<'a>,
-) -> Element<'a, Message> {
+}
+
+impl<'a> AppShown<'a> {
+    /// The app `link` names, where a note names it: what `app` says, if
+    /// that is at hand.
+    pub fn named(link: &'a AppLink, app: Option<&'a App>) -> Self {
+        Self { author: link.address.author, identifier: &link.address.identifier, app }
+    }
+
+    /// `app`, which is at hand: one that somebody recommends.
+    pub fn found(app: &'a App) -> Self {
+        Self { author: app.author, identifier: &app.identifier, app: Some(app) }
+    }
+
+    /// What the app is called: what it says it is called, or what its
+    /// address calls it, cut if it runs long, until it has said.
+    fn called(&self) -> String {
+        match self.app {
+            Some(app) => app.called(),
+            None => truncate_chars(self.identifier, CALLED_MAX_CHARS).into_owned(),
+        }
+    }
+}
+
+/// How much a card shows of what the app says, and what a press says
+/// that asks for the other: all of it, or as much as a card first does.
+#[derive(Debug, Clone)]
+pub struct Showing {
+    pub in_full: bool,
+    pub toggle: Message,
+}
+
+/// The card of the app `of`, showing as much of what it says as
+/// `showing` says.
+pub fn app_card<'a>(of: AppShown<'a>, showing: Showing, context: &RowContext<'a>) -> Element<'a, Message> {
     let sizes = context.sizes;
     let ink: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let pressed = !context.under_a_menu();
     let look = Look { sizes, ink, dim: Color { a: PREVIEW_DIM, ..ink }, accent: context.accent, pressed };
 
     let context_there = *context;
-    let under: Element<'a, Message> = if context.expanded.has_app(&note, which) {
+    let Showing { in_full, toggle } = showing;
+    let under: Element<'a, Message> = if in_full {
         // All of it, on as many rows as it takes; and under it, what
         // puts it away again.
-        let less = label(fl!("app-show-less"), false, Some(Message::ToggleAppCard(note, which)), look);
+        let less = label(fl!("app-show-less"), false, Some(toggle), look);
         let less = container(less).padding([0.0, PADDING, PADDING, PADDING]);
-        widget::Column::new().push(body(link, app, context_there, look, Flow::All)).push(less).into()
+        widget::Column::new().push(body(of, context_there, look, Flow::All)).push(less).into()
     } else {
         // As much as a card first shows, in the room it has for that:
         // how many labels a row has room for is told by how wide the
         // card is, which is known once it is laid out.
         let counted = widget::responsive(move |room| {
-            let flow = Flow::Counted { width: (room.width - 2.0 * PADDING).max(0.0), more: (note, which) };
-            container(body(link, app, context_there, look, flow)).height(Length::Fill).clip(true).into()
+            let flow = Flow::Counted { width: (room.width - 2.0 * PADDING).max(0.0), more: &toggle };
+            container(body(of, context_there, look, flow)).height(Length::Fill).clip(true).into()
         });
         container(counted).width(Length::Fill).height(Length::Fixed(body_height(sizes))).into()
     };
-    let inside = widget::Column::new().push(head(link, app, context, look)).push(under);
+    let inside = widget::Column::new().push(head(of, context, look)).push(under);
     // The card of any other, on what the rows stand on: what rings the
     // app's own picture is of that, in a row that is marked too.
     let on_the_ground = cosmic::theme::Container::custom(|theme| container::Style {
@@ -500,7 +569,7 @@ pub fn app_card<'a>(
         ..container::Style::default()
     });
     let card = container(inside).padding(CARD_BORDER).width(Length::Fill).clip(true).class(on_the_ground);
-    match app.and_then(|app| app.said.website.as_ref()) {
+    match of.app.and_then(|app| app.said.website.as_ref()) {
         Some(website) if pressed => widget::mouse_area(card)
             .on_press(Message::OpenUrl(website.url.clone()))
             .interaction(mouse::Interaction::Pointer)
@@ -511,7 +580,63 @@ pub fn app_card<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{LABEL_GAP, flowed, kinds_as_labels};
+    use super::{LABEL_GAP, app_chip, flowed, kinds_as_labels};
+    use crate::images::ImageStore;
+    use crate::messages::Message;
+    use crate::nostr::app::App;
+    use cosmic::iced::core::{Event, Point, Size, clipboard, mouse};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+    use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
+
+    #[test]
+    fn an_app_somebody_recommends_is_a_label_that_says_which_it_is_when_pressed() {
+        let maker = Keys::generate();
+        let app = |called: &str, said: &str| {
+            let event = EventBuilder::new(Kind::Custom(31990), said).tag(Tag::identifier(called)).finalize(&maker).unwrap();
+            App::of(&event).unwrap()
+        };
+        // One that says what it is called, and one known by what its
+        // address calls it.
+        let apps = [app("reader", r#"{"name":"Reader"}"#), app("player", "")];
+        assert_eq!(apps.iter().map(App::called).collect::<Vec<_>>(), ["Reader", "player"]);
+        let images = ImageStore::new(1_000_000).0;
+        let person = maker.public_key();
+        let chips = apps.iter().enumerate().fold(cosmic::widget::Row::new().spacing(6), |chips, (which, app)| {
+            chips.push(app_chip(app, &images, 13, which == 0, Message::ShowRecommendedApp(person, which)))
+        });
+        let mut renderer = crate::views::components::testing::renderer();
+        let mut interface = UserInterface::build(chips, Size::new(400.0, 40.0), Cache::new(), &mut renderer);
+        let mut pressed = Vec::new();
+        for x in (0..400).step_by(4) {
+            let point = Point::new(x as f32, 10.0);
+            for event in [
+                mouse::Event::CursorMoved { position: point },
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                let _ = interface.update(
+                    &[Event::Mouse(event)],
+                    mouse::Cursor::Available(point),
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut pressed,
+                );
+            }
+        }
+        // Each says which it is, in the order they stand in, and beside
+        // them nothing is said.
+        let mut which: Vec<usize> = pressed
+            .iter()
+            .filter_map(|message| match message {
+                Message::ShowRecommendedApp(of, which) if *of == person => Some(*which),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(which.len(), pressed.len(), "{pressed:?}");
+        assert!(which.is_sorted(), "{which:?}");
+        which.dedup();
+        assert_eq!(which, [0, 1]);
+    }
 
     #[test]
     fn labels_go_on_the_rows_there_are_and_the_rest_are_counted() {

@@ -22,15 +22,27 @@
 
 use cosmic::iced::clipboard;
 use cosmic::prelude::*;
-use nostr_sdk::prelude::{PublicKey, ToBech32};
+use nostr_sdk::prelude::{EventId, PublicKey, ToBech32};
 
 use crate::fl;
 use crate::handlers::compose::publish_error_text;
 use crate::handlers::feed::fetch_profiles;
 use crate::messages::Message;
+use crate::nostr::app::App;
 use crate::nostr::client::{FetchError, FollowError};
 use crate::nostr::nip05;
-use crate::state::{AppModel, FollowProblem, Nip05Check, Nip05State, Page, ProfileState, ViewState};
+use crate::state::{AppModel, AppOnShow, FollowProblem, Nip05Check, Nip05State, Page, ProfileState, ViewState};
+use crate::views::components::Held;
+
+/// Which of the apps somebody recommends shows as its card, now that
+/// they are `after` and were `before`, if the one at `shown` did: the
+/// same app, wherever it is among them now, and none if it is not.
+fn shown_among(shown: Option<AppOnShow>, before: &[App], after: &[App]) -> Option<AppOnShow> {
+    let shown = shown?;
+    let app = before.get(shown.which)?;
+    let which = after.iter().position(|now| now.author == app.author && now.identifier == app.identifier)?;
+    Some(AppOnShow { which, ..shown })
+}
 
 impl AppModel {
     /// Whether the profile of `public_key` is the page on show.
@@ -86,7 +98,85 @@ impl AppModel {
         if self.nip05.get(&public_key).is_some_and(|check| check.state == Nip05State::Unverified) {
             self.nip05.remove(&public_key);
         }
-        Task::batch([opened, stored, fetched, self.load_feed(list), self.check_nip05(public_key)])
+        // The apps they recommend: what the store has of them at once,
+        // and what the relays have when they answer.
+        let recommended =
+            |asked: bool| move |apps: Vec<App>| cosmic::Action::App(Message::RecommendedApps { person: public_key, asked, apps });
+        let (stored_apps, asked_apps) = match self.nostr.clone() {
+            Some(service) => {
+                let store = service.clone();
+                (
+                    Task::perform(async move { store.stored_recommended_apps(public_key).await }, recommended(false)),
+                    Task::perform(async move { service.fetch_recommended_apps(public_key).await }, recommended(true)),
+                )
+            }
+            None => (Task::none(), Task::none()),
+        };
+        Task::batch([opened, stored, fetched, stored_apps, asked_apps, self.load_feed(list), self.check_nip05(public_key)])
+    }
+
+    /// The apps `person` recommends were read from the store, or asked
+    /// of the relays (`asked`): their profile lists them, wherever it is
+    /// open. What the store has shows only until the relays answer, and
+    /// not over what they answered already.
+    ///
+    /// The list is above their notes. If it comes to be there, or to be
+    /// another, under a reader who is among the notes by then, the row
+    /// they are reading is kept where it is (see [`Held`]).
+    pub fn handle_recommended_apps(&mut self, person: PublicKey, asked: bool, apps: Vec<App>) -> Task<cosmic::Action<Message>> {
+        let changed = |state: &ProfileState| state.public_key == person && (asked || state.apps.is_empty()) && state.apps != apps;
+        // Which of their profiles change, and the row being read in
+        // each whose reader is past where the list is.
+        let reading: Vec<(u64, Option<Held<EventId>>)> = self
+            .pages
+            .iter()
+            .filter_map(|page| match page {
+                Page::Profile(state) if changed(state) => Some(state),
+                _ => None,
+            })
+            .map(|state| {
+                let among_the_notes = state.notes.position.get() >= state.notes_top.get();
+                (state.notes.id, if among_the_notes { self.row_read_in(state.notes.id) } else { None })
+            })
+            .collect();
+        if reading.is_empty() {
+            return Task::none();
+        }
+        for state in self.profiles_mut() {
+            let Some((_, held)) = reading.iter().find(|(list, _)| *list == state.notes.id) else {
+                continue;
+            };
+            state.app_shown = shown_among(state.app_shown, &state.apps, &apps);
+            state.apps.clone_from(&apps);
+            if let Some(held) = held {
+                state.notes.held.set(Some(*held));
+            }
+        }
+        // Who speaks for each is named on its card.
+        self.look_up_people(apps.iter().map(|app| app.author).collect())
+    }
+
+    /// The `which`th of the apps `person` recommends was pressed, on
+    /// their profile: its card shows under them, as much as a card first
+    /// shows; or is put away, if it is the one that showed.
+    pub fn handle_show_recommended_app(&mut self, person: PublicKey, which: usize) {
+        for state in self.profiles_mut().filter(|state| state.public_key == person) {
+            state.app_shown = match state.app_shown {
+                Some(shown) if shown.which == which => None,
+                _ if which < state.apps.len() => Some(AppOnShow { which, in_full: false }),
+                _ => None,
+            };
+        }
+    }
+
+    /// Show all that the app on show on the profile of `person` says of
+    /// itself; or, if it shows that, as much as a card first does.
+    pub fn handle_toggle_recommended_app_card(&mut self, person: PublicKey) {
+        for state in self.profiles_mut().filter(|state| state.public_key == person) {
+            if let Some(shown) = state.app_shown.as_mut() {
+                shown.in_full = !shown.in_full;
+            }
+        }
     }
 
     /// Copy the `npub` of `public_key`, whose profile is on show.
@@ -205,5 +295,36 @@ impl AppModel {
             });
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_among;
+    use crate::nostr::app::App;
+    use crate::state::AppOnShow;
+    use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
+
+    #[test]
+    fn the_app_on_show_stays_the_one_it_was_when_the_list_of_them_changes() {
+        let maker = Keys::generate();
+        let app = |called: &str| {
+            let event = EventBuilder::new(Kind::Custom(31990), "{}").tag(Tag::identifier(called)).finalize(&maker).unwrap();
+            App::of(&event).unwrap()
+        };
+        let (reader, player, editor) = (app("reader"), app("player"), app("editor"));
+        let before = [reader.clone(), player.clone()];
+        let shown = Some(AppOnShow { which: 1, in_full: true });
+        // Another came before it: it is the same app, further on, and
+        // shows as much as it did.
+        let after = [editor.clone(), reader.clone(), player.clone()];
+        assert_eq!(shown_among(shown, &before, &after), Some(AppOnShow { which: 2, in_full: true }));
+        // The same list: as it was.
+        assert_eq!(shown_among(shown, &before, &before), shown);
+        // It is no longer among them: none shows.
+        assert_eq!(shown_among(shown, &before, &[editor, reader]), None);
+        // None showed, or what showed was not there: none shows.
+        assert_eq!(shown_among(None, &before, &after), None);
+        assert_eq!(shown_among(Some(AppOnShow { which: 5, in_full: false }), &before, &after), None);
     }
 }

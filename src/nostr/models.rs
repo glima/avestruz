@@ -69,7 +69,7 @@ impl HandlerAddress {
     /// the name. `None` for what is not the address of a handler event:
     /// another kind, a key that is none, no name. A relay that is no relay
     /// is left out.
-    fn parse(address: &str, relay: Option<&str>) -> Option<Self> {
+    pub(crate) fn parse(address: &str, relay: Option<&str>) -> Option<Self> {
         let mut parts = address.trim().splitn(3, ':');
         let (kind, author, identifier) = (parts.next()?, parts.next()?, parts.next()?);
         if kind != HANDLER_KIND.as_u16().to_string() || identifier.is_empty() || identifier.chars().any(char::is_control) {

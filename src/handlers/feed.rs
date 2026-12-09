@@ -489,7 +489,7 @@ impl AppModel {
 
     /// The row of the list `id` that is being read, to keep where it is
     /// when notes go in above it (see [`row_being_read`]).
-    fn row_read_in(&self, id: u64) -> Option<Held<EventId>> {
+    pub(crate) fn row_read_in(&self, id: u64) -> Option<Held<EventId>> {
         let state = if self.following.id == id {
             &self.following
         } else {

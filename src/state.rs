@@ -55,6 +55,7 @@ use crate::drafts::{Draft, Drafts};
 use crate::emoji::{Completion, Group};
 use crate::images::{ImageRequest, ImageStore};
 use crate::nostr::account::{Account, CredentialError, Signer};
+use crate::nostr::app::App;
 use crate::nostr::blossom::{self, Sent};
 use crate::nostr::bookmarks::Bookmarks;
 use crate::nostr::client::{NostrService, RelayUse};
@@ -353,12 +354,36 @@ pub struct ProfileState {
     /// by the view. How far the page is scrolled when their first note is
     /// at the top of what is in view.
     pub notes_top: Cell<f32>,
+    /// The apps they recommend (NIP-89), each as it says what it is, in
+    /// the order they recommend them in: those that were found.
+    pub apps: Vec<App>,
+    /// Which of those shows as its card, under the list of them, and
+    /// whether the card shows all the app says: one that was pressed.
+    pub app_shown: Option<AppOnShow>,
+}
+
+/// The app a profile shows the card of, of those its person recommends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppOnShow {
+    /// Which of them.
+    pub which: usize,
+    /// Whether its card shows all the app says, or as much as a card
+    /// first does.
+    pub in_full: bool,
 }
 
 impl ProfileState {
     /// The profile of `public_key`, just opened, with `notes` to fill.
     pub fn new(public_key: PublicKey, notes: FeedState) -> Self {
-        Self { public_key, notes, npub_copied: false, follow_problem: None, notes_top: Cell::new(0.0) }
+        Self {
+            public_key,
+            notes,
+            npub_copied: false,
+            follow_problem: None,
+            notes_top: Cell::new(0.0),
+            apps: Vec::new(),
+            app_shown: None,
+        }
     }
 }
 

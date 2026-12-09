@@ -46,6 +46,7 @@ use crate::http::Unfetched;
 use crate::images::{ImageRequest, LoadedImage};
 use crate::media::MediaError;
 use crate::nostr::account::{Account, SignError, SignInError};
+use crate::nostr::app::App;
 use crate::nostr::article::ArticleLink;
 use crate::nostr::blossom::{Attachment, UploadError};
 use crate::nostr::bookmarks::Bookmarks;
@@ -466,6 +467,12 @@ pub enum Message {
     ViaLoaded { address: HandlerAddress, asked: bool, said: Option<Box<Profile>> },
     /// Put what a client says of itself away
     CloseVia,
+    /// The apps this person recommends, each as it says what it is, from the store (`asked` is false) or after asking the relays
+    RecommendedApps { person: PublicKey, asked: bool, apps: Vec<App> },
+    /// One of the apps this person recommends was pressed, on their profile: show its card under them, or put it away
+    ShowRecommendedApp(PublicKey, usize),
+    /// Show all that the app on show on this person's profile says of itself, or as much as a card first does
+    ToggleRecommendedAppCard(PublicKey),
     /// The count of the relays this note was seen on was pressed: show which they are under it, or put that away
     ToggleSeenOn(EventId),
     /// A click beside the relays a note was seen on: put them away
