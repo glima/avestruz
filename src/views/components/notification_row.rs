@@ -356,6 +356,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,

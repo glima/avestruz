@@ -379,6 +379,7 @@ impl AppModel {
     /// Write a note that quotes the note `id`, which is one on show.
     pub fn handle_compose_quote(&mut self, id: EventId) -> Task<cosmic::Action<Message>> {
         self.repost_menu = None;
+        self.share_menu = None;
         match self.note_at_hand(id) {
             Some(note) => self.open_composer(Target::Quote(id), Some(note)),
             None => Task::none(),

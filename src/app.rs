@@ -248,6 +248,7 @@ impl cosmic::Application for AppModel {
             seen_menu: None,
             reaction_suggestions,
             share_copied: None,
+            share_menu: None,
             site_opening: None,
             picture_copied: None,
             enlarged: None,
@@ -757,11 +758,15 @@ impl AppModel {
                 Task::none()
             }
 
-            Message::CopyShareLink(id) => self.handle_copy_share_link(id),
-            Message::OpenShareLink(id) => {
-                self.handle_open_share_link(id);
+            Message::ToggleShareMenu(id) => {
+                self.handle_toggle_share_menu(id);
                 Task::none()
             }
+            Message::CloseShareMenu => {
+                self.share_menu = None;
+                Task::none()
+            }
+            Message::Share(id, how) => self.handle_share(id, how),
 
             Message::OpenNotifications => self.handle_open_notifications(),
             Message::NotificationsLoaded { account, source, older, result } => {

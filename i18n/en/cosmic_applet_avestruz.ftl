@@ -122,8 +122,11 @@ note-seen-on = { $count ->
         [one] Seen on 1 relay
        *[other] Seen on { $count } relays
     }
-note-share = Copy share link (y)
-note-share-copied = Link copied
+note-share = Share (y)
+note-share-copied = Copied
+note-share-link = Copy web link
+note-share-address = Copy Nostr address
+note-share-open = Open in browser
 note-bookmark = Bookmark (b)
 note-bookmark-remove = Remove bookmark (b)
 note-bookmark-unreadable = Your bookmarks could not be read. { $error }
@@ -203,7 +206,7 @@ keys-top = The very top of the list
 keys-page = A page down, and up, in any view that scrolls
 keys-open = Open the marked note: its thread
 keys-go-back = Back, as the arrow at the top left
-keys-share = Copy a share link to the marked note
+keys-share = Share the marked note: the arrows up and down choose how, and Enter does it
 keys-play = Play the marked note's video, or hold it. If a link comes first in the note, open it
 keys-fold = Show all of the marked note, if it is a long one, and cut it again
 keys-reply = Reply to the marked note

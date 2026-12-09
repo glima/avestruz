@@ -41,6 +41,7 @@ impl AppModel {
     /// showing. Any other menu over the list is put away.
     pub fn handle_show_via(&mut self, note: EventId, address: HandlerAddress) -> Task<cosmic::Action<Message>> {
         self.repost_menu = None;
+        self.share_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
         self.seen_menu = None;

@@ -10,7 +10,7 @@
 //! | Home | The very top: its first row is marked |
 //! | Page Down, Page Up | A page further down what is on show, or up: most of what is in view, in any view that scrolls |
 //! | Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
-//! | `y` | Copy a link to the marked note that anyone can open, as the chain link under it does |
+//! | `y` | Offer the ways to share the marked note, as the chain link under it does: the arrows up and down choose one, Enter takes it |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
 //! | →, ← | Show all of the marked note, if it is a long one, and cut it again: what the button under its text does |
 //! | `h`, Backspace | Back: what the arrow at the top left of the view does |
@@ -103,7 +103,9 @@ use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
 use crate::nostr::thread::ShownRow;
 use crate::previews::PreviewState;
-use crate::state::{AppModel, Expanded, FeedState, Page, Passing, PasteAs, ReactionMenu, RepostMenu, Step, ViewState};
+use crate::state::{
+    AppModel, Expanded, FeedState, Page, Passing, PasteAs, ReactionMenu, RepostMenu, ShareMenu, Sharing, Step, ViewState,
+};
 use crate::views::components::{RowHeights, RowSizes, Showing, estimated_note_height, estimated_notification_height};
 use crate::views::search::search_input_id;
 use crate::views::thread::estimated_row_height;
@@ -223,7 +225,7 @@ fn stepped(rows: &[Row], here: f32, at: Option<usize>, step: Step) -> Option<(Op
 /// keyboard is at after a step from `at`: the next, or the one before,
 /// and no further than the first or the last. From none of them, the
 /// first, or the last if the step is back.
-fn stepped_way(ways: &[Passing], at: Option<Passing>, step: Step) -> Option<Passing> {
+fn stepped_way<Way: Copy + PartialEq>(ways: &[Way], at: Option<Way>, step: Step) -> Option<Way> {
     let place = at.and_then(|at| ways.iter().position(|way| *way == at));
     let to = match (place, step) {
         (_, Step::Top) | (None, Step::Next) => 0,
@@ -289,6 +291,7 @@ impl AppModel {
     fn keys_are_the_lists(&self) -> bool {
         let over_the_list = self.menu_open
             || self.repost_menu.is_some()
+            || self.share_menu.is_some()
             || self.reaction_menu.is_some()
             || self.who_menu.is_some()
             || self.via_menu.is_some()
@@ -495,9 +498,9 @@ impl AppModel {
     /// exactly. After a jump over rows never shown, a row above may be
     /// off by what its estimate was, as scrolling up to it would be.
     pub fn handle_step_note(&mut self, step: Step) -> Task<cosmic::Action<Message>> {
-        // With the repost menu open, or what to react with on offer, the
-        // keys are the menu's.
-        if self.repost_menu.is_some() || self.reaction_menu.is_some() {
+        // With the repost menu open, or the ways to share, or what to
+        // react with on offer, the keys are the menu's.
+        if self.repost_menu.is_some() || self.share_menu.is_some() || self.reaction_menu.is_some() {
             return self.handle_step_choice(step);
         }
         if !self.keys_are_the_lists() {
@@ -572,6 +575,13 @@ impl AppModel {
                 None => Task::none(),
             };
         }
+        // And with the ways to share on offer, likewise.
+        if let Some(menu) = self.share_menu.filter(|_| self.popup.is_some()) {
+            return match menu.at {
+                Some(how) => self.handle_share(menu.note, how),
+                None => Task::none(),
+            };
+        }
         // Asked whether what was pasted is meant as a highlight of the
         // page it is from, the key says yes.
         if self.pasting_is_asked() && self.popup.is_some() {
@@ -594,13 +604,18 @@ impl AppModel {
         }
     }
 
-    /// `y` was pressed: copy a link to the note the keyboard is at that
-    /// anyone can open, as the chain link under it does.
+    /// `y` was pressed: offer the ways to share the note the keyboard is
+    /// at, as the chain link under it does, with the keyboard at the
+    /// first of them; or put the offer away, if it is showing.
     pub fn handle_share_marked(&mut self) -> Task<cosmic::Action<Message>> {
-        match self.row_at_the_keys().and_then(|row| row.note) {
-            Some(note) => self.handle_copy_share_link(note),
-            None => Task::none(),
+        if self.share_menu.take().is_some() {
+            return Task::none();
         }
+        if let Some(note) = self.row_at_the_keys().and_then(|row| row.note) {
+            self.handle_toggle_share_menu(note);
+            self.share_menu = Some(ShareMenu { note, at: Sharing::ALL.first().copied() });
+        }
+        Task::none()
     }
 
     /// Space was pressed: it is for the first thing the note the keyboard
@@ -693,6 +708,7 @@ impl AppModel {
         if let Some(note) = self.row_at_the_keys().and_then(|row| row.note) {
             let reposted = self.engagement.get(&note).is_some_and(|engagement| engagement.reposted);
             self.reaction_menu = None;
+            self.share_menu = None;
             self.repost_menu = Some(RepostMenu { note, at: Passing::open_to(reposted).first().copied() });
         }
         Task::none()
@@ -711,6 +727,7 @@ impl AppModel {
             let reacted = self.engagement.get(&note).is_some_and(|engagement| engagement.reaction.is_some());
             if !reacted {
                 self.repost_menu = None;
+                self.share_menu = None;
                 self.reaction_menu = Some(ReactionMenu { at: Some(0), ..ReactionMenu::new(note) });
             }
         }
@@ -729,6 +746,9 @@ impl AppModel {
         if let Some(menu) = self.repost_menu.filter(|_| self.popup.is_some()) {
             let reposted = self.engagement.get(&menu.note).is_some_and(|engagement| engagement.reposted);
             self.repost_menu = Some(RepostMenu { at: stepped_way(Passing::open_to(reposted), menu.at, step), ..menu });
+        }
+        if let Some(menu) = self.share_menu.filter(|_| self.popup.is_some()) {
+            self.share_menu = Some(ShareMenu { at: stepped_way(&Sharing::ALL, menu.at, step), ..menu });
         }
         Task::none()
     }
@@ -876,7 +896,7 @@ mod tests {
     use super::{Leads, Pressed, Row, folds, mark_for_view, marked_row, pressed, row_at_top, stepped, stepped_way, under};
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
     use crate::nostr::models::Note;
-    use crate::state::{Passing, Step};
+    use crate::state::{Passing, Sharing, Step};
     use nostr_sdk::prelude::{EventId, Keys, Kind};
 
     /// A note that says `said`.
@@ -946,7 +966,15 @@ mod tests {
         assert_eq!(quote_only, [Quote]);
         assert_eq!(stepped_way(quote_only, Some(Quote), Step::Previous), Some(Quote));
         assert_eq!(stepped_way(quote_only, Some(Repost), Step::Next), Some(Quote));
-        assert_eq!(stepped_way(&[], None, Step::Next), None);
+        assert_eq!(stepped_way::<Passing>(&[], None, Step::Next), None);
+
+        // The ways to share are gone through the same way, and all of
+        // them can always be taken.
+        let ways = &Sharing::ALL;
+        assert_eq!(stepped_way(ways, Some(Sharing::CopyLink), Step::Next), Some(Sharing::CopyAddress));
+        assert_eq!(stepped_way(ways, Some(Sharing::Open), Step::Next), Some(Sharing::Open));
+        assert_eq!(stepped_way(ways, Some(Sharing::CopyLink), Step::Previous), Some(Sharing::CopyLink));
+        assert_eq!(stepped_way(ways, None, Step::Next), Some(Sharing::CopyLink));
     }
 
     #[test]

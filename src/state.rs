@@ -942,6 +942,34 @@ impl Passing {
     }
 }
 
+/// A way to share a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sharing {
+    /// Copy a link to it that opens in any browser.
+    CopyLink,
+    /// Copy its address as a note names it (`nostr:nevent1…`), which is
+    /// what to paste into a note of one's own.
+    CopyAddress,
+    /// Open the link to it in the browser.
+    Open,
+}
+
+impl Sharing {
+    /// The ways there are, in the order they are offered.
+    pub const ALL: [Self; 3] = [Self::CopyLink, Self::CopyAddress, Self::Open];
+}
+
+/// The ways to share a note, on offer under its share action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShareMenu {
+    /// The note it is for.
+    pub note: EventId,
+    /// Which of the ways the keyboard is at, once the keyboard was used
+    /// on the menu: it is shown as one the pointer is over, and Enter
+    /// takes it.
+    pub at: Option<Sharing>,
+}
+
 /// The ways to pass a note on, on offer under its repost action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepostMenu {
@@ -1297,6 +1325,8 @@ pub struct AppModel {
     /// The note a share link to which was copied last, while the popup
     /// that was done in is open: its row says so.
     pub share_copied: Option<EventId>,
+    /// The ways to share a note that are on offer, if any are.
+    pub share_menu: Option<ShareMenu>,
     /// The website kept on Nostr that is being opened, if one is, by the
     /// name a host on the web knows it by: its card says so until a host
     /// that has it is found, or none is.

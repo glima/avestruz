@@ -187,6 +187,7 @@ impl AppModel {
     /// Any other menu over the list is put away.
     pub fn handle_toggle_seen_on(&mut self, note: EventId) {
         self.repost_menu = None;
+        self.share_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
         self.via_menu = None;

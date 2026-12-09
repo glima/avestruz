@@ -42,7 +42,7 @@ use crate::nostr::markdown::{Align, Block, Style};
 use crate::nostr::models::{Client, Note, Profile, Repost, display_name};
 use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
-use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ViaMenu, WHO_SHOWN, WhoMenu};
+use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ShareMenu, Sharing, ViaMenu, WHO_SHOWN, WhoMenu};
 use crate::video::Videos;
 use crate::views::components::article::{
     article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
@@ -180,6 +180,8 @@ pub struct RowContext<'a> {
     pub can_publish: bool,
     /// The repost menu that is open, if one is.
     pub repost_menu: Option<RepostMenu>,
+    /// The ways to share a note that are on offer, if any are.
+    pub share_menu: Option<ShareMenu>,
     /// Who left something on a note, if that is on show.
     pub who: Option<&'a WhoMenu>,
     /// What the client a note was written with says of itself, if that
@@ -215,6 +217,7 @@ impl RowContext<'_> {
     /// behind the cog. A click beside it is to put it away, and no more.
     pub(super) fn under_a_menu(&self) -> bool {
         self.repost_menu.is_some()
+            || self.share_menu.is_some()
             || self.who.is_some()
             || self.via.is_some()
             || self.seen.is_some()
@@ -1180,19 +1183,48 @@ fn seen_on_width(sizes: RowSizes) -> f32 {
     2.0 * f32::from(NOTE_ACTION_PADDING[1]) + f32::from(sizes.action_icon()) + NOTE_ACTION_GAP + count
 }
 
-/// The share action of `note`: two links of a chain, which copy a link to
-/// the note that anyone can open. Once that is done it is a tick, in
-/// `accent`, until the popup closes or another note's link is copied. A
-/// right click on it opens the link in the browser, and copies nothing.
+/// How wide the ways to share a note are offered: as wide as the longest
+/// of them is said.
+const SHARE_MENU_WIDTH: f32 = 230.0;
+
+/// The ways to share the note `id`, under its share action: copy a link
+/// to it that opens in any browser, copy its address as a note names
+/// it, or open the link in the browser. The one the keyboard is `at`, if
+/// it is at one, is shown as one the pointer is over.
+fn share_menu<'a>(id: EventId, at: Option<Sharing>) -> Element<'a, Message> {
+    let offered = Sharing::ALL.map(|how| {
+        let (picture, label) = match how {
+            Sharing::CopyLink => (link_icon(), fl!("note-share-link")),
+            Sharing::CopyAddress => (icon::from_name("edit-copy-symbolic").handle(), fl!("note-share-address")),
+            Sharing::Open => (icon::from_name("web-browser-symbolic").handle(), fl!("note-share-open")),
+        };
+        (picture, label, Some(Message::Share(id, how)))
+    });
+    menu_at(offered, at.and_then(|at| Sharing::ALL.iter().position(|how| *how == at)), SHARE_MENU_WIDTH)
+}
+
+/// The share action of `note`: two links of a chain, which offer the
+/// ways to share the note under them (see [`share_menu`]), over the
+/// list, where they take no room; a press on it again, or anywhere else,
+/// puts them away. Once a link or the address was copied it is a tick,
+/// in `accent`, until the popup closes or something of another note is
+/// copied.
 fn share_action<'a>(note: &Note, context: &RowContext<'a>, dim: Color) -> Element<'a, Message> {
-    let press = Some(Message::CopyShareLink(note.id));
+    let press = Some(Message::ToggleShareMenu(note.id));
     let action = if context.share_copied == Some(note.id) {
         let tick = icon::from_name("object-select-symbolic").handle();
         action_button(tick, 0, context.accent, fl!("note-share-copied"), press, context.sizes)
     } else {
         action_button(link_icon(), 0, dim, fl!("note-share"), press, context.sizes)
     };
-    widget::mouse_area(action).on_right_press(Message::OpenShareLink(note.id)).into()
+    // From its left edge, as the lists under the counts are: the popup
+    // keeps what does not fit to its right inside itself.
+    let under = Point::new(0.0, action_height(context.sizes) + MENU_GAP);
+    let action = popover(action).position(Position::Point(under)).on_close(Message::CloseShareMenu);
+    match context.share_menu.filter(|menu| menu.note == note.id) {
+        Some(menu) => action.popup(share_menu(note.id, menu.at)).into(),
+        None => action.into(),
+    }
 }
 
 /// The bookmark action of `note`: a ribbon, filled and in `accent` when the
@@ -1570,7 +1602,7 @@ mod tests {
     use crate::nostr::models::{Client, HandlerAddress, Note, Profile};
     use crate::nostr::outbox::Whereabouts;
     use crate::previews::{LinkPreview, Linked, PreviewStore};
-    use crate::state::{EmojiPicker, Expanded, HandlerSaid, ReactionMenu, RepostMenu, ViaMenu, WhoMenu};
+    use crate::state::{EmojiPicker, Expanded, HandlerSaid, ReactionMenu, RepostMenu, ShareMenu, Sharing, ViaMenu, WhoMenu};
     use crate::video::{Playback, Videos};
     use crate::views::components::article::article_card_height;
     use crate::views::components::{LIST_MAX_WIDTH, link_preview_height, shown_size, sound_height, video_height};
@@ -1724,6 +1756,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -1807,6 +1840,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -2031,6 +2065,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: menu_open.then_some(RepostMenu::of(note.id)),
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -2094,7 +2129,11 @@ mod tests {
                     Message::React(_, Reaction::Emoji(_)) => "emoji",
                     Message::OpenEmojiPicker => "more",
                     Message::EmojiGroup(_) => "group",
-                    Message::CopyShareLink(_) => "share",
+                    Message::ToggleShareMenu(_) => "share",
+                    Message::CloseShareMenu => "close",
+                    Message::Share(_, Sharing::CopyLink) => "copy link",
+                    Message::Share(_, Sharing::CopyAddress) => "copy address",
+                    Message::Share(_, Sharing::Open) => "open",
                     Message::ExpandNote(_) => "show more",
                     Message::CollapseNote(_) => "show less",
                     Message::VideoPress(_) => "play",
@@ -2344,6 +2383,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -2541,6 +2581,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who,
             via,
             seen: seen.1.then_some(note.id),
@@ -2718,7 +2759,7 @@ mod tests {
     }
 
     #[test]
-    fn the_share_action_is_beside_the_bookmark_and_says_when_it_has_copied() {
+    fn the_share_action_is_beside_the_bookmark_and_offers_the_ways_to_share() {
         let said = note("worth passing around");
         let none = Bookmarks::default();
         let sizes = RowSizes::new(SIZE);
@@ -2727,7 +2768,7 @@ mod tests {
         // no bookmarks.
         let beside_bookmark = WIDTH - seen_on_width(sizes) - 2.0 * NOTE_ACTION_WIDTH + 14.0;
         let alone = WIDTH - seen_on_width(sizes) - NOTE_ACTION_WIDTH + 14.0;
-        let down = |bookmarking: Bookmarking<'_>, copied: Option<EventId>, x: f32| {
+        let down_offering = |bookmarking: Bookmarking<'_>, copied: Option<EventId>, offered: Option<ShareMenu>, x: f32| {
             let (profiles, images, previews, videos) = (HashMap::new(), no_images(), no_previews(), Videos::default());
             let (engagement, seen_on) = (HashMap::new(), HashMap::new());
             let expanded = Expanded::default();
@@ -2742,6 +2783,7 @@ mod tests {
                 accent: Color::WHITE,
                 can_publish: true,
                 repost_menu: None,
+                share_menu: offered,
                 who: None,
                 via: None,
                 seen: None,
@@ -2757,6 +2799,7 @@ mod tests {
             };
             clicked_down(x, |point| clicked_in(&said, &context, point))
         };
+        let down = |bookmarking: Bookmarking<'_>, copied: Option<EventId>, x: f32| down_offering(bookmarking, copied, None, x);
 
         let known = Bookmarking::Known { bookmarks: &none, pending: None };
         let pressed = down(known, None, beside_bookmark);
@@ -2764,17 +2807,28 @@ mod tests {
         assert!(pressed.iter().all(|came| came != "bookmark"), "{pressed:?}");
         assert_eq!(down(Bookmarking::Unavailable, None, alone), pressed, "read-only accounts share too");
 
-        // A right click on it opens the link, and copies nothing; a left
-        // one copies, and opens nothing.
-        let by = |button| {
-            let mut came = pressed_down(&said, None, button, alone);
-            came.dedup_by(|a, b| format!("{a:?}") == format!("{b:?}"));
-            came
-        };
-        assert!(matches!(&by(mouse::Button::Right)[..], [Message::OpenShareLink(id)] if *id == said.id));
-        let left = by(mouse::Button::Left);
-        assert!(left.iter().any(|came| matches!(came, Message::CopyShareLink(id) if *id == said.id)));
-        assert!(!left.iter().any(|came| matches!(came, Message::OpenShareLink(_))));
+        // A press on it asks for the ways to share, and shares nothing
+        // yet; a right click on it is nothing.
+        let left = pressed_down(&said, None, mouse::Button::Left, alone);
+        assert!(left.iter().any(|came| matches!(came, Message::ToggleShareMenu(id) if *id == said.id)));
+        assert!(!left.iter().any(|came| matches!(came, Message::Share(..))));
+        assert!(pressed_down(&said, None, mouse::Button::Right, alone).is_empty());
+
+        // On offer, the ways are under it, each to be taken, in their
+        // order, and a click beside them puts them away. With the
+        // keyboard at one of them they are the same to the pointer.
+        let ways = ["copy link", "copy address", "open"];
+        for at in [None, Some(Sharing::CopyAddress)] {
+            let offered = down_offering(known, None, Some(ShareMenu { note: said.id, at }), beside_bookmark + 10.0);
+            let taken: Vec<&str> = offered.iter().map(String::as_str).filter(|came| ways.contains(came)).collect();
+            assert_eq!(taken, ways, "{offered:?}");
+            assert!(offered.iter().any(|came| came == "close"), "{offered:?}");
+        }
+        // Another note's are not this one's.
+        let other = ShareMenu { note: EventId::from_byte_array([9; 32]), at: None };
+        assert!(
+            down_offering(known, None, Some(other), beside_bookmark + 10.0).iter().all(|came| !ways.contains(&came.as_str()))
+        );
 
         // Having copied, it is where it was, and can be pressed again;
         // another note's having been copied changes nothing here.
@@ -2813,6 +2867,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -3025,6 +3080,7 @@ mod tests {
                 accent: Color::WHITE,
                 can_publish: true,
                 repost_menu: None,
+                share_menu: None,
                 who: None,
                 via: None,
                 seen: None,
@@ -3083,6 +3139,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -3165,6 +3222,7 @@ mod tests {
                 accent: Color::WHITE,
                 can_publish: true,
                 repost_menu: menu_open.then_some(RepostMenu::of(said.id)),
+                share_menu: None,
                 who: None,
                 via: None,
                 seen: listed.then_some(said.id),
@@ -3233,6 +3291,7 @@ mod tests {
                 accent: Color::WHITE,
                 can_publish: true,
                 repost_menu: None,
+                share_menu: None,
                 who: None,
                 via: None,
                 seen: None,
@@ -3358,6 +3417,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -3440,6 +3500,7 @@ mod tests {
                 accent: Color::WHITE,
                 can_publish: true,
                 repost_menu: None,
+                share_menu: None,
                 who: None,
                 via: None,
                 seen: None,
@@ -3791,6 +3852,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,
@@ -3872,6 +3934,7 @@ mod tests {
             accent: Color::WHITE,
             can_publish: true,
             repost_menu: None,
+            share_menu: None,
             who: None,
             via: None,
             seen: None,

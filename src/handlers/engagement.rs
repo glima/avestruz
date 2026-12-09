@@ -79,6 +79,7 @@ impl AppModel {
         self.engagement_asked.clear();
         self.pending_marks.clear();
         self.repost_menu = None;
+        self.share_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
         self.via_menu = None;
@@ -114,6 +115,7 @@ impl AppModel {
     /// which is where they were counted from.
     pub fn handle_show_who(&mut self, id: EventId, what: Left) -> Task<cosmic::Action<Message>> {
         self.repost_menu = None;
+        self.share_menu = None;
         self.reaction_menu = None;
         self.via_menu = None;
         self.seen_menu = None;
@@ -158,6 +160,7 @@ impl AppModel {
     /// Show what can be done to pass the note `id` on, or put it away if
     /// it is showing.
     pub fn handle_toggle_repost_menu(&mut self, id: EventId) {
+        self.share_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
         self.via_menu = None;
@@ -180,6 +183,7 @@ impl AppModel {
     /// if it is showing.
     pub fn handle_toggle_reaction_menu(&mut self, id: EventId) {
         self.repost_menu = None;
+        self.share_menu = None;
         self.who_menu = None;
         self.via_menu = None;
         self.seen_menu = None;
@@ -282,6 +286,7 @@ impl AppModel {
     /// kind stays as it is.
     pub fn handle_mark(&mut self, id: EventId, mark: Mark) -> Task<cosmic::Action<Message>> {
         self.repost_menu = None;
+        self.share_menu = None;
         let (Some(service), Some(account)) =
             (self.nostr.clone(), self.account.as_ref().filter(|account| account.can_sign).map(|account| account.public_key))
         else {

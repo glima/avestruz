@@ -133,7 +133,7 @@
 //! | Home | The very top, and its first note |
 //! | Page Down, Page Up | A page down what is on show, and up: most of what is in view, in any view that scrolls, the settings and the like too |
 //! | Enter | Open the marked note: its thread; a folded answer in a thread, in full |
-//! | `y` | Copy a share link to the marked note |
+//! | `y` | Offer the ways to share the marked note: the arrows up and down choose one, Enter takes it, Esc puts them away |
 //! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
 //! | → and ← | Show all of the marked note, if it is a long one, and cut it again |
 //! | `h` or Backspace | Back, as the arrow at the top left does: out of a thread, a profile, the settings |
@@ -946,15 +946,25 @@
 //!
 //! # Share links
 //!
-//! the chain link under a note, beside the ribbon, copies
-//! a link to the note that anyone can open in a browser:
-//! `https://njump.me/` and the note's `nevent` (NIP-19), which names the
-//! note, who wrote it, what kind it is, and two of the relays it was seen
-//! on, leaving out any that only this machine or this network can reach.
-//! The link turns into a tick once it is copied. Nothing is sent anywhere
-//! to make one: the site in it hears of the note when someone opens the
-//! link, and not before. A right click on the chain link opens that link
-//! in the browser, and copies nothing. Read-only accounts have both.
+//! the chain link under a note, beside the ribbon, offers the ways to
+//! share the note, in a menu under it that takes no room:
+//!
+//! - **Copy web link** copies a link to the note that anyone can open in
+//!   a browser: `https://njump.me/` and the note's address.
+//! - **Copy Nostr address** copies the address as a note names it,
+//!   `nostr:` and the address (NIP-21): what to paste into a note of
+//!   your own, where it shows as the note, or to give another client.
+//! - **Open in browser** opens the web link, and copies nothing.
+//!
+//! The address is the note's `nevent` (NIP-19), which names the note,
+//! who wrote it, what kind it is, and two of the relays it was seen on,
+//! leaving out any that only this machine or this network can reach. Of
+//! an article, a classified listing or a website it is the `naddr`,
+//! which is the thing however often it is changed. The chain link turns
+//! into a tick once something is copied. Nothing is sent anywhere to
+//! make any of them: the site in the web link hears of the note when
+//! someone opens the link, and not before. Read-only accounts have all
+//! three.
 //!
 //! Where: [`crate::nostr::share`], [`crate::handlers::share`].
 //!

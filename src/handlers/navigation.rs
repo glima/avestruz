@@ -599,8 +599,10 @@ impl AppModel {
             return Task::none();
         }
         let who = self.who_menu.take().is_some() | self.via_menu.take().is_some() | self.seen_menu.take().is_some();
-        if who || self.repost_menu.is_some() || self.reaction_menu.is_some() || self.menu_open || self.videos.speed_menu() {
+        let row = self.repost_menu.is_some() || self.share_menu.is_some() || self.reaction_menu.is_some();
+        if who || row || self.menu_open || self.videos.speed_menu() {
             self.repost_menu = None;
+            self.share_menu = None;
             self.reaction_menu = None;
             self.menu_open = false;
             self.videos.close_speed_menu();
@@ -645,6 +647,7 @@ impl AppModel {
             self.popup_keyboard = PopupKeyboard::Without;
         }
         self.repost_menu = None;
+        self.share_menu = None;
         self.reaction_menu = None;
         self.who_menu = None;
         self.via_menu = None;

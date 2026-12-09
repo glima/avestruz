@@ -266,6 +266,7 @@ impl AppModel {
     /// are known; and if they could not be read, that is said again.
     pub fn handle_bookmark(&mut self, id: EventId) -> Task<cosmic::Action<Message>> {
         self.repost_menu = None;
+        self.share_menu = None;
         let (Some(service), Some(account)) = (self.nostr.clone(), self.bookmarking_account()) else {
             return Task::none();
         };

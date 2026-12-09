@@ -62,7 +62,7 @@ use crate::nostr::trust::{Provider, Ranks};
 use crate::nostr::zap::{Invoice, ZapError};
 use crate::previews::Linked;
 use crate::screen::Screen;
-use crate::state::{PasteAs, Step};
+use crate::state::{PasteAs, Sharing, Step};
 use crate::update_check::AvailableUpdate;
 use crate::video::Speed;
 use crate::youtube::{FindError, Stream};
@@ -562,10 +562,12 @@ pub enum Message {
     VideoTick,
 
     // Sharing
-    /// Copy a link to this note that anyone can open
-    CopyShareLink(EventId),
-    /// Open that link in the browser
-    OpenShareLink(EventId),
+    /// The share action of a note was pressed: offer the ways to share it under the action, or put them away
+    ToggleShareMenu(EventId),
+    /// A click beside the ways to share a note: put them away
+    CloseShareMenu,
+    /// One of the ways to share a note was taken: copy a link to it, copy its address, or open it in the browser
+    Share(EventId, Sharing),
 
     // Notifications
     /// Show what the account is told of

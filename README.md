@@ -63,7 +63,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button. Notes from people outside your network (see Threads) are folded there too, and don't count as new.
 - **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
 - **Copying a picture** — a right click on a picture in a note puts it on the clipboard.
-- **Share links** — a link to a note that anyone can open in a browser: a click copies it, a right click opens it.
+- **Sharing** — the chain link under a note offers a web link to it that anyone can open in a browser, to copy or to open, and its Nostr address (`nostr:nevent1…`) to paste into a note of your own.
 - **Seen on** — which relays a note was seen on, listed with a click on the count; a click on one of them browses the notes that relay has.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
 - **Being zapped** — a bolt of lightning across the whole screen, from the panel button, when a verified zap comes in (`cosmic-applet-avestruz --strike` to see one).
