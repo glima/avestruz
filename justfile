@@ -283,12 +283,15 @@ site out=(cargo-target-dir / 'site'): doc
     site/node_modules/.bin/esbuild site/scene/world.js --bundle --format=esm --minify \
         --target=es2022 --legal-comments=eof --log-level=warning --outfile="{{ out }}/scene/world.js"
     cp -r site/assets/models site/assets/tex site/assets/still.jpg "{{ out }}/assets/"
-    cp resources/icon.svg "{{ out }}/assets/"
+    # The icon as it is, for the page, which stands it on a ground; and
+    # on a ground of its own, for the tab the page is in, which may be
+    # dark.
+    cp resources/icon.svg resources/icon-badge.svg "{{ out }}/assets/"
     # The pictures what Avestruz says of itself has (see `just handler`),
     # as any client can show them. The icon, on a ground of its own and
     # with room around it, for where it is cut to a circle or shown on a
-    # dark page:
-    # rsvg-convert -w 512 -h 512 resources/icon-badge.svg -o site/assets/icon.png
+    # dark page; square, the round corners of its ground filled in:
+    # rsvg-convert -w 512 -h 512 -b '#efe6d6' resources/icon-badge.svg -o site/assets/icon.png
     # And the top of the screenshot, three times as wide as it is tall,
     # for a banner:
     # magick resources/screenshot_applet.png -crop 1068x356+10+10 +repage -background '#25282e' -flatten -strip site/assets/banner.png

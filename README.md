@@ -1,4 +1,4 @@
-# <img src="resources/icon.svg" width="36" align="absmiddle" /> Avestruz
+# <img src="resources/icon-badge.svg" width="36" align="absmiddle" /> Avestruz
 
 [![CI](https://github.com/glima/avestruz/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/glima/avestruz/actions/workflows/ci.yml?query=branch%3Amain)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/glima/avestruz/badge)](https://scorecard.dev/viewer/?uri=github.com/glima/avestruz)
