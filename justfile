@@ -3,6 +3,11 @@ appid := 'io.github.cosmic-applet-avestruz'
 rootdir := ''
 prefix := '/usr'
 
+# `install` normally runs under sudo, but which program opens `nostr:` links
+# is each user's own setting: that one command is run back as whoever invoked
+# sudo, or it lands in root's home and changes nothing for them.
+as-invoking-user := if env('SUDO_USER', '') != '' { 'sudo -u ' + env('SUDO_USER', '') } else { '' }
+
 # Installation paths
 
 base-dir := absolute_path(clean(rootdir / prefix))
@@ -10,6 +15,7 @@ cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
 bloat-target := cargo-target-dir / 'release-bloat' / name
 bin-dst := base-dir / 'bin' / name
 desktop-dst := base-dir / 'share' / 'applications' / appid + '.desktop'
+open-desktop-dst := base-dir / 'share' / 'applications' / appid + '.open.desktop'
 metainfo-dst := base-dir / 'share' / 'metainfo' / appid + '.metainfo.xml'
 icon-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / appid + '.svg'
 icon-symbolic-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'symbolic' / 'apps' / appid + '-symbolic.svg'
@@ -358,12 +364,20 @@ install-debug: (_install 'debug')
 # The one icon goes in under its symbolic name too, the name the desktop
 # entry asks for: what lists the applets then draws it in the theme's
 # foreground, light on a dark theme and dark on a light one.
+# A second desktop entry says what opens a `nostr:` link: the program,
+# told to say the link to the applet that is running. The applet's own
+# entry is run by the panel, with nothing after it.
 # Installed onto this machine (no `rootdir`, which is a package being put
-# together), whoever installs also has their yt-dlp seen to: see below.
+# together), the desktop is told of the entry and Avestruz is made what
+# opens such links for whoever installs, who also has their yt-dlp seen
+# to: see below. Both are best-effort.
 [private]
 _install profile:
     install -Dm0755 {{ cargo-target-dir / profile / name }} {{ bin-dst }}
     install -Dm0644 resources/app.desktop {{ desktop-dst }}
+    install -Dm0644 resources/app-open.desktop {{ open-desktop-dst }}
+    -{{ if rootdir == '' { 'update-desktop-database ' + base-dir / 'share' / 'applications' + ' 2>/dev/null' } else { 'true' } }}
+    -{{ if rootdir == '' { as-invoking-user + ' xdg-mime default ' + appid + '.open.desktop x-scheme-handler/nostr' } else { 'true' } }}
     install -Dm0644 resources/app.metainfo.xml {{ metainfo-dst }}
     install -Dm0644 resources/icon.svg {{ icon-dst }}
     install -Dm0644 resources/icon.svg {{ icon-symbolic-dst }}
@@ -382,7 +396,7 @@ emoji-font-setup:
 
 # Uninstalls installed files
 uninstall:
-    rm -f {{ bin-dst }} {{ desktop-dst }} {{ metainfo-dst }} {{ icon-dst }} {{ icon-symbolic-dst }} {{ icon-scalable-symbolic-dst }}
+    rm -f {{ bin-dst }} {{ desktop-dst }} {{ open-desktop-dst }} {{ metainfo-dst }} {{ icon-dst }} {{ icon-symbolic-dst }} {{ icon-scalable-symbolic-dst }}
 
 # What the repository is called where it is mirrored on Nostr (NIP-34): what
 # `mirror-nostr` sets it up as, the first time in a checkout, which has no
@@ -508,7 +522,7 @@ handler-kinds := '0 1 6 16 1111 5128 9802 15128 30023 30402 35128'
 
 # What Avestruz says it is, for where apps are found by what they are: a
 # client for reading and writing notes, that plays what they link to and
-# zaps; and where it runs, which no tag of a handler says.
+# zaps; and the desktop it is made for.
 handler-topics := 'social media zaps linux cosmic'
 
 # The NIPs Avestruz says it implements: those the guide says what it does
@@ -517,7 +531,7 @@ handler-topics := 'social media zaps linux cosmic'
 # written so), 17 (only the list of relays), 42 (it does not authenticate).
 handler-nips := '01 02 05 10 11 18 19 21 22 23 25 27 30 37 44 46 50 51 57 65 70 84 85 89 92 99 5A'
 
-# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, the kinds it handles, what it is, the NIPs it implements and where its source is on Nostr, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
+# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, the kinds it handles, what it is, the NIPs it implements, where its source is on Nostr and what opens something in it, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
 handler *relays:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -564,6 +578,9 @@ handler *relays:
     repository="30617:$owner:{{ nostr-identifier }}"
     hint="$(python3 -c 'import json; print("wss://" + json.load(open("nip34.json"))["grasp-servers"][0].split("://")[-1].strip("/"))' 2>/dev/null || true)"
     tags+=(--tag "a=$repository${hint:+;$hint}")
+    # Where it runs, and what opens something in it there: a `nostr:` link
+    # (NIP-21), which the desktop hands to it once it is installed.
+    tags+=(--tag "linux=nostr:<bech32>")
     event="$(nak event --kind 31990 -d "$identifier" "${tags[@]}" --content "$said" --outbox {{ relays }} </dev/null | grep '^{' | tail -n 1)"
     id="$(printf '%s' "$event" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')"
     # A relay that was sent it need not have kept it, and one that was not

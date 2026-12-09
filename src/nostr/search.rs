@@ -121,6 +121,19 @@ pub fn typed(typed: &str) -> Typed {
     }
 }
 
+/// What `link` names, if it is the address of something that is shown
+/// here: a person, a note, an article, a classified listing or a
+/// website, with or without `nostr:` before it. What a link opened
+/// outside this program may ask it to show, which is that and no more:
+/// not words to search for, a name to ask a domain about, a relay to
+/// connect to, or a secret.
+pub fn addressed(link: &str) -> Option<Typed> {
+    match typed(link) {
+        named @ (Typed::Person(_) | Typed::Note(..) | Typed::Article(_) | Typed::Site(_)) => Some(named),
+        Typed::Nothing | Typed::Words(_) | Typed::Name(_) | Typed::Relay(_) | Typed::Secret => None,
+    }
+}
+
 /// What `words`, which are no address of a person or a note, are: the
 /// address of a relay, when they start as one; a name at a domain; or
 /// words to search for.
@@ -189,7 +202,7 @@ pub fn followed_first(mut people: Vec<PublicKey>, followed: &HashSet<PublicKey>)
 
 #[cfg(test)]
 mod tests {
-    use super::{SearchFor, Typed, filter, followed_first, ranked, typed};
+    use super::{SearchFor, Typed, addressed, filter, followed_first, ranked, typed};
     use crate::nostr::outbox::Whereabouts;
     use nostr_sdk::prelude::{
         Coordinate, Event, EventBuilder, EventId, FinalizeEvent, Keys, Kind, Nip19Coordinate, Nip19Event, Nip19Profile, RelayUrl,
@@ -223,6 +236,16 @@ mod tests {
         };
         assert_eq!((article.author, article.identifier.as_str(), article.relay.as_ref()), (person, "on-birds", Some(&relay)));
         assert!(article.label.starts_with("naddr1"));
+        // What a link opened outside may ask to be shown is what has an
+        // address, and nothing else that can be typed here.
+        let npub = person.to_bech32().unwrap();
+        assert_eq!(addressed(&format!("nostr:{npub}")), Some(Typed::Person(person)));
+        assert!(matches!(addressed(&naddr(Kind::LongFormTextNote)), Some(Typed::Article(_))));
+        assert!(matches!(addressed(&format!("nostr:{}", naddr(Kind::Custom(35128)))), Some(Typed::Site(_))));
+        let nsec = keys.secret_key().to_bech32().unwrap();
+        for other in ["some words", "ana@example.com", "wss://relay.example.com", nsec.as_str(), "nostr:", ""] {
+            assert_eq!(addressed(other), None, "{other:?}");
+        }
         // The address of a website kept on Nostr is one too.
         let Typed::Site(site) = typed(&naddr(Kind::Custom(35128))) else {
             panic!("the address of a site is one");

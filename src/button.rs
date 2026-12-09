@@ -46,10 +46,13 @@
 //! it there and leaves: which is what a keyboard shortcut of the
 //! desktop's runs, to open and close the popup without the mouse. One
 //! window listens there: this one, whenever no other does (see
-//! [`from_outside`]). One more thing can be said there: [`STRIKE`],
-//! by the program started with [`STRIKE_FLAG`], which has a bolt of
-//! lightning strike as one does when the account is zapped (see
-//! [`crate::handlers::bolt`]).
+//! [`from_outside`]). Two more things can be said there. [`STRIKE`],
+//! by the program started with [`STRIKE_FLAG`], has a bolt of lightning
+//! strike as one does when the account is zapped (see
+//! [`crate::handlers::bolt`]). And [`OPEN`] and an address, by the
+//! program started with [`OPEN_FLAG`] and one, has the window show what
+//! the address names: which is what the desktop runs for a `nostr:`
+//! link that is opened anywhere (see [`crate::handlers::navigation`]).
 //!
 //! ```mermaid
 //! flowchart LR
@@ -269,6 +272,42 @@ pub const TOGGLE_FLAG: &str = "--toggle";
 pub const STRIKE: &str = "strike";
 pub const STRIKE_FLAG: &str = "--strike";
 
+/// What is said to the window, before an address, to have it show what
+/// the address names; and what the program is started with, before the
+/// address, to say it and leave. It is what the desktop runs for a
+/// `nostr:` link (NIP-21) that is opened in another program.
+pub const OPEN: &str = "open";
+pub const OPEN_FLAG: &str = "--open";
+
+/// How long an address said to the window may be: longer than any that
+/// names something.
+const ADDRESS_MAX_BYTES: usize = 2_048;
+
+/// What can be said to the window from outside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Said {
+    /// Open the popup, or close it.
+    Toggle,
+    /// Have a bolt of lightning strike.
+    Strike,
+    /// Show what this address names.
+    Open(String),
+}
+
+/// What `line`, said at the socket, says, if it says anything: one of
+/// the words, or [`OPEN`] and an address in one piece.
+fn said(line: &str) -> Option<Said> {
+    match line.trim() {
+        TOGGLE => Some(Said::Toggle),
+        STRIKE => Some(Said::Strike),
+        said => {
+            let address = said.strip_prefix(OPEN)?.strip_prefix(' ')?.trim();
+            let whole = !address.is_empty() && address.len() <= ADDRESS_MAX_BYTES && !address.contains(char::is_whitespace);
+            whole.then(|| Said::Open(address.to_string()))
+        }
+    }
+}
+
 /// What the socket the window listens at is called, in the session's
 /// runtime directory.
 const SOCKET_NAME: &str = "cosmic-applet-avestruz.sock";
@@ -298,6 +337,17 @@ pub fn say(path: &Path, word: &str) -> std::io::Result<()> {
 /// does.
 pub fn say_toggle(path: &Path) -> std::io::Result<()> {
     say(path, TOGGLE)
+}
+
+/// Say to the window that listens at `path` to show what `address`
+/// names. An error if none does, or if `address` is not in one piece:
+/// one line is said, and the address is the whole of it after [`OPEN`].
+pub fn say_open(path: &Path, address: &str) -> std::io::Result<()> {
+    let line = format!("{OPEN} {address}");
+    if said(&line).is_none() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an address"));
+    }
+    say(path, &line)
 }
 
 /// Which file is at `path`, as the file system tells files apart. `None`
@@ -359,23 +409,12 @@ async fn next_at(listening: Option<&Listening>) -> Option<tokio::net::UnixStream
 /// nobody behind it is in nobody's way: the next window replaces it. And
 /// taking it away is how a window that leaves late would take away the
 /// socket of the one started after it.
-pub fn from_outside<Message>(path: Option<PathBuf>, toggle: Message, strike: Message) -> impl Stream<Item = Message>
-where
-    Message: Clone + Send + 'static,
-{
-    heard_at(path, toggle, strike, LOOKED_AT_EVERY)
+pub fn from_outside(path: Option<PathBuf>) -> impl Stream<Item = Said> {
+    heard_at(path, LOOKED_AT_EVERY)
 }
 
 /// [`from_outside`], looking at the socket every `looked_at_every`.
-fn heard_at<Message>(
-    path: Option<PathBuf>,
-    toggle: Message,
-    strike: Message,
-    looked_at_every: Duration,
-) -> impl Stream<Item = Message>
-where
-    Message: Clone + Send + 'static,
-{
+fn heard_at(path: Option<PathBuf>, looked_at_every: Duration) -> impl Stream<Item = Said> {
     cosmic::iced::stream::channel(4, async move |mut output| {
         let Some(path) = path else {
             return std::future::pending::<()>().await;
@@ -416,8 +455,7 @@ where
             let mut said = BufReader::new(said_by).lines();
             let line = tokio::time::timeout(SAID_WITHIN, said.next_line()).await;
             let heard = match line {
-                Ok(Ok(Some(line))) if line.trim() == TOGGLE => Some(toggle.clone()),
-                Ok(Ok(Some(line))) if line.trim() == STRIKE => Some(strike.clone()),
+                Ok(Ok(Some(line))) => self::said(&line),
                 _ => None,
             };
             if let Some(heard) = heard
@@ -458,7 +496,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{TOGGLE, UNREAD, from_outside, heard_at, say_toggle, unread_said};
+    use super::{STRIKE, Said, TOGGLE, UNREAD, from_outside, heard_at, said, say_toggle, unread_said};
     use futures_util::StreamExt;
     use std::time::Duration;
 
@@ -484,10 +522,14 @@ mod tests {
         name: &'static str,
     ) -> (tokio::sync::mpsc::UnboundedReceiver<&'static str>, tokio::task::JoinHandle<()>) {
         let (hears, heard) = tokio::sync::mpsc::unbounded_channel();
-        let mut stream = Box::pin(heard_at(Some(path.to_path_buf()), name, "strike heard", SOON));
+        let mut stream = Box::pin(heard_at(Some(path.to_path_buf()), SOON));
         let task = tokio::spawn(async move {
             while let Some(said) = stream.next().await {
-                let _ = hears.send(said);
+                let _ = hears.send(match said {
+                    Said::Toggle => name,
+                    Said::Strike => "strike heard",
+                    Said::Open(_) => "open heard",
+                });
             }
         });
         (heard, task)
@@ -521,9 +563,15 @@ mod tests {
                 drop(std::os::unix::net::UnixStream::connect(&path).unwrap());
             }
             assert_eq!(next(&mut heard).await, Some("toggle heard"));
-            // A strike is heard as one, and is no toggle.
-            super::say(&path, super::STRIKE).unwrap();
+            // A strike is heard as one, and is no toggle; and so is an
+            // address to open.
+            super::say(&path, STRIKE).unwrap();
             assert_eq!(next(&mut heard).await, Some("strike heard"));
+            super::say_open(&path, "nostr:npub1example").unwrap();
+            assert_eq!(next(&mut heard).await, Some("open heard"));
+            // What would be more than the one line is not said at all.
+            assert!(super::say_open(&path, "nostr:npub1example\ntoggle").is_err());
+            assert!(super::say_open(&path, "").is_err());
             // And once only.
             assert!(tokio::time::timeout(Duration::from_millis(200), heard.recv()).await.is_err());
             task.abort();
@@ -589,7 +637,7 @@ mod tests {
     fn with_no_socket_to_listen_at_nothing_is_heard() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
-            let mut heard = Box::pin(from_outside(None, "toggle heard", "strike heard"));
+            let mut heard = Box::pin(from_outside(None));
             assert!(tokio::time::timeout(Duration::from_millis(100), heard.next()).await.is_err());
         });
     }
@@ -602,5 +650,28 @@ mod tests {
         assert_eq!(unread_said(&format!("{UNREAD} many")), None);
         assert_eq!(unread_said(TOGGLE), None);
         assert_eq!(unread_said(""), None);
+    }
+
+    #[test]
+    fn what_the_desktop_runs_for_a_nostr_link_is_the_program_with_the_link() {
+        let entry = include_str!("../resources/app-open.desktop");
+        assert!(entry.lines().any(|line| line == format!("Exec=cosmic-applet-avestruz {} %u", super::OPEN_FLAG)));
+        assert!(entry.lines().any(|line| line == "MimeType=x-scheme-handler/nostr;"));
+        // The applet's own entry, which the panel runs, opens no links.
+        assert!(!include_str!("../resources/app.desktop").contains("MimeType"));
+    }
+
+    #[test]
+    fn what_is_said_at_the_socket_is_a_word_or_an_address_to_open() {
+        assert_eq!(said("toggle\n"), Some(Said::Toggle));
+        assert_eq!(said(" strike "), Some(Said::Strike));
+        assert_eq!(said("open nostr:nevent1abc\n"), Some(Said::Open("nostr:nevent1abc".into())));
+        assert_eq!(said("open   naddr1xyz  "), Some(Said::Open("naddr1xyz".into())));
+        // No address, more than one thing, one too long to be any, a
+        // word that only starts so, and anything else.
+        let long = format!("open {}", "a".repeat(5_000));
+        for other in ["open", "open ", "open a b", long.as_str(), "opening nostr:x", "openx", "toggle now", ""] {
+            assert_eq!(said(other), None, "{other:?}");
+        }
     }
 }

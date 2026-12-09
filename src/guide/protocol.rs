@@ -86,7 +86,7 @@
 //! | 17 | Private direct messages | Only the list of relays they go to (kind 10050) is shown and changed. Messages are not read or written | [`crate::nostr::relay_lists`] |
 //! | 18 | Reposts and quotes | Reposts are listed in the feed, counted and made. A quote is a note with another's address in it | [`crate::nostr::engagement`], [`crate::nostr::compose`] |
 //! | 19 | Addresses: `npub`, `nsec`, `note`, `nevent`, `nprofile`, `naddr` | Read wherever one is typed or written in a note, relay hints included; an `naddr` where it names an article. Written in a quote, and in a note's share link, which names the relays it was seen on | [`crate::nostr::content`], [`crate::nostr::search`], [`crate::nostr::account`], [`crate::nostr::share`] |
-//! | 21 | `nostr:` links | Read in the text of notes | [`crate::nostr::content`] |
+//! | 21 | `nostr:` links | Read in the text of notes; and opened from anywhere on the desktop | [`crate::nostr::content`], [`crate::button`] |
 //! | 27 | Mentions in the text | Read: `nostr:npub1…` and `nostr:nprofile1…` show as the person's name. Written: somebody named with an at sign in the composer goes out as `nostr:npub1…`, with a `p` tag | [`crate::nostr::content`], [`crate::nostr::mentions`] |
 //! | 22 | Comments | Read in threads. A reply to anything but a text note is one | [`crate::nostr::compose`] |
 //! | 23 | Long-form content | Read: listed and named in notes as cards, opened in full with what answers them. Not written | [`crate::nostr::article`] |

@@ -119,6 +119,39 @@ impl AppModel {
         }
     }
 
+    /// A `nostr:` link was opened somewhere on the desktop, and the
+    /// desktop ran this program with it (see [`crate::button`]): the
+    /// popup opens, if it is not open, on what `address` names, as it
+    /// would if the address were typed where things are searched for. A
+    /// link to what is nothing shown here opens nothing; and with nobody
+    /// signed in, the popup opens on signing in.
+    pub fn handle_open_address(&mut self, address: &str) -> Task<cosmic::Action<Message>> {
+        let Some(named) = search::addressed(address) else {
+            tracing::warn!("a link opened outside names nothing that is shown here: left alone");
+            return Task::none();
+        };
+        let opened = match self.popup {
+            Some(_) => Task::none(),
+            None => {
+                // Asked for from outside: whatever closed it a moment
+                // ago is not this.
+                self.popup_unfocused_at = None;
+                self.handle_toggle_popup()
+            }
+        };
+        if self.account.is_none() {
+            return opened;
+        }
+        let shown = match named {
+            Typed::Person(person) => self.handle_open_profile(person),
+            Typed::Note(note, whereabouts) => self.handle_open_thread(note, whereabouts),
+            Typed::Article(article) => self.handle_open_article(article),
+            Typed::Site(site) => self.handle_open_site_at(&site),
+            Typed::Nothing | Typed::Words(_) | Typed::Name(_) | Typed::Relay(_) | Typed::Secret => Task::none(),
+        };
+        Task::batch([opened, shown])
+    }
+
     /// The domain of `name`, typed on the search page `id`, said whose it
     /// is: their profile opens. Or it didn't, and that is said.
     pub fn handle_search_named(&mut self, id: u64, name: &str, person: Option<PublicKey>) -> Task<cosmic::Action<Message>> {

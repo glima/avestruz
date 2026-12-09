@@ -201,6 +201,31 @@
 //!
 //! Where: [`crate::button`], [`crate::app`].
 //!
+//! # Nostr links
+//!
+//! A `nostr:` link (NIP-21) that is opened anywhere on the desktop, in a
+//! browser or with `xdg-open`, opens in Avestruz: the popup opens, if it
+//! is not open, on the person, the note, the article or the classified
+//! listing the link names, and a website kept on Nostr is looked for
+//! and opened in the browser as from its card. It is installed as what
+//! opens such links, with a desktop entry of its own, apart from the
+//! applet's, which the panel runs: `cosmic-applet-avestruz --open` and
+//! the link, which says it to the client that is running, at the socket
+//! the global shortcut is said at, and leaves. `just install` makes it
+//! what opens them for whoever installs; a package does not, and where
+//! another program has them since, the desktop is told otherwise, as
+//! the user and not as root, with
+//! `xdg-mime default io.github.cosmic-applet-avestruz.open.desktop x-scheme-handler/nostr`.
+//!
+//! Only what has an address is opened so: what a link says is not
+//! searched for, no relay is connected to for it, and a secret key is
+//! nothing to open. With nobody signed in the popup opens on signing in,
+//! and the link is not kept for after.
+//!
+//! Where: [`crate::button`],
+//! [`handle_open_address`](crate::app::AppModel::handle_open_address),
+//! [`addressed`](crate::nostr::search::addressed).
+//!
 //! # Stable scroll position
 //!
 //! what the feed shows, and how far it is scrolled, are
@@ -509,9 +534,9 @@
 //! app it is and where it runs, as topics; which NIPs it implements,
 //! which are those [the table of them](crate::guide::protocol) says it
 //! does something with, but for three it only touches; and where its
-//! source is announced on Nostr (NIP-34). It names no platform it can
-//! be opened on with an address: a handler names the web, Android or
-//! iOS, and Avestruz is on none of them;
+//! source is announced on Nostr (NIP-34). And it says where it can be
+//! opened on something, and with what: on Linux, with a `nostr:` link
+//! (see [Nostr links](#nostr-links));
 //! `just handler` publishes that event from `resources/handler.json`
 //! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
 //! carries such a tag, whoever wrote it and with whatever,

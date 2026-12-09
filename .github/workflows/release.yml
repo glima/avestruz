@@ -82,6 +82,7 @@ jobs:
           mkdir -p "$DIR"
           cp target/release/${{ env.BINARY }} "$DIR/"
           cp resources/app.desktop "$DIR/${{ env.APP_ID }}.desktop"
+          cp resources/app-open.desktop "$DIR/${{ env.APP_ID }}.open.desktop"
           cp resources/app.metainfo.xml "$DIR/${{ env.APP_ID }}.metainfo.xml"
           cp resources/icon.svg "$DIR/${{ env.APP_ID }}.svg"
           cp LICENSE "$DIR/"

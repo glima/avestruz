@@ -168,6 +168,8 @@ recommends = "gstreamer1.0-plugins-bad, gstreamer1.0-libav, yt-dlp"
 assets = [
     ["target/release/cosmic-applet-avestruz", "usr/bin/", "755"],
     ["resources/app.desktop", "usr/share/applications/io.github.cosmic-applet-avestruz.desktop", "644"],
+    # What opens a `nostr:` link: the program, with the link.
+    ["resources/app-open.desktop", "usr/share/applications/io.github.cosmic-applet-avestruz.open.desktop", "644"],
     ["resources/app.metainfo.xml", "usr/share/metainfo/io.github.cosmic-applet-avestruz.metainfo.xml", "644"],
     # The one icon, under its own name and under the symbolic one the
     # desktop entry asks for (see `_install` in the justfile).
@@ -182,6 +184,7 @@ name = "cosmic-applet-avestruz"
 assets = [
     { source = "target/release/cosmic-applet-avestruz", dest = "/usr/bin/", mode = "755" },
     { source = "resources/app.desktop", dest = "/usr/share/applications/io.github.cosmic-applet-avestruz.desktop", mode = "644" },
+    { source = "resources/app-open.desktop", dest = "/usr/share/applications/io.github.cosmic-applet-avestruz.open.desktop", mode = "644" },
     { source = "resources/app.metainfo.xml", dest = "/usr/share/metainfo/io.github.cosmic-applet-avestruz.metainfo.xml", mode = "644" },
     { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.cosmic-applet-avestruz.svg", mode = "644" },
     { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/io.github.cosmic-applet-avestruz-symbolic.svg", mode = "644" },

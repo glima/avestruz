@@ -33,6 +33,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes**, with **+ Replies**, or only their **Articles**; older ones load as you scroll, at once where they were read before.
 - **From the keyboard** — every list is read and acted on with single keys (`j`/`k`, Enter, `r`, `R`, `l`, `z`, `b`, `a`, `c`, `s`, `n`, `p`…), and every view pages with Page Down and Page Up; `?` shows them all.
 - **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a desktop shortcut to open and close the popup from anywhere. With the popup kept open, the shortcut first brings the keyboard back to it.
+- **Nostr links** — a `nostr:` link opened anywhere on the desktop, in a browser or with `xdg-open`, opens in Avestruz: the person, note, article or listing it names.
 - **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, the note you are reading stays put when others turn up around it, and the popup reopens where you left it.
 - **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
 - **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
@@ -142,7 +143,7 @@ differently for it. Deleting the file undoes it.
 ```sh
 just                # release build
 just run            # run outside the panel: a small window holding the button
-sudo just install   # binary, desktop entry, metainfo and icon under /usr; and your yt-dlp set up for YouTube
+sudo just install   # binary, desktop entries, metainfo and icon under /usr; `nostr:` links and your yt-dlp set up for you
 just yt-dlp-setup   # only that last part, as yourself
 just emoji-font-setup  # an emoji font that can be drawn in colour, where the system's can't
 ```

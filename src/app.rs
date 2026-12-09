@@ -546,6 +546,7 @@ impl AppModel {
             Message::SurfaceSized(id, size) => self.handle_surface_sized(id, size),
             Message::PopupRefocusOver(id, since) => self.handle_popup_refocus_over(id, since),
             Message::ShortcutPressed => self.handle_shortcut_pressed(),
+            Message::OpenAddress(address) => self.handle_open_address(&address),
             Message::Strike => self.handle_strike(),
             Message::BoltTick => self.handle_bolt_tick(),
             Message::ButtonGone => cosmic::iced::exit(),
@@ -1015,9 +1016,15 @@ impl AppModel {
 /// button's: a popup that is kept open is given the keyboard back by the
 /// key, and closed by the button (see
 /// [`AppModel::handle_shortcut_pressed`]). Or it was asked for a bolt of
-/// lightning, to see one.
+/// lightning, to see one; or to show what an address names, as a
+/// `nostr:` link opened anywhere on the desktop asks.
 fn from_outside() -> impl cosmic::iced::futures::Stream<Item = Message> {
-    button::from_outside(button::socket_path(), Message::ShortcutPressed, Message::Strike)
+    use cosmic::iced::futures::StreamExt;
+    button::from_outside(button::socket_path()).map(|said| match said {
+        button::Said::Toggle => Message::ShortcutPressed,
+        button::Said::Strike => Message::Strike,
+        button::Said::Open(address) => Message::OpenAddress(address),
+    })
 }
 
 /// What the button in the panel says, as messages.

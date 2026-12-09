@@ -24,6 +24,7 @@
   <launchable type="desktop-id">io.github.cosmic-applet-avestruz.desktop</launchable>
   <provides>
     <binary>cosmic-applet-avestruz</binary>
+    <mediatype>x-scheme-handler/nostr</mediatype>
   </provides>
   <url type="homepage">https://glima.github.io/avestruz/</url>
   <url type="vcs-browser">https://github.com/glima/avestruz</url>

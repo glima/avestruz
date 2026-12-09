@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Avestruz
+Comment=Open a Nostr link in Avestruz
+Type=Application
+Icon=io.github.cosmic-applet-avestruz
+Exec=cosmic-applet-avestruz --open %u
+Terminal=false
+StartupNotify=false
+NoDisplay=true
+MimeType=x-scheme-handler/nostr;

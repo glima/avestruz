@@ -111,6 +111,8 @@ pub enum Message {
     TogglePopup,
     /// The key of the desktop's that opens the popup was pressed: open it, close it, or give it the keyboard back
     ShortcutPressed,
+    /// A `nostr:` link was opened somewhere on the desktop, which ran the program with it: show what the address names
+    OpenAddress(String),
     /// The account was zapped, or the program was started to say so: a bolt of lightning strikes across the screen
     Strike,
     /// The bolt that is striking was looked at: it is done with once it is over

@@ -77,6 +77,20 @@ fn main() -> cosmic::iced::Result {
         return Ok(());
     }
 
+    // Started with an address to open, as the desktop does for a `nostr:`
+    // link: said to the window that is running, and done.
+    let mut after_open = std::env::args().skip_while(|said| said != button::OPEN_FLAG);
+    if after_open.next().is_some() {
+        let address = after_open.next().ok_or_else(|| "no address was given".to_string());
+        let socket = button::socket_path().ok_or_else(|| "the session has no runtime directory".to_string());
+        let told = address.and_then(|address| button::say_open(&socket?, &address).map_err(|e| e.to_string()));
+        if let Err(e) = told {
+            tracing::error!("the address was not opened: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     // Started to have a bolt of lightning strike, as one does when the
     // account is zapped: said to the window that is running, and done.
     if std::env::args().any(|said| said == button::STRIKE_FLAG) {
