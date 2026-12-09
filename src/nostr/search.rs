@@ -26,6 +26,7 @@ use crate::nostr::models::{Note, Profile};
 use crate::nostr::nip05;
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::relay_lists::typed_relay;
+use crate::nostr::site::SiteLink;
 
 /// How many people, and how many notes, one search asks each relay for.
 const PEOPLE_LIMIT: usize = 30;
@@ -74,6 +75,9 @@ pub enum Typed {
     Note(EventId, Whereabouts),
     /// The address of an article: an `naddr` of one.
     Article(ArticleLink),
+    /// The address of a website kept on Nostr (NIP-5A): an `naddr` of
+    /// one.
+    Site(SiteLink),
     /// A name at a domain (NIP-05), in lower case: whose it is is for
     /// the domain to say.
     Name(String),
@@ -109,9 +113,10 @@ pub fn typed(typed: &str) -> Typed {
         Ok(Nip19::Secret(_)) => Typed::Secret,
         // The address of anything else that has one is words, as it was:
         // there is nothing here to open it as.
-        Ok(Nip19::Coordinate(coordinate)) => {
-            ArticleLink::at(coordinate, short_reference(address)).map_or_else(|| named(words), Typed::Article)
-        }
+        Ok(Nip19::Coordinate(coordinate)) => match SiteLink::at(coordinate.clone(), short_reference(address)) {
+            Some(site) => Typed::Site(site),
+            None => ArticleLink::at(coordinate, short_reference(address)).map_or_else(|| named(words), Typed::Article),
+        },
         Err(_) => named(words),
     }
 }
@@ -216,6 +221,11 @@ mod tests {
         };
         assert_eq!((article.author, article.identifier.as_str(), article.relay.as_ref()), (person, "on-birds", Some(&relay)));
         assert!(article.label.starts_with("naddr1"));
+        // The address of a website kept on Nostr is one too.
+        let Typed::Site(site) = typed(&naddr(Kind::Custom(35128))) else {
+            panic!("the address of a site is one");
+        };
+        assert_eq!((site.author, site.identifier.as_deref(), site.relay.as_ref()), (person, Some("on-birds"), Some(&relay)));
         let list = naddr(Kind::Custom(30_000));
         assert_eq!(typed(&list), Typed::Words(list.clone()));
 

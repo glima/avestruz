@@ -35,6 +35,7 @@ use crate::http;
 use crate::nostr::article::ArticleLink;
 use crate::nostr::markdown::{self, Block, Run, Style};
 use crate::nostr::outbox::Whereabouts;
+use crate::nostr::site::SiteLink;
 use crate::youtube;
 
 /// How much of a note a feed row shows, in characters, until it is asked
@@ -401,6 +402,9 @@ pub struct Content {
     /// The articles it names by their addresses (`nostr:naddr1…`),
     /// likewise.
     pub articles: Vec<ArticleLink>,
+    /// The websites kept on Nostr (NIP-5A) it names by their addresses,
+    /// likewise.
+    pub sites: Vec<SiteLink>,
     /// How many characters each line of the shown text has, links and
     /// mentions counted as shown. What a row's height is estimated from
     /// before it has been laid out.
@@ -544,6 +548,8 @@ enum Named {
     Quote(Quote),
     /// An article, which shows under the text as well.
     Article(ArticleLink),
+    /// A website kept on Nostr, likewise.
+    Site(SiteLink),
 }
 
 /// What the `nostr:` URI `uri` stands for.
@@ -555,6 +561,9 @@ fn named(uri: Nip21) -> Named {
         Nip21::Event(event) => Named::Quote(quote(event.event_id, event.author, event.relays.into_iter().next())),
         Nip21::Coordinate(coordinate) => {
             let label = coordinate.to_bech32().map_or_else(|_| "naddr1\u{2026}".to_string(), |naddr| short_reference(&naddr));
+            if let Some(site) = SiteLink::at(coordinate.clone(), label.clone()) {
+                return Named::Site(site);
+            }
             match ArticleLink::at(coordinate, label.clone()) {
                 Some(article) => Named::Article(article),
                 None => Named::Inline(Segment::Reference(label)),
@@ -668,6 +677,14 @@ impl<'a> Builder<'a> {
         let same = |known: &ArticleLink| known.author == article.author && known.identifier == article.identifier;
         if !self.content.articles.iter().any(same) {
             self.content.articles.push(article);
+        }
+    }
+
+    /// Set a website aside, as an article is.
+    fn site(&mut self, site: SiteLink) {
+        let same = |known: &SiteLink| known.author == site.author && known.identifier == site.identifier;
+        if !self.content.sites.iter().any(same) {
+            self.content.sites.push(site);
         }
     }
 
@@ -892,6 +909,10 @@ impl<'a> Builder<'a> {
                     }
                     Named::Article(article) => {
                         self.article(article);
+                        self.gap = true;
+                    }
+                    Named::Site(site) => {
+                        self.site(site);
                         self.gap = true;
                     }
                     // Past the cut, only what is set aside is still looked
@@ -1916,6 +1937,17 @@ mod tests {
         assert_eq!((named.author, named.identifier.as_str(), named.relay.as_ref()), (author, "on-birds", Some(&relay)));
         assert!(named.label.starts_with("naddr1") && named.label.ends_with('\u{2026}'));
         assert_eq!(content.segments, [Segment::Text("read this and again".to_string())]);
+
+        // A website kept on Nostr is set aside the same way, the one
+        // that has a name and the one that has none.
+        let site = naddr(Kind::Custom(35128), vec![relay.clone()]);
+        let root = Nip19Coordinate::new(Coordinate::new(Kind::Custom(15128), author), Vec::new()).to_bech32().unwrap();
+        let content = parse(&format!("my paper nostr:{site} and nostr:{site}, and my page nostr:{root}"), 10_000);
+        let named: Vec<_> =
+            content.sites.iter().map(|site| (site.author, site.identifier.as_deref(), site.relay.as_ref())).collect();
+        assert_eq!(named, [(author, Some("on-birds"), Some(&relay)), (author, None, None)]);
+        assert!(content.articles.is_empty());
+        assert_eq!(content.segments, [Segment::Text("my paper and , and my page".to_string())]);
 
         // What is no article stands in the text, as the short form of
         // its address.

@@ -48,6 +48,7 @@ use crate::views::components::article::{
     article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
 };
 use crate::views::components::emoji_text::{self, EmojiText};
+use crate::views::components::site_card::{own_site_card, site_card, site_card_height};
 use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADDING_Y, TABLE_LINE, TableGrid, column_widths};
 use crate::views::components::{
     MENU_GAP, MENU_WIDTH, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon,
@@ -195,6 +196,9 @@ pub struct RowContext<'a> {
     pub marked: Option<EventId>,
     /// The note a share link to which was copied just now, if one was.
     pub share_copied: Option<EventId>,
+    /// The website kept on Nostr that is being opened, if one is: the
+    /// name hosts on the web know it by.
+    pub site_opening: Option<&'a str>,
     /// The picture that was copied just now, if one was: where it is.
     pub picture_copied: Option<&'a str>,
     /// A menu that is no row's own is open over the list: the one behind
@@ -409,6 +413,9 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
         .articles_shown()
         .map(|link| spacing + note.article_named(link).map_or(line_height(sizes.text()), |_| article_card_height(sizes)))
         .sum();
+    // The websites it names: each as a card, as tall with its manifest
+    // at hand as without.
+    let sites = (note.sites_shown().count() + usize::from(note.site.is_some())) as f32 * (spacing + site_card_height(sizes));
     // An article itself: its card, where it is listed; and where it is
     // opened, what stands over what it says and under it.
     let article = note.article.as_ref().map_or(0.0, |article| match article.whole {
@@ -420,7 +427,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     });
     let preview = note.content.preview.as_ref().map_or(0.0, |_| spacing + link_preview_height(sizes));
     let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
-    article + text + fold + highlight + images + videos + quotes + named + preview
+    article + text + fold + highlight + images + videos + quotes + named + sites + preview
 }
 
 /// How tall the picture `image` is shown in room `width` wide: as tall as
@@ -1367,6 +1374,13 @@ pub(super) fn said<'a>(
             None => article_link(link, context),
         });
     }
+    // The website it is, and those it names.
+    if let Some(site) = &note.site {
+        column = column.push(own_site_card(site, context));
+    }
+    for link in note.sites_shown() {
+        column = column.push(site_card(link, note.site_named(link), context));
+    }
     if let Some(page) = &note.content.preview {
         column = column.push_maybe(if context.videos.opened.contains(page) {
             let label = reqwest::Url::parse(page).map_or_else(|_| page.clone(), |url| link_label(&url));
@@ -1604,6 +1618,8 @@ mod tests {
             repost: None,
             client: None,
             article: None,
+            site: None,
+            sites: Vec::new(),
         }
     }
 
@@ -1715,6 +1731,7 @@ mod tests {
             expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -1797,6 +1814,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -2020,6 +2038,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking,
             menu_open: false,
@@ -2332,6 +2351,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -2528,6 +2548,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -2728,6 +2749,7 @@ mod tests {
                 expanded: &expanded,
                 marked: None,
                 share_copied: copied,
+                site_opening: None,
                 picture_copied: None,
                 bookmarking,
                 menu_open: false,
@@ -2798,6 +2820,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Known { bookmarks: &none, pending: None },
             menu_open: false,
@@ -3009,6 +3032,7 @@ mod tests {
                 expanded: &expanded,
                 marked: None,
                 share_copied: None,
+                site_opening: None,
                 picture_copied: None,
                 bookmarking: Bookmarking::Unavailable,
                 menu_open: false,
@@ -3066,6 +3090,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -3147,6 +3172,7 @@ mod tests {
                 expanded: &expanded,
                 marked: None,
                 share_copied: None,
+                site_opening: None,
                 picture_copied: None,
                 bookmarking: Bookmarking::Unavailable,
                 menu_open: false,
@@ -3214,6 +3240,7 @@ mod tests {
                 expanded: &expanded,
                 marked: None,
                 share_copied: None,
+                site_opening: None,
                 picture_copied: None,
                 bookmarking: Bookmarking::Unavailable,
                 menu_open: false,
@@ -3338,6 +3365,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -3419,6 +3447,7 @@ mod tests {
                 expanded: &expanded,
                 marked: None,
                 share_copied: None,
+                site_opening: None,
                 picture_copied: None,
                 bookmarking: Bookmarking::Unavailable,
                 menu_open: false,
@@ -3596,6 +3625,76 @@ mod tests {
     }
 
     #[test]
+    fn a_website_a_note_names_is_a_card_as_tall_with_its_manifest_as_without() {
+        use crate::nostr::site::Site;
+        use crate::views::components::site_card_height;
+
+        let keys = Keys::generate();
+        let event = EventBuilder::new(Kind::Custom(35128), "")
+            .tags([
+                Tag::identifier("observer"),
+                Tag::custom("path", ["/index.html".to_string(), "ab".repeat(32)]),
+                Tag::custom("title", ["The Nostr Observer"]),
+                Tag::custom("description", ["A daily front page from a web of trust, which says more than fits in two lines of a card, so that it is cut where the card ends and not a line further down."]),
+            ])
+            .finalize(&keys)
+            .unwrap();
+        let address = Nip19Coordinate::new(event.coordinate().unwrap(), []).to_bech32().unwrap();
+        let naming = note(&format!("my paper nostr:{address}"));
+        assert_eq!(naming.content.sites.len(), 1);
+        let at_hand = naming.clone().with_sites(&[Site::of(&event).unwrap()]);
+        assert_eq!(at_hand.sites.len(), 1);
+
+        // The row is as tall either way: nothing moves when the manifest
+        // is found.
+        let plain = measured_height(&note("my paper"));
+        let card = f32::from(NOTE_SPACING) + site_card_height(RowSizes::new(SIZE));
+        for note in [&naming, &at_hand] {
+            assert_eq!(measured_height(note), plain + card);
+            let estimated = estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
+            assert!((estimated - (plain + card)).abs() <= (plain + card) * 0.3, "estimated {estimated}");
+        }
+
+        // The card opens the site, known or not, by the name hosts on
+        // the web know it by.
+        let label = naming.content.sites[0].host_label().unwrap();
+        assert!(label.ends_with("observer") && label.len() == 58);
+        for note in [&naming, &at_hand] {
+            let came = pressed_down(note, None, mouse::Button::Left, 300.0);
+            assert!(came.iter().any(|message| matches!(message, Message::OpenSite(sought) if *sought == label)), "{came:?}");
+        }
+
+        // The event that is the site is a row of its card alone, which
+        // opens it; and so is a snapshot of one, under its own name.
+        let own = Note::from(event.clone());
+        assert!(own.site.is_some() && own.content.segments.is_empty());
+        let (estimated, measured) = (estimated_note_height(&own, RowSizes::new(SIZE), WIDTH, false), measured_height(&own));
+        assert_eq!(measured, measured_height(&note("")) + card);
+        assert!((estimated - measured).abs() <= measured * 0.3, "estimated {estimated}, measured {measured}");
+        let came = pressed_down(&own, None, mouse::Button::Left, 300.0);
+        assert!(came.iter().any(|message| matches!(message, Message::OpenSite(sought) if *sought == label)), "{came:?}");
+
+        let snapshot = EventBuilder::new(Kind::Custom(5128), "")
+            .tags([Tag::custom("path", ["/index.html".to_string(), "ab".repeat(32)])])
+            .finalize(&keys)
+            .unwrap();
+        let came = pressed_down(&Note::from(snapshot), None, mouse::Button::Left, 300.0);
+        assert!(
+            came.iter()
+                .any(|message| matches!(message, Message::OpenSite(sought) if sought.starts_with('v') && sought.len() == 51)),
+            "{came:?}"
+        );
+
+        // A site whose name no host can be asked under opens nothing.
+        let unnamed = EventBuilder::new(Kind::Custom(35128), "")
+            .tags([Tag::identifier("Not A Host Name"), Tag::custom("path", ["/index.html".to_string(), "ab".repeat(32)])])
+            .finalize(&keys)
+            .unwrap();
+        let came = pressed_down(&Note::from(unnamed), None, mouse::Button::Left, 300.0);
+        assert!(!came.iter().any(|message| matches!(message, Message::OpenSite(_))), "{came:?}");
+    }
+
+    #[test]
     fn a_link_in_a_cell_of_a_table_can_be_clicked() {
         let table = note("| Where |\n|---|\n| https://example.com/a |");
         let came = pressed_down(&table, None, mouse::Button::Left, 40.0);
@@ -3649,6 +3748,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,
@@ -3729,6 +3829,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,

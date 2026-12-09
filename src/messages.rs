@@ -243,6 +243,10 @@ pub enum Message {
     OpenArticle(ArticleLink),
     /// The article that was looked for is this event, or is nowhere to be found
     ArticleFound(Option<EventId>),
+    /// The card of a website kept on Nostr was pressed, or its address was typed: find a host on the web that has the site known by this name, and open it there in the browser
+    OpenSite(String),
+    /// A host has the site that was being opened, at this address; or none of those asked has
+    SiteOpened(Option<String>),
     /// The conversation around a thread's note, as far as one source knows it, and what the account's provider of trust
     /// scores says of those who wrote in it
     ThreadLoaded { focused: EventId, source: Source, result: Result<Vec<Note>, FetchError>, ranks: Ranks },

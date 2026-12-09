@@ -206,6 +206,7 @@ impl AppModel {
             expanded,
             marked,
             share_copied: self.share_copied,
+            site_opening: self.site_opening.as_deref(),
             picture_copied: self.picture_copied.as_deref(),
             menu_open: self.menu_open,
             bookmarking: match &self.bookmarks {

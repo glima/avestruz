@@ -1297,6 +1297,10 @@ pub struct AppModel {
     /// The note a share link to which was copied last, while the popup
     /// that was done in is open: its row says so.
     pub share_copied: Option<EventId>,
+    /// The website kept on Nostr that is being opened, if one is, by the
+    /// name a host on the web knows it by: its card says so until a host
+    /// that has it is found, or none is.
+    pub site_opening: Option<String>,
     /// The picture that was copied just now, if one was: where it is.
     pub picture_copied: Option<String>,
     /// Whose picture shows enlarged, over their profile, if one does.
@@ -1415,6 +1419,8 @@ mod tests {
             repost: None,
             client: None,
             article: None,
+            site: None,
+            sites: Vec::new(),
         };
         let shown = |state: &ThreadState| -> Vec<(u8, Option<usize>)> {
             state.shown.iter().map(|row| (row.id.as_bytes()[0], row.folded)).collect()

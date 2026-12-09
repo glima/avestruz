@@ -503,8 +503,9 @@
 //! on. After the name the tag has the address of the event in which
 //! Avestruz says what it is, its name, icon and website (kind 31990),
 //! for a client that would show those, and the kinds of event it shows
-//! as something to read (profiles, notes, reposts, comments, highlights
-//! and articles), for one that tells its user what an app is for;
+//! as something to read (profiles, notes, reposts, comments, highlights,
+//! articles and websites kept on Nostr), for one that tells its user
+//! what an app is for;
 //! `just handler` publishes that event from `resources/handler.json`
 //! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
 //! carries such a tag, whoever wrote it and with whatever,
@@ -754,6 +755,40 @@
 //!
 //! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article),
 //! [`crate::nostr::content::parse_article`].
+//!
+//! # Websites kept on Nostr
+//!
+//! A static website can be kept on Nostr (NIP-5A, an "nsite"): an event
+//! lists its files, each by its hash, and the files are blobs on media
+//! servers. Avestruz shows no web pages; a site shows as a card, as tall
+//! as the preview of a link: what it says it is called and is about, and
+//! how many files it has.
+//!
+//! The card is the row of the event itself, in the feed and on a
+//! profile, when someone followed publishes a site or publishes one
+//! again: the one of theirs that has no name (kind 15128), one that has
+//! (kind 35128), or a snapshot of one as it was at one moment (kind
+//! 5128), which says it is a snapshot. And it stands under a note that
+//! names a site by its address (`nostr:naddr1…`), with whose it is;
+//! until its manifest is found it says what its address calls it, and
+//! it is as tall either way. A snapshot a note quotes is a quoted note
+//! like any other, with the card for what it says.
+//!
+//! Pressing the card opens the site in your browser. A site is read on
+//! a host on the web that serves such sites, which knows each by a name
+//! made of whose it is and what it is called, as NIP-5A lays down. No
+//! event says which host has a site, and nothing on Nostr lists them, so
+//! the hosts known to serve sites under those names are a list in the
+//! source ([`SITE_GATEWAYS`](crate::nostr::site::SITE_GATEWAYS)), asked
+//! one after the other until one answers for the site; the card says so
+//! meanwhile, and if none has it that is said. A site whose name is no
+//! name a host can be asked under (more than 13 characters, or other
+//! than small letters, figures and hyphens) has a card that opens
+//! nothing. The address of a site typed where things are searched for
+//! opens it the same way.
+//!
+//! Where: [`crate::nostr::site`], [`crate::handlers::site`],
+//! [`crate::views::components::site_card`](mod@crate::views::components::site_card).
 //!
 //! # Quoted notes
 //!

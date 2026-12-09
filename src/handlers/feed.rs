@@ -1046,6 +1046,8 @@ mod tests {
                 repost: None,
                 client: None,
                 article: None,
+                site: None,
+                sites: Vec::new(),
             })
             .collect()
     }

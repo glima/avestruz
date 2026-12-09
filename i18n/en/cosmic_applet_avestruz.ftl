@@ -70,6 +70,26 @@ article-card-by = Article by { $name } · { $minutes } min read
 article-read = { $minutes } min read · last edited { $when }
 article-untitled = Untitled
 article-not-found = That article could not be found.
+site-card = Website · { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }
+site-card-by = Website by { $name } · { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }
+site-card-unknown = Website by { $name }
+site-snapshot = Snapshot of a website · { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }
+site-snapshot-by = Snapshot of a website by { $name } · { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }
+site-of = { $name }'s website
+site-opening = Looking for a host that has it…
+site-not-found = None of the hosts that serve websites kept on Nostr has that one.
 note-repost-how = Repost or quote (R)
 note-quote = Quote
 note-like = Like

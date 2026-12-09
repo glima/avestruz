@@ -15,6 +15,7 @@ use crate::nostr::compose::Highlighted;
 use crate::nostr::content::{
     self, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label,
 };
+use crate::nostr::site::{Site, SiteLink};
 
 /// How much of what someone says about themselves is kept. It is theirs to
 /// write, at any length.
@@ -208,6 +209,14 @@ pub struct Note {
     /// [all of it](Article::whole) is; elsewhere it shows as a card, and
     /// says nothing.
     pub article: Option<Article>,
+    /// What it says of itself, if it is a website kept on Nostr or a
+    /// snapshot of one (NIP-5A): it shows as a card, and says nothing.
+    pub site: Option<Site>,
+    /// The websites it names, of those its row shows, whose manifests
+    /// were at hand when it was put together (NIP-5A, see [`Site`]). The
+    /// rest of the [sites it names](Content::sites) show by their address
+    /// alone.
+    pub sites: Vec<Site>,
 }
 
 /// A repost: who passed a note on as it is, and when.
@@ -255,6 +264,8 @@ impl Note {
             repost: None,
             client: client_of(event.tags.iter().map(Tag::as_slice)),
             article: Article::of(event),
+            site: Site::of(event),
+            sites: Vec::new(),
         }
     }
 
@@ -347,6 +358,32 @@ impl Note {
         self.article.as_ref().is_some_and(|article| link.names(&self.author, article))
     }
 
+    /// The websites it names that its row shows, by their addresses: the
+    /// first few.
+    pub fn sites_shown(&self) -> impl Iterator<Item = &SiteLink> + '_ {
+        self.content.sites.iter().take(MAX_NOTE_QUOTES)
+    }
+
+    /// This, with those of the websites its row shows it naming that are
+    /// among `found`.
+    #[must_use]
+    pub fn with_sites(mut self, found: &[Site]) -> Self {
+        let named: Vec<Site> = self
+            .sites_shown()
+            .filter(|link| self.site_named(link).is_none())
+            .filter_map(|link| found.iter().find(|site| link.names(site)))
+            .cloned()
+            .collect();
+        self.sites.extend(named);
+        self
+    }
+
+    /// The website `link` names, if it is one this names and its
+    /// manifest was at hand.
+    pub fn site_named(&self, link: &SiteLink) -> Option<&Site> {
+        self.sites.iter().find(|site| link.names(site))
+    }
+
     /// The article `link` names, if it is one this names and it was at
     /// hand.
     pub fn article_named(&self, link: &ArticleLink) -> Option<&Note> {
@@ -370,6 +407,8 @@ impl Note {
             repost: None,
             client: client_of(said.iter().map(Tag::as_slice)),
             article: None,
+            site: None,
+            sites: Vec::new(),
         }
     }
 
@@ -397,8 +436,9 @@ impl Note {
     }
 
     /// Everyone whose profile showing this note needs: its author, who
-    /// reposted it, the people it mentions, and those of the notes it is
-    /// shown quoting, as deep as they go.
+    /// reposted it, the people it mentions, those whose websites it is
+    /// shown naming, and those of the notes it is shown quoting, as deep
+    /// as they go.
     pub fn people(&self) -> impl Iterator<Item = PublicKey> + '_ {
         let reposter = self.repost.map(|repost| repost.by);
         // Whoever wrote the article a highlight is from is named under it.
@@ -406,8 +446,9 @@ impl Note {
             Some(Source::Article { author }) => Some(*author),
             _ => None,
         };
+        let sites = self.sites_shown().map(|site| site.author);
         let mut people: Vec<PublicKey> =
-            std::iter::once(self.author).chain(reposter).chain(self.content.mentions()).chain(read).collect();
+            std::iter::once(self.author).chain(reposter).chain(self.content.mentions()).chain(read).chain(sites).collect();
         for quoted in &self.quoted {
             people.extend(quoted.people());
         }

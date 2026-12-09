@@ -184,6 +184,8 @@ mod tests {
             repost: None,
             client: None,
             article: None,
+            site: None,
+            sites: Vec::new(),
         };
         let renderer = crate::views::components::testing::renderer();
         let (profiles, images) = (HashMap::new(), ImageStore::new(1_000_000).0);
@@ -210,6 +212,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,

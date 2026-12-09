@@ -334,6 +334,8 @@ mod tests {
             repost: None,
             client: None,
             article: None,
+            site: None,
+            sites: Vec::new(),
         };
         Notification { id: note.id, who: note.author, what: What::Reply, note: Some(note), ..told(What::Repost, None) }
     }
@@ -361,6 +363,7 @@ mod tests {
             expanded: &expanded,
             marked: None,
             share_copied: None,
+            site_opening: None,
             picture_copied: None,
             bookmarking: Bookmarking::Unavailable,
             menu_open: false,

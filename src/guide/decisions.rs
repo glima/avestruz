@@ -268,6 +268,15 @@
 //! itself asks that site nothing: it is named in a link the user copies,
 //! and hears of the note when whoever is given the link opens it.
 //!
+//! A few more are, for websites kept on Nostr (NIP-5A): the hosts that
+//! serve such sites to browsers
+//! ([`SITE_GATEWAYS`](crate::nostr::site::SITE_GATEWAYS)). A site has no
+//! address on the web but on such a host, no event says which host has
+//! it, and no list of them is kept on Nostr for an account to choose
+//! from. They are asked only when the card of a site is pressed, one at
+//! a time, and what each is told is which site is looked for; the one
+//! that has it is where the browser is sent.
+//!
 //! And one site is asked something without being named by anybody: where
 //! the releases are, GitHub, whether a newer one is out, once each time
 //! Avestruz starts ([`crate::update_check`]). It is where whoever runs

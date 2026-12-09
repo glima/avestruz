@@ -479,6 +479,7 @@
 //! | Whoever hosts a video | The video, fetched by GStreamer and not by [`crate::http`] | Its reader pressed play | [`crate::video`] |
 //! | YouTube | What a video is called, and its picture | A row with a link to it is on screen | [`crate::previews`], [`crate::images`] |
 //! | YouTube, by yt-dlp | Which streams a video has; then, by GStreamer, one of them | Its reader pressed play | [`crate::youtube`] |
+//! | The hosts that serve websites kept on Nostr, one at a time | Whether it has a site, by the site's name there: the answer's status, and nothing of the page | The card of the site was pressed | [`crate::handlers::site`] |
 //! | The domain of a NIP-05 name | Whether the name is that person's | Their profile is open, or the name was typed in a search | [`crate::nostr::nip05`] |
 //! | A Lightning address's server | What it accepts, then an invoice | A note is being zapped | [`crate::nostr::zap`] |
 //! | A relay, over `https` | What it says of itself (NIP-11) | The relays page shows, or its address was typed in a search | [`crate::nostr::relay_info`] |

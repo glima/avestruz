@@ -102,6 +102,7 @@ impl AppModel {
             Typed::Person(person) => self.handle_open_profile(person),
             Typed::Note(note, whereabouts) => self.handle_open_thread(note, whereabouts),
             Typed::Article(article) => self.handle_open_article(article),
+            Typed::Site(site) => self.handle_open_site_at(&site),
             Typed::Name(name) => {
                 page.naming = Some(name.clone());
                 let http = self.http.clone();
