@@ -288,7 +288,7 @@ impl AppModel {
 
     /// Whether the keys are a list's now: the popup is open, and no menu
     /// is open over what it shows.
-    fn keys_are_the_lists(&self) -> bool {
+    pub(crate) fn keys_are_the_lists(&self) -> bool {
         let over_the_list = self.menu_open
             || self.repost_menu.is_some()
             || self.share_menu.is_some()

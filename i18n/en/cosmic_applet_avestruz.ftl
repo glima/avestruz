@@ -259,6 +259,7 @@ keys-search = Search
 keys-notifications = Show your notifications
 keys-own-profile = Show your own profile
 keys-new = Show the new notes that wait
+keys-feed-mode = Above the feed or a profile's notes: the choice beside the one made, of Notes, + Replies and Articles
 keys-help = Show this list
 keys-publish = Publish what is being written
 keys-preview = See what is being written as it will show, and go back to writing it

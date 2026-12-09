@@ -136,6 +136,7 @@
 //! | `y` | Offer the ways to share the marked note: the arrows up and down choose one, Enter takes it, Esc puts them away |
 //! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
 //! | → and ← | Show all of the marked note, if it is a long one, and cut it again |
+//! | Shift+→ and Shift+← | Above the feed or a profile's notes: the choice beside the one made, of **Notes**, **+ Replies** and **Articles**, as a click on it. They go round: after the last is the first |
 //! | `h` or Backspace | Back, as the arrow at the top left does: out of a thread, a profile, the settings |
 //! | Backspace | Out of the composer too: at once with nothing written, and with something written only after asking whether to keep it as a draft (Enter), discard it (Backspace again) or go on writing (Escape). In the text it rubs out as it does anywhere, and leaves once there is nothing left to rub out and it has been let go |
 //! | `c` | Write a new note |

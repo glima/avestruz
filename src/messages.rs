@@ -140,6 +140,11 @@ pub enum Message {
         /// All of it (the arrow to the right), or cut (the one to the left).
         in_full: bool,
     },
+    /// Shift and an arrow to the side were pressed there: the choice of which notes show goes to the one beside it
+    StepFeedMode {
+        /// The one after it (the arrow to the right), or the one before.
+        after: bool,
+    },
     /// `r` was pressed there: reply to the note the keyboard is at
     ReplyMarked,
     /// `R` was pressed there: offer the ways to pass on the note the keyboard is at

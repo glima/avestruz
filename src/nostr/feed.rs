@@ -76,6 +76,15 @@ impl FeedMode {
     /// Every way, in the order they are offered.
     pub const ALL: [Self; 3] = [Self::Notes, Self::Replies, Self::Articles];
 
+    /// The way offered after this one, or before it. They go round:
+    /// after the last is the first, and before the first the last.
+    pub fn beside(self, after: bool) -> Self {
+        let offered = Self::ALL.len();
+        let at = Self::ALL.iter().position(|way| *way == self).unwrap_or_default();
+        let beside = if after { at + 1 } else { at + offered - 1 } % offered;
+        Self::ALL.get(beside).copied().unwrap_or(self)
+    }
+
     /// What a list read this way is made of.
     pub fn listing(self) -> Listing {
         match self {
@@ -426,6 +435,16 @@ mod tests {
 
     fn author() -> PublicKey {
         Keys::generate().public_key()
+    }
+
+    #[test]
+    fn the_way_beside_another_is_the_next_offered_and_they_go_round() {
+        assert_eq!(FeedMode::Notes.beside(true), FeedMode::Replies);
+        assert_eq!(FeedMode::Replies.beside(true), FeedMode::Articles);
+        assert_eq!(FeedMode::Articles.beside(true), FeedMode::Notes);
+        assert_eq!(FeedMode::Notes.beside(false), FeedMode::Articles);
+        assert_eq!(FeedMode::Articles.beside(false), FeedMode::Replies);
+        assert_eq!(FeedMode::Replies.beside(false), FeedMode::Notes);
     }
 
     /// When a note was written, and which it is: what a page is cut by.

@@ -712,6 +712,30 @@ impl AppModel {
             return Task::none();
         };
         self.feed_modes.activate(chosen);
+        self.choose_feed_mode(mode)
+    }
+
+    /// Shift and an arrow to the side were pressed: the choice above the
+    /// list goes to the one beside it, after it (the arrow to the right)
+    /// or before, as a click on that one does. They go round: after the
+    /// last is the first. Nothing where that choice is not on show: it
+    /// is above the feed and above a profile's notes, and the keys are a
+    /// menu's while one is open.
+    pub fn handle_step_feed_mode(&mut self, after: bool) -> Task<cosmic::Action<Message>> {
+        let offered = match self.view_state {
+            ViewState::Feed => true,
+            ViewState::Page => self.profile_on_top().is_some(),
+            _ => false,
+        };
+        if !offered || !self.keys_are_the_lists() {
+            return Task::none();
+        }
+        self.choose_feed_mode(self.config.feed_mode.beside(after))
+    }
+
+    /// Have every list show its notes as `mode` has it, and keep that.
+    /// Nothing, if they do already.
+    fn choose_feed_mode(&mut self, mode: FeedMode) -> Task<cosmic::Action<Message>> {
         let was = self.config.feed_mode;
         if mode == was {
             return Task::none();

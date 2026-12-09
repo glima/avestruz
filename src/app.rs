@@ -419,6 +419,10 @@ impl cosmic::Application for AppModel {
                         Key::Character(".") => Some(Message::ShowWaiting),
                         Key::Character("y") => Some(Message::ShareMarked),
                         Key::Character(" ") => Some(Message::PlayMarked),
+                        // With Shift, the arrows to the side are the
+                        // choice's above the list.
+                        Key::Named(Named::ArrowRight) if modifiers.shift() => Some(Message::StepFeedMode { after: true }),
+                        Key::Named(Named::ArrowLeft) if modifiers.shift() => Some(Message::StepFeedMode { after: false }),
                         Key::Named(Named::ArrowRight) => Some(Message::FoldMarked { in_full: true }),
                         Key::Named(Named::ArrowLeft) => Some(Message::FoldMarked { in_full: false }),
                         Key::Character("c") => Some(Message::GoToComposer),
@@ -524,6 +528,7 @@ impl AppModel {
             Message::PlayMarked => self.handle_play_marked(),
             Message::Page { down } => self.handle_page(down),
             Message::FoldMarked { in_full } => self.handle_fold_marked(in_full),
+            Message::StepFeedMode { after } => self.handle_step_feed_mode(after),
             Message::ReplyMarked => self.handle_reply_marked(),
             Message::RepostMarked => self.handle_repost_marked(),
             Message::ReactMarked => self.handle_react_marked(),

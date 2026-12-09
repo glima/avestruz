@@ -89,6 +89,7 @@ impl AppModel {
                 (&["s"], fl!("keys-search")),
                 (&["n"], fl!("keys-notifications")),
                 (&["p"], fl!("keys-own-profile")),
+                (&["Shift+→", "Shift+←"], fl!("keys-feed-mode")),
                 (&["?"], fl!("keys-help")),
             ],
         );
