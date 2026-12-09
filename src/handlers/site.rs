@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn a_site_is_where_the_first_host_that_answers_for_it_is_and_no_host_after_is_asked() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::http::name_tls_provider();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
             let http = reqwest::Client::new();

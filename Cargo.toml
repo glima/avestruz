@@ -55,7 +55,8 @@ open = "5"
 # Without a TLS crypto provider of its own: reqwest's `rustls` feature brings
 # aws-lc-rs, nostr-sdk
 # brings ring, and with both compiled in rustls can't pick one and panics on
-# the first connection. One provider, ring, installed by name in `main`.
+# the first connection. One provider, ring, installed by name in `main`
+# (see `http::name_tls_provider` for why it is still ring).
 # `stream`: a file being uploaded is handed over a piece at a time, which is
 # how it is known how much of it has gone.
 reqwest = { version = "0.13.1", default-features = false, features = ["rustls-no-provider", "stream"] }

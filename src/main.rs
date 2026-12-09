@@ -5,7 +5,7 @@
 //! The panel button opens a popup holding the whole client: sign-in, and the
 //! feed in a scroller.
 
-use cosmic_applet_avestruz::{app, button, i18n, logging};
+use cosmic_applet_avestruz::{app, button, http, i18n, logging};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};
@@ -42,10 +42,8 @@ fn quietened(mut filter: EnvFilter) -> EnvFilter {
 
 fn main() -> cosmic::iced::Result {
     // The TLS crypto provider for every connection, relays and pictures
-    // alike. Named here rather than left to rustls to work out from which
-    // crate features happen to be on: with two providers compiled in it
-    // can't, and panics at the first connection instead.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // alike, named before any is made.
+    http::name_tls_provider();
 
     // `RUST_LOG` if it is set, `info` until the settings say otherwise if
     // not: the app applies the level it keeps as soon as it has read it.

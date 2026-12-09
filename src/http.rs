@@ -17,6 +17,23 @@ use std::time::Duration;
 /// How long anything gets to arrive.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Name the TLS crypto provider for every connection, relays and pictures
+/// alike, before any is made: ring. Named, rather than left to rustls to
+/// work out from which crate features happen to be on: with two
+/// providers compiled in it can't, and panics at the first connection
+/// instead. Naming it again changes nothing.
+///
+/// rustls calls ring deprecated since 0.23.48, for having no
+/// post-quantum key exchange, and would have aws-lc-rs instead. It stays
+/// ring for now: `nostr-sdk` 0.45 compiles ring in whatever it is asked
+/// for, so aws-lc-rs would be a second crypto library in the binary and
+/// not a replacement. That is the one thing allowed here.
+pub fn name_tls_provider() {
+    #[allow(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
+    let _ = ring.install_default();
+}
+
 /// The HTTP client: `https` only, redirects included, and never waiting
 /// longer than [`FETCH_TIMEOUT`].
 pub fn client() -> reqwest::Client {
@@ -211,12 +228,12 @@ pub async fn get_page_head(http: &reqwest::Client, url: &str, max_bytes: usize) 
 
 #[cfg(test)]
 mod tests {
-    use super::{client, get_or_why, head_end, is_audio, is_html, is_video, status_passes};
+    use super::{client, get_or_why, head_end, is_audio, is_html, is_video, name_tls_provider, status_passes};
     use reqwest::StatusCode;
 
     #[test]
     fn what_nobody_answered_for_may_be_there_later_and_what_is_not_fetched_will_not() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        name_tls_provider();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let http = client();

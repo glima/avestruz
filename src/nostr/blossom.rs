@@ -724,7 +724,7 @@ mod tests {
     /// An HTTP client that speaks to servers that are not behind TLS, as
     /// those of the tests, which are on this machine, are not.
     fn plain_http() -> reqwest::Client {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::http::name_tls_provider();
         reqwest::Client::new()
     }
 

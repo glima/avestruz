@@ -1612,7 +1612,7 @@ mod tests {
         use std::sync::Arc;
         use std::time::{Duration, SystemTime};
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::http::name_tls_provider();
         let directory = std::env::temp_dir().join(format!("avestruz-test-{}-avatars", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let day = Duration::from_secs(24 * 60 * 60);
