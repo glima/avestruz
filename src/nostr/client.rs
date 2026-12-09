@@ -453,6 +453,14 @@ const NOTE_KINDS: [Kind; 8] = [
     SNAPSHOT_KIND,
 ];
 
+/// Whether events of `kind` are something a row here shows, or a page:
+/// what a row shows as a note, a repost of one, and a profile. What an
+/// app says it shows is told apart by it (see
+/// [`crate::views::components::app_card`]).
+pub(crate) fn is_shown(kind: Kind) -> bool {
+    NOTE_KINDS.contains(&kind) || matches!(kind, Kind::Metadata | Kind::Repost | Kind::GenericRepost)
+}
+
 /// The kinds of event that answer another: what a conversation is made
 /// of, under the note that started it.
 const REPLY_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
@@ -1827,8 +1835,10 @@ impl NostrService {
     ///
     /// What the store has is not asked for again: one that was changed
     /// since is the one the store has, until something else brings the
-    /// newer one.
-    async fn addressed_at(&self, addresses: &[Addressed], source: Source, wait: Duration) -> Vec<Event> {
+    /// newer one. Unless they are asked for `afresh`, for what is shown
+    /// as what it now says and changes often: then the relays are asked
+    /// for all of them, the store's too.
+    async fn addressed_at(&self, addresses: &[Addressed], source: Source, wait: Duration, afresh: bool) -> Vec<Event> {
         if addresses.is_empty() {
             return Vec::new();
         }
@@ -1836,6 +1846,7 @@ impl NostrService {
         let missing = |found: &[Event]| -> Vec<Addressed> {
             addresses.iter().filter(|address| !found.iter().any(|event| address.is(event))).cloned().collect()
         };
+        let missing = |found: &[Event]| if afresh { addresses.to_vec() } else { missing(found) };
         let wanted = missing(&found);
         if source == Source::Relays && !wanted.is_empty() {
             match self.fetch_within(filters_by_address(&wanted), wait).await {
@@ -1870,7 +1881,7 @@ impl NostrService {
     /// each, as far as `source` has them (see [`Self::addressed_at`]).
     async fn articles_at(&self, links: &[ArticleLink], source: Source, wait: Duration) -> Vec<Event> {
         let addresses: Vec<Addressed> = links.iter().map(Addressed::from).collect();
-        self.addressed_at(&addresses, source, wait).await
+        self.addressed_at(&addresses, source, wait, false).await
     }
 
     /// The websites `links` are the addresses of, as the newest manifest
@@ -1878,15 +1889,17 @@ impl NostrService {
     /// [`Self::addressed_at`]). One whose manifest lists no file is none.
     async fn sites_at(&self, links: &[SiteLink], source: Source, wait: Duration) -> Vec<Site> {
         let addresses: Vec<Addressed> = links.iter().map(Addressed::from).collect();
-        self.addressed_at(&addresses, source, wait).await.iter().filter_map(Site::of).collect()
+        self.addressed_at(&addresses, source, wait, false).await.iter().filter_map(Site::of).collect()
     }
 
     /// The apps `links` are the addresses of, as the newest event of each
     /// says (NIP-89), as far as `source` has them (see
-    /// [`Self::addressed_at`]).
+    /// [`Self::addressed_at`]). Asked for afresh: an app says something
+    /// else of itself with every release, and the one the store has is
+    /// what it said when it was last looked at.
     async fn apps_at(&self, links: &[AppLink], source: Source, wait: Duration) -> Vec<App> {
         let addresses: Vec<Addressed> = links.iter().map(Addressed::from).collect();
-        self.addressed_at(&addresses, source, wait).await.iter().filter_map(App::of).collect()
+        self.addressed_at(&addresses, source, wait, true).await.iter().filter_map(App::of).collect()
     }
 
     /// The article `link` is the address of, as the event it is now: the
@@ -4541,6 +4554,14 @@ mod tests {
             let names: Vec<_> = links.iter().map(|link| page[0].app_named(link).and_then(|app| app.said.name.clone())).collect();
             assert_eq!(names, [Some("Reader".into()), Some("Player".into()), None]);
             assert!(page[0].people().any(|person| person == far.public_key()), "who speaks for it is named on its card");
+
+            // An app says something else of itself tomorrow: what the
+            // store has of it by now is not what is shown once the
+            // relays were asked again.
+            relays[1].add_event(app_by(&maker, "reader", "Reader, as it is now", 100)).await.unwrap();
+            let page = service.fetch_feed(Listing::Notes, &[me.public_key()], None, 50).await.unwrap().notes;
+            let name = page[0].app_named(&links[0]).and_then(|app| app.said.name.clone());
+            assert_eq!(name.as_deref(), Some("Reader, as it is now"));
         });
     }
 
@@ -5407,6 +5428,8 @@ mod tests {
             .map(|kind| kind.as_u16())
             .collect();
         shown.sort_unstable();
+        assert!(shown.iter().all(|kind| super::is_shown(Kind::from_u16(*kind))));
+        assert!(!super::is_shown(Kind::Reaction));
         let mut announced: Vec<u16> =
             compose::justfile_list("handler-kinds").iter().map(|kind| kind.parse().expect("a kind is a number")).collect();
         announced.sort_unstable();

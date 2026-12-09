@@ -396,9 +396,9 @@ impl Note {
     }
 
     /// The apps it names that its row shows, by their addresses: the
-    /// first few.
+    /// first few, which are all that are kept.
     pub fn apps_shown(&self) -> impl Iterator<Item = &AppLink> + '_ {
-        self.content.apps.iter().take(MAX_NOTE_QUOTES)
+        self.content.apps.iter()
     }
 
     /// This, with those of the apps its row shows it naming that are

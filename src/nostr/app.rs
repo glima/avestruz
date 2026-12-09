@@ -5,14 +5,19 @@
 //!
 //! An app says what it is in an event (kind 31990) known by an address:
 //! who speaks for it and what they called it. What it says reads as a
-//! profile does: a name, a picture, a line about it and a website. Its
-//! tags say more, of which what sorts of thing it is (`t`) is shown.
+//! profile does: a name, a picture, a picture to go across the top, a
+//! line about it and a website. Its tags say more: what sorts of thing
+//! it is (`t`), what else on Nostr is of it, as its source (`a`), which
+//! kinds of event it shows (`k`), which NIPs it implements (`i`, the
+//! address of each), and where it runs (a tag for each platform, with
+//! what opens something in it there).
 //!
 //! A note names an app by that address (`nostr:naddr1…`), as it names an
-//! article or a website. The address stays in the text where it was
-//! written, as the short form of itself, since an app is as often named
-//! in the middle of a sentence as after it; and the app shows under the
-//! text as a card, which opens its website in the browser.
+//! article or a website. The app shows as a card where it was named,
+//! between the text before it and the text after, as a picture does: an
+//! app is as often named in the middle of a sentence as after it. The
+//! card says all of the above, and opens the app's website in the
+//! browser.
 //!
 //! The same event is what the "via" of a note leads to (see
 //! [`crate::handlers::via`]).
@@ -23,9 +28,19 @@ use crate::helpers::truncate_chars;
 use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Profile};
 
 /// How many of the sorts of thing an app says it is are kept, and how
-/// much of each: they are its author's to write, at any length.
-const TOPICS_MAX: usize = 4;
+/// much of each: they are its author's to write, at any length. And how
+/// many of the kinds it shows, of the NIPs it implements and of the
+/// platforms it runs on: more than a card has room for.
+const TOPICS_MAX: usize = 8;
 const TOPIC_MAX_CHARS: usize = 24;
+const KINDS_MAX: usize = 40;
+const NIPS_MAX: usize = 60;
+const PLATFORMS_MAX: usize = 6;
+const RELATED_MAX: usize = 4;
+
+/// What stands in what a platform tag says for what is opened: what
+/// tells such a tag from any other (NIP-89).
+const OPENED: &str = "<bech32>";
 
 /// How much of what an app is called is kept, where that is what its
 /// address calls it.
@@ -78,6 +93,50 @@ pub struct App {
     pub said: Profile,
     /// The sorts of thing it says it is: the first few, each once.
     pub topics: Vec<String>,
+    /// What else on Nostr it says is of it, likewise, each as the kind
+    /// of event it is: `30617` is where its source is announced
+    /// (NIP-34).
+    pub related: Vec<u16>,
+    /// The kinds of event it says it shows, likewise.
+    pub kinds: Vec<u16>,
+    /// The NIPs it says it implements, likewise, each as it is numbered:
+    /// `01`, `5A`.
+    pub nips: Vec<String>,
+    /// The platforms it says it runs on, likewise, each as it is known:
+    /// `Linux`, `iOS`.
+    pub platforms: Vec<String>,
+}
+
+/// The number of the NIP at `address`, if that is where a NIP is: the
+/// name of a file of two figures or capital letters, `.md`.
+fn nip_at(address: &str) -> Option<String> {
+    let number = address.trim().rsplit('/').next()?.strip_suffix(".md")?;
+    let numbered = number.len() == 2 && number.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase());
+    numbered.then(|| number.to_string())
+}
+
+/// What the platform a tag calls `name` is known as: the few that are
+/// written their own way, and any other with a capital first.
+fn platform_known_as(name: &str) -> String {
+    match name {
+        "ios" => "iOS".to_string(),
+        "macos" => "macOS".to_string(),
+        other => {
+            let mut letters = other.chars();
+            letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+        }
+    }
+}
+
+/// `said`, each once, in the order it was said, and no more than `most`.
+fn once<Said: PartialEq>(said: impl Iterator<Item = Said>, most: usize) -> Vec<Said> {
+    let mut kept: Vec<Said> = Vec::new();
+    for said in said {
+        if !kept.contains(&said) && kept.len() < most {
+            kept.push(said);
+        }
+    }
+    kept
 }
 
 impl App {
@@ -87,19 +146,40 @@ impl App {
             return None;
         }
         let identifier = event.tags.identifier().filter(|called| !called.is_empty())?.to_string();
-        let said = event.tags.iter().map(|tag| tag.as_slice()).filter_map(|tag| match tag {
-            [first, topic, ..] if first == "t" => Some(topic.as_str()),
+        // What the tags called `name` say, each after its name.
+        let said = |name: &'static str| {
+            event.tags.iter().map(|tag| tag.as_slice()).filter_map(move |tag| match tag {
+                [first, said, ..] if first == name => Some(said.as_str()),
+                _ => None,
+            })
+        };
+        let topics = said("t").filter_map(|topic| {
+            let topic: String = topic.chars().filter(|c| !c.is_control()).collect();
+            Some(truncate_chars(topic.trim(), TOPIC_MAX_CHARS).into_owned()).filter(|topic| !topic.is_empty())
+        });
+        // A platform is a tag named for it, which says what opens
+        // something there: one letter is no platform's name.
+        let platforms = event.tags.iter().map(|tag| tag.as_slice()).filter_map(|tag| match tag {
+            [name, opens, ..]
+                if name.len() > 1
+                    && name.len() <= TOPIC_MAX_CHARS
+                    && name.chars().all(char::is_alphanumeric)
+                    && opens.contains(OPENED) =>
+            {
+                Some(platform_known_as(name))
+            }
             _ => None,
         });
-        let mut topics: Vec<String> = Vec::new();
-        for topic in said {
-            let topic: String = topic.chars().filter(|c| !c.is_control()).collect();
-            let topic = truncate_chars(topic.trim(), TOPIC_MAX_CHARS).into_owned();
-            if !topic.is_empty() && !topics.contains(&topic) && topics.len() < TOPICS_MAX {
-                topics.push(topic);
-            }
-        }
-        Some(Self { author: event.pubkey, identifier, said: Profile::from_content(&event.content), topics })
+        Some(Self {
+            author: event.pubkey,
+            identifier,
+            said: Profile::from_content(&event.content),
+            topics: once(topics, TOPICS_MAX),
+            related: once(said("a").filter_map(|address| address.split(':').next()?.parse().ok()), RELATED_MAX),
+            kinds: once(said("k").filter_map(|kind| kind.trim().parse().ok()), KINDS_MAX),
+            nips: once(said("i").filter_map(nip_at), NIPS_MAX),
+            platforms: once(platforms, PLATFORMS_MAX),
+        })
     }
 }
 
@@ -119,6 +199,21 @@ mod tests {
         .tags([
             Tag::identifier("avestruz"),
             tag(&["k", "1"]),
+            tag(&["k", "30023"]),
+            tag(&["k", "1"]),
+            tag(&["k", "not a kind"]),
+            tag(&["i", "https://github.com/nostr-protocol/nips/blob/master/01.md"]),
+            tag(&["i", "https://github.com/nostr-protocol/nips/blob/master/5A.md"]),
+            tag(&["i", "https://github.com/nostr-protocol/nips/blob/master/01.md"]),
+            tag(&["i", "https://example.com/README.md"]),
+            tag(&["i", "github:someone"]),
+            tag(&["linux", "nostr:<bech32>"]),
+            tag(&["web", "https://example.com/a/<bech32>", "nevent"]),
+            tag(&["ios", "example://<bech32>"]),
+            tag(&["alt", "something else"]),
+            tag(&["a", "30617:abc:<bech32>"]),
+            tag(&["a", "30617:abc:another"]),
+            tag(&["a", "not an address"]),
             tag(&["t", "social"]),
             tag(&["t", " media "]),
             tag(&["t", "social"]),
@@ -133,7 +228,11 @@ mod tests {
         assert_eq!(app.said.name.as_deref(), Some("Avestruz"));
         assert_eq!(app.said.about.as_deref(), Some("A Nostr client in the COSMIC panel"));
         assert_eq!(app.said.website.as_ref().map(|site| site.url.as_str()), Some("https://example.com/"));
-        assert_eq!(app.topics, ["social", "media", "zaps", "linux"]);
+        assert_eq!(app.topics, ["social", "media", "zaps", "linux", "cosmic"]);
+        assert_eq!(app.related, [30617]);
+        assert_eq!(app.kinds, [1, 30023]);
+        assert_eq!(app.nips, ["01", "5A"]);
+        assert_eq!(app.platforms, ["Linux", "Web", "iOS"]);
 
         let relay = RelayUrl::parse("wss://relay.example.com").unwrap();
         let address = |kind: u16, called: &str| {
@@ -160,6 +259,7 @@ mod tests {
         assert!(App::of(&EventBuilder::new(Kind::Custom(31990), "{}").finalize(&keys).unwrap()).is_none());
         let silent = EventBuilder::new(Kind::Custom(31990), "").tag(Tag::identifier("quiet")).finalize(&keys).unwrap();
         let silent = App::of(&silent).unwrap();
-        assert_eq!((silent.said.name, silent.topics.len()), (None, 0));
+        assert_eq!((silent.said.name, silent.topics.len(), silent.kinds.len()), (None, 0, 0));
+        assert!(silent.nips.is_empty() && silent.platforms.is_empty() && silent.related.is_empty());
     }
 }

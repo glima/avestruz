@@ -589,6 +589,8 @@ pub enum Message {
     ExpandNote(EventId),
     /// Show this note cut again, as a row first shows a long one
     CollapseNote(EventId),
+    /// Show all that an app says of itself on its card, or as much as a card first does: which app of which note
+    ToggleAppCard(EventId, usize),
 
     // Links
     /// A link in a note was clicked: open it in the browser

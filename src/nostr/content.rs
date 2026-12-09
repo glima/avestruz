@@ -120,9 +120,8 @@ pub enum Segment {
     Hashtag(String),
     /// An emoji of the note's own, where its short code stood (NIP-30).
     Emoji(CustomEmoji),
-    /// An addressable event that is no article (`naddr1…`), as the short
-    /// form of its address. Not something this client opens; an app is
-    /// shown under the text besides (see [`Content::apps`]).
+    /// An addressable event that is nothing shown here (`naddr1…`), as
+    /// the short form of its address. Not something this client opens.
     Reference(String),
     /// A picture, where it was linked, between what is before it and
     /// what is after: which of [`Content::images`] it is.
@@ -130,6 +129,9 @@ pub enum Segment {
     /// A video, or what is sound alone, likewise: which of
     /// [`Content::videos`] it is.
     Video(usize),
+    /// An app (NIP-89), where it was named, likewise: which of
+    /// [`Content::apps`] it is. It shows there as its card.
+    App(usize),
     /// What stands apart from the text, between what is before it and
     /// what is after: lines of code, a rule, a table, whose cells are
     /// pieces like these (see [`markdown`]).
@@ -137,6 +139,12 @@ pub enum Segment {
 }
 
 impl Segment {
+    /// Whether this stands apart from the text, between what is before
+    /// it and what is after, rather than in a line of it.
+    pub fn stands_apart(&self) -> bool {
+        matches!(self, Self::Block(_) | Self::Picture(_) | Self::Video(_) | Self::App(_))
+    }
+
     /// What this piece says as plain words, `named` saying who a mention
     /// is of. What stands apart has a space on either side.
     pub fn words(&self, named: &dyn Fn(&PublicKey) -> String) -> String {
@@ -147,7 +155,7 @@ impl Segment {
             Self::Hashtag(tag) => format!("#{tag}"),
             Self::Emoji(emoji) => emoji.written(),
             Self::Block(Block::Code(code)) => format!(" {code} "),
-            Self::Block(Block::Rule) | Self::Picture(_) | Self::Video(_) => " ".to_string(),
+            Self::Block(Block::Rule) | Self::Picture(_) | Self::Video(_) | Self::App(_) => " ".to_string(),
             Self::Block(Block::Table(table)) => {
                 let cells =
                     table.rows.iter().flatten().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
@@ -416,9 +424,12 @@ pub struct Content {
     /// The websites kept on Nostr (NIP-5A) it names by their addresses,
     /// likewise.
     pub sites: Vec<SiteLink>,
-    /// The apps (NIP-89) it names by their addresses, each once. Their
-    /// addresses stay in `segments`, as [`Segment::Reference`]s: an app
-    /// is named where it is spoken of, and shown under the text besides.
+    /// The apps (NIP-89) it names by their addresses, each once, and no
+    /// more than [`MAX_NOTE_QUOTES`] of them: those its row shows. Each
+    /// stands in `segments` as a [`Segment::App`], where it was named, as
+    /// a picture does ([`apps_under`](Self::apps_under)). One named again,
+    /// and one more than are shown, stand there as the short form of
+    /// their address.
     pub apps: Vec<AppLink>,
     /// How many characters each line of the shown text has, links and
     /// mentions counted as shown. What a row's height is estimated from
@@ -634,7 +645,8 @@ impl<'a> Builder<'a> {
     fn repeats(&self, space: char) -> bool {
         match self.content.segments.last() {
             Some(Segment::Text(before) | Segment::Styled { text: before, .. }) => before.ends_with(space),
-            Some(Segment::Block(_) | Segment::Picture(_) | Segment::Video(_)) | None => true,
+            Some(apart) if apart.stands_apart() => true,
+            None => true,
             Some(_) => false,
         }
     }
@@ -644,9 +656,9 @@ impl<'a> Builder<'a> {
         self.attached.iter().find(|said| said.url == url.as_str())
     }
 
-    /// Stand `media`, a picture or a video that was just kept, where it
-    /// was linked: between the text before it and the text after, in the
-    /// order they were written. Not past where the text is cut, nor in a
+    /// Stand `media`, a picture, a video or an app that was just kept,
+    /// where it was linked: between the text before it and the text
+    /// after, in the order they were written. Not past where the text is cut, nor in a
     /// cell of a table, which has no room for it: there it is kept all
     /// the same, and shows under the text.
     fn place(&mut self, media: Segment) {
@@ -724,11 +736,21 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Set an app aside, as a website is.
+    /// Keep an app, and stand it where it was named, as a picture is
+    /// (see [`Self::place`]). One that was named before, and one more
+    /// than a row shows, stay in the text as the short form of their
+    /// address, as far as the text is shown.
     fn app(&mut self, app: AppLink) {
-        if !self.content.apps.iter().any(|known| known.address == app.address) {
-            self.content.apps.push(app);
+        let known = self.content.apps.iter().any(|known| known.address == app.address);
+        if known || self.content.apps.len() >= MAX_NOTE_QUOTES {
+            if !self.full {
+                self.whole(Segment::Reference(app.label.clone()), app.label.chars().count());
+            }
+            return;
         }
+        self.content.apps.push(app);
+        self.place(Segment::App(self.content.apps.len() - 1));
+        self.gap = true;
     }
 
     /// The content, without the blank space the address of an image or of
@@ -775,7 +797,7 @@ impl<'a> Builder<'a> {
             last.truncate(last.trim_end().len());
         }
         // Under a block, it is a line of its own.
-        if matches!(self.content.segments.last(), Some(Segment::Block(_) | Segment::Picture(_) | Segment::Video(_))) {
+        if self.content.segments.last().is_some_and(Segment::stands_apart) {
             self.count(1);
         }
         self.append("\u{2026}", Style::default());
@@ -958,15 +980,7 @@ impl<'a> Builder<'a> {
                         self.site(site);
                         self.gap = true;
                     }
-                    // An app stays named where it is spoken of, as far
-                    // as the text is shown, and is set aside wherever
-                    // in the note it is.
-                    Named::App(app) => {
-                        if !self.full {
-                            self.whole(Segment::Reference(app.label.clone()), app.label.chars().count());
-                        }
-                        self.app(app);
-                    }
+                    Named::App(app) => self.app(app),
                     // Past the cut, only what is set aside is still looked
                     // for: images, videos, quoted notes, and the page to
                     // preview.
@@ -1204,33 +1218,52 @@ impl Content {
         }
     }
 
-    /// Which of its pictures and of its videos stand in the text, all of
-    /// it if `in_full` and as a row first shows it otherwise.
-    fn placed(&self, in_full: bool) -> (Vec<usize>, Vec<usize>) {
-        let (mut pictures, mut videos) = (Vec::new(), Vec::new());
-        for segment in self.text(in_full).0 {
-            match segment {
-                Segment::Picture(which) => pictures.push(*which),
-                Segment::Video(which) => videos.push(*which),
-                _ => {}
-            }
-        }
-        (pictures, videos)
+    /// Those of `kept` that do not stand in the text, all of it if
+    /// `in_full` and as a row first shows it otherwise: `placed` says
+    /// which of them a piece of the text is, if it is one.
+    fn under<'a, Kept>(
+        &'a self,
+        kept: &'a [Kept],
+        in_full: bool,
+        placed: impl Fn(&Segment) -> Option<usize>,
+    ) -> impl Iterator<Item = &'a Kept> {
+        let placed: Vec<usize> = self.text(in_full).0.iter().filter_map(placed).collect();
+        kept.iter().enumerate().filter(move |(which, _)| !placed.contains(which)).map(|(_, kept)| kept)
     }
 
     /// The pictures that show under the text, all of it if `in_full` and
     /// as a row first shows it otherwise: those that do not stand in it,
     /// for being linked past where it is cut, or in a table.
     pub fn images_under(&self, in_full: bool) -> impl Iterator<Item = &NoteImage> {
-        let (placed, _) = self.placed(in_full);
-        self.images.iter().enumerate().filter(move |(which, _)| !placed.contains(which)).map(|(_, image)| image)
+        self.under(&self.images, in_full, |segment| match segment {
+            Segment::Picture(which) => Some(*which),
+            _ => None,
+        })
     }
 
     /// The videos that show under the text, as
     /// [the pictures that do](Self::images_under).
     pub fn videos_under(&self, in_full: bool) -> impl Iterator<Item = &NoteVideo> {
-        let (_, placed) = self.placed(in_full);
-        self.videos.iter().enumerate().filter(move |(which, _)| !placed.contains(which)).map(|(_, video)| video)
+        self.under(&self.videos, in_full, |segment| match segment {
+            Segment::Video(which) => Some(*which),
+            _ => None,
+        })
+    }
+
+    /// The apps that show under the text, as
+    /// [the pictures that do](Self::images_under), each with which of
+    /// the [apps it names](Self::apps) it is.
+    pub fn apps_under(&self, in_full: bool) -> impl Iterator<Item = (usize, &AppLink)> {
+        let placed: Vec<usize> = self
+            .text(in_full)
+            .0
+            .iter()
+            .filter_map(|segment| match segment {
+                Segment::App(which) => Some(*which),
+                _ => None,
+            })
+            .collect();
+        self.apps.iter().enumerate().filter(move |(which, _)| !placed.contains(which))
     }
 
     /// The emoji of its own that its text names, each once, in the order
@@ -2041,7 +2074,7 @@ mod tests {
     }
 
     #[test]
-    fn an_app_a_note_names_stays_named_in_the_text_and_is_set_aside_too() {
+    fn an_app_a_note_names_stands_where_it_was_named_between_what_is_said_before_it_and_after() {
         let author = Keys::generate().public_key();
         let relay = RelayUrl::parse("wss://relay.example.com").unwrap();
         let app = Nip19Coordinate::new(Coordinate::new(Kind::Custom(31990), author).identifier("avestruz"), [relay.clone()])
@@ -2055,25 +2088,43 @@ mod tests {
             (named.address.author, named.address.identifier.as_str(), named.address.relay.as_ref()),
             (author, "avestruz", Some(&relay))
         );
-        // And the sentence it is named in is whole: its address stands
-        // where it was written, made short.
+        // It stands where it was first named, between what is said
+        // before it and after; named again, its address stands there,
+        // made short.
         let label = named.label.clone();
         assert!(label.starts_with("naddr1") && label.ends_with('\u{2026}'));
         assert_eq!(
             content.segments,
             [
-                Segment::Text("Enough of ".into()),
-                Segment::Reference(label.clone()),
-                Segment::Text(" for today, and of ".into()),
+                Segment::Text("Enough of".into()),
+                Segment::App(0),
+                Segment::Text("for today, and of ".into()),
                 Segment::Reference(label),
                 Segment::Text(" tomorrow.".into()),
             ]
         );
-        // One named past where the text is cut is set aside all the same.
-        let long = format!("{} nostr:{app}", "word ".repeat(40));
+        assert_eq!(content.apps_under(false).count(), 0, "it stands in the text, and not under it too");
+        // One named past where the text is cut is kept all the same,
+        // and shows under what is shown of the text; in all of the text
+        // it stands where it was named.
+        let long = format!("{} nostr:{app} and after", "word ".repeat(40));
         let cut = parse(&long, 50);
         assert!(cut.whole.is_some() && cut.apps.len() == 1);
-        assert!(!cut.segments.iter().any(|segment| matches!(segment, Segment::Reference(_))));
+        assert!(!cut.segments.iter().any(|segment| matches!(segment, Segment::Reference(_) | Segment::App(_))));
+        assert_eq!((cut.apps_under(false).count(), cut.apps_under(true).count()), (1, 0));
+        assert!(matches!(cut.text(true).0, [Segment::Text(_), Segment::App(0), Segment::Text(after)] if after == "and after"));
+        // No more apps are kept than a row shows: the rest stand in the
+        // text as their addresses.
+        let others: Vec<String> = (0..5)
+            .map(|n| {
+                Nip19Coordinate::new(Coordinate::new(Kind::Custom(31990), author).identifier(format!("app-{n}")), [])
+                    .to_bech32()
+                    .unwrap()
+            })
+            .collect();
+        let many = parse(&others.iter().map(|app| format!("nostr:{app} ")).collect::<String>(), 10_000);
+        assert_eq!(many.apps.len(), 3);
+        assert_eq!(many.segments.iter().filter(|segment| matches!(segment, Segment::Reference(_))).count(), 2);
     }
 
     #[test]

@@ -105,7 +105,6 @@ pub fn article_card<'a>(note: &'a Note, article: &'a Article, pressed: bool, con
             title: if article.title.is_empty() { fl!("article-untitled").into() } else { article.title.as_str().into() },
             description: article.summary.as_deref(),
             image: article.image.as_deref(),
-            icon: None,
         },
         context,
     );

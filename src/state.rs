@@ -1118,6 +1118,9 @@ pub struct EmojiPicker {
 #[derive(Debug, Default)]
 pub struct Expanded {
     notes: HashMap<EventId, Cell<f32>>,
+    /// The cards of apps that show all the app says: which app of which
+    /// note each is of.
+    apps: HashSet<(EventId, usize)>,
 }
 
 impl Expanded {
@@ -1135,6 +1138,21 @@ impl Expanded {
     /// Show the note `id` in full from now on.
     pub fn expand(&mut self, id: EventId) {
         self.notes.entry(id).or_default();
+    }
+
+    /// Whether the card of the `which`th app the note `note` names
+    /// shows all the app says of itself.
+    pub fn has_app(&self, note: &EventId, which: usize) -> bool {
+        self.apps.contains(&(*note, which))
+    }
+
+    /// Show all the `which`th app the note `note` names says of itself
+    /// on its card from now on; or, if it shows that, as much as a card
+    /// first does.
+    pub fn toggle_app(&mut self, note: EventId, which: usize) {
+        if !self.apps.remove(&(note, which)) {
+            self.apps.insert((note, which));
+        }
     }
 
     /// Show the note `id` cut again. How far the top of its row was above

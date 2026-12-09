@@ -785,6 +785,10 @@ impl AppModel {
                 Task::none()
             }
             Message::CollapseNote(id) => self.handle_collapse_note(id),
+            Message::ToggleAppCard(note, which) => {
+                self.handle_toggle_app_card(note, which);
+                Task::none()
+            }
 
             Message::OpenUrl(url) => {
                 self.handle_open_url(&url);

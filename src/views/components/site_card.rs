@@ -59,13 +59,7 @@ fn card<'a>(
         .or(name)
         .map_or_else(|| fl!("site-of", name = whose.as_ref()).into(), Into::into);
     let card = page_card(
-        Page {
-            over: over.into(),
-            title,
-            description: site.and_then(|site| site.description.as_deref()),
-            image: None,
-            icon: None,
-        },
+        Page { over: over.into(), title, description: site.and_then(|site| site.description.as_deref()), image: None },
         context,
     );
     match label {

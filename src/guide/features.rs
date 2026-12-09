@@ -862,21 +862,39 @@
 //!
 //! An app says what it is in an event of its own (NIP-89, kind 31990):
 //! the one the "via" of a note leads to. A note that names such an event
-//! by its address (`nostr:naddr1…`) shows the app under its text as a
-//! card, as tall as the preview of a link: its picture, round as a
-//! person's, its name and what it says it is, and over them who speaks
-//! for it and the first few sorts of thing it says it is. Until what it
-//! says is found the card has what its address calls it, and it is as
-//! tall either way. Pressing the card opens the app's website in your
-//! browser, if it gives one.
+//! by its address (`nostr:naddr1…`) shows the app as a card where it was
+//! named, between what is said before it and what is said after, as a
+//! picture stands where it was linked: the address is not in the text.
+//! The card is laid out as a profile is: across its top the picture the
+//! app gives for there, all of it, or a plain band as large if it gives
+//! none; over the foot of that the app's own picture, round as a
+//! person's; and beside it its name. Under them are who speaks for it,
+//! with their picture, and where its website is; what it says it is; and
+//! then, each as a row of small rounded labels, the sorts of thing it
+//! says it is, what else on Nostr is of it (where its source is
+//! announced), the kinds of event it shows, by name where they have one
+//! here, the NIPs it implements, and where it runs. The sorts of thing,
+//! and the kinds Avestruz shows too, are set apart by the accent colour
+//! behind them. The label of a NIP opens where that NIP is written
+//! down, in your browser. Each of those has a row or two, and where
+//! there are more labels than fit, the last says how many more: the
+//! card is as tall whatever the app says, and before what it says is
+//! found, when it has what its address calls it. A press on the label
+//! that says how many more has the card show all of them, and all of
+//! what the app says it is, growing down from where it is, as a long
+//! note does when it is asked for the rest; **Show less**, at its foot,
+//! puts them away again. Pressing the card anywhere else opens the
+//! app's website in your browser, if it gives one.
 //!
-//! Unlike an article or a website, the address stays in the text where
-//! it was written, made short: an app is as often named in the middle
-//! of a sentence as after it, and the sentence is left whole.
+//! An app says something else of itself with every release, so the
+//! relays are asked for it again whenever a note that names it is
+//! fetched, and not only when the store has nothing of it.
 //!
-//! An app is not a row of its own in the feed when someone followed
-//! publishes one, and its address typed where things are searched for
-//! opens nothing.
+//! The first three apps a note names show so; one named again, or one
+//! more than three, stays in the text as its address made short. An app
+//! is not a row of its own in the feed when someone followed publishes
+//! one, and its address typed where things are searched for opens
+//! nothing.
 //!
 //! Where: [`crate::nostr::app`],
 //! [`crate::views::components::app_card`](mod@crate::views::components::app_card).

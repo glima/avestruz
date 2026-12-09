@@ -21,7 +21,7 @@ use cosmic::iced::{Color, ContentFit, Length, mouse};
 use cosmic::widget::{self, container, text};
 
 use crate::fl;
-use crate::images::{ImageShape, ImageState, LARGEST_AVATAR, THUMBNAIL_ASPECT};
+use crate::images::{ImageShape, ImageState, THUMBNAIL_ASPECT};
 use crate::messages::Message;
 use crate::previews::PreviewState;
 use crate::views::components::note_row::{RowContext, RowSizes, line_height};
@@ -36,7 +36,7 @@ const PREVIEW_SPACING: f32 = 2.0;
 const PREVIEW_DESCRIPTION_LINES: f32 = 2.0;
 
 /// How much dimmer than the text the site and the description are.
-const PREVIEW_DIM: f32 = 0.7;
+pub(super) const PREVIEW_DIM: f32 = 0.7;
 
 /// How tall the preview of a link is in a row set in `sizes`, whatever the
 /// page says: the site, the title and the lines of description, and the
@@ -50,7 +50,7 @@ pub fn link_preview_height(sizes: RowSizes) -> f32 {
 }
 
 /// One line of the card, cut where the card ends rather than wrapped.
-fn cut_line<'a>(line: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub(super) fn cut_line<'a>(line: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(line).width(Length::Fill).clip(true).into()
 }
 
@@ -62,17 +62,6 @@ pub(super) struct Page<'a> {
     pub description: Option<&'a str>,
     /// The picture it is shown with, if it has one.
     pub image: Option<&'a str>,
-    /// What stands at its left end instead of a picture, no wider than
-    /// [`page_icon_size`] says: what an app is known by, which is small
-    /// and square and not to be cut to the proportions of a picture.
-    pub icon: Option<Element<'a, Message>>,
-}
-
-/// How wide and how tall what stands at the left end of a card instead
-/// of a picture may be, in a row set in `sizes`: what the card has room
-/// for, and no more than the largest an avatar is kept at.
-pub(super) fn page_icon_size(sizes: RowSizes) -> f32 {
-    (link_preview_height(sizes) - 2.0 * (CARD_BORDER + PREVIEW_PADDING)).min(LARGEST_AVATAR)
 }
 
 /// The card of `page`, as tall as [`link_preview_height`] says whatever
@@ -99,13 +88,6 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
         ImageState::Loading => Some(container(MediaPlaceholder::new(None, inside)).width(Length::Fixed(across)).into()),
         ImageState::Failed => None,
     });
-
-    // Or what stands there instead, in the middle of the card's height
-    // and as far from its edge as the words are from theirs.
-    let picture = match page.icon {
-        Some(icon) => Some(container(icon).center_y(Length::Fixed(inside)).padding([0.0, 0.0, 0.0, PREVIEW_PADDING]).into()),
-        None => picture,
-    };
 
     let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
@@ -174,7 +156,6 @@ pub fn link_preview<'a>(url: &'a str, context: &RowContext<'a>) -> Option<Elemen
             title: preview.title.as_str().into(),
             description: preview.description.as_deref(),
             image: preview.image.as_deref(),
-            icon: None,
         },
         context,
     );

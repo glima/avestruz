@@ -92,9 +92,31 @@ site-snapshot-by = Snapshot of a website by { $name } · { $files ->
         [one] 1 file
        *[other] { $files } files
     }
-app-card = App by { $name }
-app-card-topics = App by { $name } · { $topics }
-app-card-unknown = App by { $name }
+app-by = by { $name }
+app-categories = Categories
+app-related = Related
+app-handles = Handles
+app-implements = Implements
+app-available = Available on
+app-show-less = Show less
+app-unknown = Nothing it says of itself has been found yet.
+app-kind-profiles = profiles
+app-kind-notes = notes
+app-kind-reposts = reposts
+app-kind-reactions = reactions
+app-kind-messages = direct messages
+app-kind-pictures = pictures
+app-kind-videos = videos
+app-kind-comments = comments
+app-kind-snapshots = website snapshots
+app-kind-zaps = zaps
+app-kind-highlights = highlights
+app-kind-websites = websites
+app-kind-articles = articles
+app-kind-streams = live streams
+app-kind-listings = classified listings
+app-kind-repository = Git repository
+app-kind-other = kind { $kind }
 site-of = { $name }'s website
 site-opening = Looking for a host that has it…
 site-not-found = None of the hosts that serve websites kept on Nostr has that one.

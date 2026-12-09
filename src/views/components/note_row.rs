@@ -36,7 +36,7 @@ use crate::helpers::{compact_count, relative_time, truncate_chars};
 use crate::images::{ImageShape, ImageState, ImageStore};
 use crate::messages::Message;
 use crate::nostr::bookmarks::Bookmarks;
-use crate::nostr::content::{Content, Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
+use crate::nostr::content::{Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
 use crate::nostr::models::{Client, Note, Profile, Repost, display_name};
@@ -387,7 +387,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     let (segments, line_chars) = note.content.text(reading == Reading::Whole);
     // The lines of its text, of which there are none where all of it
     // stands apart.
-    let lines: usize = match segments.iter().all(stands_apart) {
+    let lines: usize = match segments.iter().all(Segment::stands_apart) {
         true => 0,
         false => line_chars.iter().map(|chars| chars.div_ceil(chars_per_line).max(1)).sum(),
     };
@@ -399,6 +399,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             Segment::Block(block) => Some(block_height(block, sizes, width)),
             Segment::Picture(which) => note.content.images.get(*which).map(|image| image_height(image, width)),
             Segment::Video(which) => note.content.videos.get(*which).map(played),
+            Segment::App(_) => Some(app_card_height(sizes, width)),
             _ => None,
         })
         .sum();
@@ -423,8 +424,8 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     // The websites it names: each as a card, as tall with its manifest
     // at hand as without.
     let sites = (note.sites_shown().count() + usize::from(note.site.is_some())) as f32 * (spacing + site_card_height(sizes));
-    // And the apps, likewise.
-    let apps = note.apps_shown().count() as f32 * (spacing + app_card_height(sizes));
+    // And the apps that do not stand in the text, likewise.
+    let apps = note.content.apps_under(in_full).count() as f32 * (spacing + app_card_height(sizes, width));
     // An article itself: its card, where it is listed; and where it is
     // opened, what stands over what it says and under it.
     let article = note.article.as_ref().map_or(0.0, |article| match article.whole {
@@ -578,6 +579,7 @@ impl NoteLink {
             | Segment::Reference(_)
             | Segment::Picture(_)
             | Segment::Video(_)
+            | Segment::App(_)
             | Segment::Block(_) => None,
         }
     }
@@ -642,15 +644,10 @@ impl Faces {
     }
 }
 
-/// Whether `segment` stands apart from the text.
-fn stands_apart(segment: &Segment) -> bool {
-    matches!(segment, Segment::Block(_) | Segment::Picture(_) | Segment::Video(_))
-}
-
 /// The parts what a note says is shown in, one under the other: each
 /// stretch of its text, and each thing that stands apart from it.
 fn parts(segments: &[Segment]) -> impl Iterator<Item = &[Segment]> {
-    segments.chunk_by(|one, next| !stands_apart(one) && !stands_apart(next))
+    segments.chunk_by(|one, next| !one.stands_apart() && !next.stands_apart())
 }
 
 /// The pieces `segments` of a note's text, as spans: links and mentions
@@ -686,7 +683,7 @@ fn spans<'a>(
                     ImageState::Ready(_) | ImageState::Loading => emoji_text::place(sizes.text()),
                 },
                 // What stands apart is no part of a line of text.
-                Segment::Block(_) | Segment::Picture(_) | Segment::Video(_) => span(""),
+                Segment::Block(_) | Segment::Picture(_) | Segment::Video(_) | Segment::App(_) => span(""),
             };
             match NoteLink::of(segment) {
                 Some(link) => shown.link(link),
@@ -775,13 +772,14 @@ fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &L
     }
 }
 
-/// What a note says, the `segments` of what `content` is: its text as
-/// rich text, and what stands apart from the text between the stretches
-/// of it, one under the other, in the order they were written: a
-/// picture and a video where each was linked.
-fn note_text<'a>(segments: &'a [Segment], content: &'a Content, context: &RowContext<'a>) -> Element<'a, Message> {
+/// What `note` says, the `segments` of it: its text as rich text, and
+/// what stands apart from the text between the stretches of it, one
+/// under the other, in the order they were written: a picture, a video
+/// and the card of an app where each was linked.
+fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
+    let content = &note.content;
     let faces = LazyCell::<Faces>::new(Faces::of_the_theme);
-    if !segments.iter().any(stands_apart) {
+    if !segments.iter().any(Segment::stands_apart) {
         return lines(segments, context, &faces, false, Length::Fill);
     }
     let mut column = widget::Column::new().spacing(NOTE_SPACING).width(Length::Fill);
@@ -790,6 +788,9 @@ fn note_text<'a>(segments: &'a [Segment], content: &'a Content, context: &RowCon
             [Segment::Block(apart)] => Some(block(apart, context, &faces)),
             [Segment::Picture(which)] => content.images.get(*which).map(|image| note_image(image, context)),
             [Segment::Video(which)] => content.videos.get(*which).map(|video| note_video(video, context)),
+            [Segment::App(which)] => {
+                content.apps.get(*which).map(|link| app_card(link, note.app_named(link), (note.id, *which), context))
+            }
             text => Some(lines(text, context, &faces, false, Length::Fill)),
         });
     }
@@ -1393,7 +1394,7 @@ pub(super) fn said<'a>(
     }
     let (segments, _) = note.content.text(in_full);
     if !segments.is_empty() {
-        column = column.push(note_text(segments, &note.content, context));
+        column = column.push(note_text(segments, note, context));
     }
     if note.content.whole.is_some() && reading != Reading::Quoted {
         column = column.push(fold_button(note.id, in_full, context));
@@ -1429,8 +1430,10 @@ pub(super) fn said<'a>(
     for link in note.sites_shown() {
         column = column.push(site_card(link, note.site_named(link), context));
     }
-    for link in note.apps_shown() {
-        column = column.push(app_card(link, note.app_named(link), context));
+    // The apps that do not stand in the text, as the pictures that
+    // don't.
+    for (which, link) in note.content.apps_under(in_full) {
+        column = column.push(app_card(link, note.app_named(link), (note.id, which), context));
     }
     if let Some(page) = &note.content.preview {
         column = column.push_maybe(if context.videos.opened.contains(page) {
@@ -3839,27 +3842,47 @@ mod tests {
             Kind::Custom(31990),
             r#"{"name":"Avestruz","about":"A Nostr client in the COSMIC panel, which says more of itself than fits in the two lines a card has for it, so that it is cut.","picture":"https://example.com/icon.png","website":"https://example.com/app"}"#,
         )
-        .tags([Tag::identifier("avestruz"), Tag::custom("t", ["social"]), Tag::custom("t", ["zaps"]), Tag::custom("k", ["1"])])
+        // It says more of itself than the card has lines for: more
+        // sorts of thing, more kinds, more NIPs and more platforms.
+        .tags(
+            [Tag::identifier("avestruz")]
+                .into_iter()
+                .chain((0..8).map(|n| Tag::custom("t", [format!("a sort of thing number {n}")])))
+                .chain((0..40).map(|n| Tag::custom("k", [format!("{}", 20_000 + n)])))
+                .chain((10..70).map(|n| Tag::custom("i", [format!("https://github.com/nostr-protocol/nips/blob/master/{n}.md")])))
+                .chain(["linux", "web", "android", "ios", "macos", "windows"].map(|on| Tag::custom(on, ["nostr:<bech32>"]))),
+        )
         .finalize(&keys)
         .unwrap();
         let address = Nip19Coordinate::new(event.coordinate().unwrap(), []).to_bech32().unwrap();
         let naming = note(&format!("Enough of nostr:{address} for today."));
         assert_eq!(naming.content.apps.len(), 1);
-        let at_hand = naming.clone().with_apps(&[App::of(&event).unwrap()]);
+        let said = App::of(&event).unwrap();
+        assert_eq!((said.topics.len(), said.kinds.len(), said.nips.len(), said.platforms.len()), (8, 40, 60, 6));
+        let at_hand = naming.clone().with_apps(std::slice::from_ref(&said));
         assert_eq!(at_hand.apps.len(), 1);
         // Found again, it is there once.
-        assert_eq!(at_hand.clone().with_apps(&[App::of(&event).unwrap()]).apps.len(), 1);
+        assert_eq!(at_hand.clone().with_apps(&[said]).apps.len(), 1);
+        // And one that says nothing of itself at all.
+        let silent = EventBuilder::new(Kind::Custom(31990), "").tag(Tag::identifier("avestruz")).finalize(&keys).unwrap();
+        let silent = naming.clone().with_apps(&[App::of(&silent).unwrap()]);
 
-        // The row is as tall either way, and its text is the same:
-        // nothing moves when what the app says is found.
-        let label = naming.content.apps[0].label.clone();
-        let plain = measured_height(&note(&format!("Enough of {label} for today.")));
-        let card = f32::from(NOTE_SPACING) + app_card_height(RowSizes::new(SIZE));
-        for note in [&naming, &at_hand] {
-            assert_eq!(measured_height(note), plain + card);
+        // The card stands between the text before it and the text
+        // after, and the row is as tall whatever the app says and
+        // whether that is at hand: nothing moves when it is found.
+        let line = super::line_height(RowSizes::new(SIZE).text());
+        let card = f32::from(NOTE_SPACING) + app_card_height(RowSizes::new(SIZE), WIDTH);
+        let row = measured_height(&note("Enough of")) + card + f32::from(NOTE_SPACING) + line;
+        for note in [&naming, &at_hand, &silent] {
+            assert!((measured_height(note) - row).abs() < 0.01, "{} is not {row}", measured_height(note));
             let estimated = estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
-            assert!((estimated - (plain + card)).abs() <= (plain + card) * 0.3, "estimated {estimated}");
+            assert!((estimated - row).abs() <= row * 0.3, "estimated {estimated}");
         }
+        // One named in a table has no room there, and is under the text.
+        let in_a_table = note(&format!("| App |\n|---|\n| nostr:{address} |"));
+        assert_eq!(in_a_table.content.apps_under(false).count(), 1);
+        let table = measured_height(&note("| App |\n|---|\n| |"));
+        assert!((measured_height(&in_a_table) - (table + card)).abs() < 0.01);
 
         // The card opens the app's website once the app has said where
         // that is, and nothing before.
@@ -3872,6 +3895,94 @@ mod tests {
         assert!(!opened(&naming));
         // Whoever speaks for it is named on its card.
         assert!(naming.people().any(|person| person == keys.public_key()));
+
+        // A press on the label of a NIP opens where that NIP is written
+        // down: of those that fit their row, and not of one that does
+        // not. And a press on the label that says how many more there
+        // are asks for all of them.
+        let nip = |number: u8| format!("https://github.com/nostr-protocol/nips/blob/master/{number}.md");
+        let opens =
+            |pressed: &[Message], url: &str| pressed.iter().any(|message| matches!(message, Message::OpenUrl(to) if to == url));
+        let asks = |pressed: &[Message]| {
+            pressed.iter().any(|message| matches!(message, Message::ToggleAppCard(of, 0) if *of == at_hand.id))
+        };
+        let first = pressed_all_over(&at_hand, &Expanded::default());
+        assert!(opens(&first, &nip(10)) && !opens(&first, &nip(69)), "{first:?}");
+        assert!(asks(&first));
+        assert!(opens(&first, "https://example.com/app"), "anywhere else it is the card that is pressed");
+
+        // Asked for all of them, the card grows down, and has every one,
+        // and at its foot what puts them away again.
+        let mut all = Expanded::default();
+        all.toggle_app(at_hand.id, 0);
+        let in_full =
+            |note: &Note| measured_height_among(note, &no_images(), &no_previews(), &Videos::default(), &all, SIZE, WIDTH);
+        assert!(in_full(&at_hand) > row + 40.0, "{} is no taller than {row}", in_full(&at_hand));
+        let pressed = pressed_all_over(&at_hand, &all);
+        assert!(opens(&pressed, &nip(10)) && opens(&pressed, &nip(69)), "{pressed:?}");
+        assert!(asks(&pressed), "what puts them away again is there");
+        // It is that card alone: another note's is as it was.
+        assert!((in_full(&silent) - row).abs() < 0.01 || silent.id == at_hand.id);
+        all.toggle_app(at_hand.id, 0);
+        assert!(!all.has_app(&at_hand.id, 0));
+    }
+
+    /// What comes of pressing the left button at points all over the row
+    /// of `note`, a few points apart, with the cards among `expanded`
+    /// showing all they have.
+    fn pressed_all_over(note: &Note, expanded: &Expanded) -> Vec<Message> {
+        let (profiles, images, previews) = (HashMap::new(), no_images(), no_previews());
+        let (engagement, seen_on) = (HashMap::new(), HashMap::new());
+        let videos = Videos::default();
+        let context = RowContext {
+            profiles: &profiles,
+            images: &images,
+            previews: &previews,
+            videos: &videos,
+            engagement: &engagement,
+            seen_on: &seen_on,
+            now: 0,
+            accent: Color::WHITE,
+            can_publish: true,
+            repost_menu: None,
+            share_menu: None,
+            who: None,
+            via: None,
+            seen: None,
+            reacting: Reacting::NONE,
+            expanded,
+            marked: None,
+            share_copied: None,
+            site_opening: None,
+            picture_copied: None,
+            bookmarking: Bookmarking::Unavailable,
+            menu_open: false,
+            sizes: RowSizes::new(SIZE),
+        };
+        let mut renderer = crate::views::components::testing::renderer();
+        let row = opening_thread(note_row(note, &context), note.id, &context);
+        let tall = 1_200;
+        let mut interface = UserInterface::build(row, Size::new(WIDTH, tall as f32), Cache::new(), &mut renderer);
+        let mut messages = Vec::new();
+        for y in (0..tall).step_by(5) {
+            for x in (0..WIDTH as usize).step_by(7) {
+                let point = Point::new(x as f32, y as f32);
+                for event in [
+                    mouse::Event::CursorMoved { position: point },
+                    mouse::Event::ButtonPressed(mouse::Button::Left),
+                    mouse::Event::ButtonReleased(mouse::Button::Left),
+                ] {
+                    let _ = interface.update(
+                        &[Event::Mouse(event)],
+                        mouse::Cursor::Available(point),
+                        &mut renderer,
+                        &mut clipboard::Null,
+                        &mut messages,
+                    );
+                }
+            }
+        }
+        messages
     }
 
     #[test]

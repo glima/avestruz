@@ -777,6 +777,21 @@ impl AppModel {
         heights.measure_anew(id);
     }
 
+    /// Show all that the `which`th app the note `note` names says of
+    /// itself on its card, in the list on show; or as much as a card
+    /// first does, if it shows all. Nothing is scrolled: the card grows
+    /// down from where it is, or shrinks up to it.
+    ///
+    /// The row is measured anew if it is the note's own. A note quoted in
+    /// another has no row of its own: that row is found to be another
+    /// height when the list is next laid out, which it is at once, since
+    /// what was pressed is in view.
+    pub fn handle_toggle_app_card(&mut self, note: EventId, which: usize) {
+        let (expanded, heights, _) = self.rows_on_show();
+        expanded.toggle_app(note, which);
+        heights.measure_anew(note);
+    }
+
     /// Show the note `id` cut again, in the row that showed all of it.
     ///
     /// A row that shrinks leaves what is in view further down the list,
