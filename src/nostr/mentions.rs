@@ -13,6 +13,16 @@
 //! stands for ([`written_out`]); and what comes back from a draft is
 //! turned the other way, as far as the names are known ([`shown`]).
 //!
+//! What is named by its address is named the same way where it goes
+//! out. An address pasted as it is copied elsewhere (`naddr1…`,
+//! `nevent1…`, `note1…`, `npub1…`, `nprofile1…`) is only letters to
+//! whoever reads the note, until `nostr:` stands before it (NIP-21):
+//! then it is the note, the article, the person. So one that stands in
+//! the text as a word of its own, and is an address, gets that put
+//! before it ([`addressed`]): what is looked at before publishing shows
+//! what it names, and so does what is published. Not in code, which is
+//! shown as it is written; and never a secret key, which is no address.
+//!
 //! Only what was taken from the list is somebody: `@name` typed by hand
 //! is the text it is, since a name is nobody's alone. A name the text
 //! already uses for one person is not used for another: the second is
@@ -28,7 +38,7 @@
 
 use std::collections::HashSet;
 
-use nostr_sdk::prelude::{FromBech32, PublicKey, ToBech32};
+use nostr_sdk::prelude::{FromBech32, Nip19, PublicKey, ToBech32};
 
 use crate::nostr::models::Profile;
 
@@ -194,9 +204,82 @@ pub fn shown(text: &str, name_of: impl Fn(&PublicKey) -> Option<String>) -> (Str
     (out, mentions)
 }
 
+/// What an address that names something starts with, as it is written
+/// (NIP-19): a person, a note, or what is known by who wrote it and what
+/// they called it.
+const ADDRESS_STARTS: [&str; 5] = ["npub1", "nprofile1", "note1", "nevent1", "naddr1"];
+
+/// The address that starts `rest`, if one does: as far as the letters
+/// and figures go, if that is the address of something and not a secret.
+fn address_at(rest: &str) -> Option<&str> {
+    if !ADDRESS_STARTS.iter().any(|start| rest.starts_with(start)) {
+        return None;
+    }
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+    let address = rest.get(..end)?;
+    matches!(Nip19::from_bech32(address), Ok(named) if !matches!(named, Nip19::Secret(_))).then_some(address)
+}
+
+/// `line`, which is outside any block of code, with `nostr:` before each
+/// address in it that stands as a word of its own and has none: not one
+/// after a letter, a figure, a colon, a slash or an at sign, which is in
+/// a web address or has it already; and not one between backticks.
+fn addressed_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (place, part) in line.split('`').enumerate() {
+        if place > 0 {
+            out.push('`');
+        }
+        // Every other part is code, when the backticks come in pairs.
+        if place % 2 == 1 {
+            out.push_str(part);
+            continue;
+        }
+        let mut rest = part;
+        while let Some(at) = rest.find('n') {
+            let (before, from) = rest.split_at(at);
+            out.push_str(before);
+            let opens = out.chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || matches!(c, ':' | '/' | '@' | '`')));
+            match address_at(from).filter(|_| opens) {
+                Some(address) => {
+                    out.push_str(SCHEME);
+                    out.push_str(address);
+                    rest = &from[address.len()..];
+                }
+                None => {
+                    out.push('n');
+                    rest = &from[1..];
+                }
+            }
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
+/// `text` as it goes out: each address in it that stands as a word of
+/// its own, and is the address of a person, a note or anything else that
+/// has one, with `nostr:` before it, which is what makes it that to
+/// whoever reads the note (NIP-21). What is in code is left as it is
+/// written, and so is everything else.
+pub fn addressed(text: &str) -> String {
+    if !ADDRESS_STARTS.iter().any(|start| text.contains(start)) {
+        return text.to_string();
+    }
+    let mut fenced = false;
+    let lines = text.split('\n').map(|line| {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            return line.to_string();
+        }
+        if fenced { line.to_string() } else { addressed_line(line) }
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Mentioned, OFFERED_MAX, as_written, by_key, offered, shown, typed_name, written_out};
+    use super::{Mentioned, OFFERED_MAX, addressed, as_written, by_key, offered, shown, typed_name, written_out};
     use crate::nostr::models::Profile;
     use nostr_sdk::prelude::{Keys, PublicKey};
 
@@ -310,5 +393,52 @@ mod tests {
         for not in ["", "  ", "two\nlines", "me@home", "nostr:npub1x"] {
             assert_eq!(as_written(not), None, "{not:?}");
         }
+    }
+
+    #[test]
+    fn an_address_that_stands_alone_is_named_as_one_where_it_goes_out() {
+        use nostr_sdk::prelude::{Coordinate, EventId, Kind, Nip19Coordinate, Nip19Event, Nip19Profile, ToBech32};
+
+        let keys = Keys::generate();
+        let person = keys.public_key();
+        let npub = person.to_bech32().unwrap();
+        let nprofile = Nip19Profile::new(person, []).to_bech32().unwrap();
+        let id = EventId::from_byte_array([7; 32]);
+        let note = id.to_bech32().unwrap();
+        let nevent = Nip19Event::new(id).to_bech32().unwrap();
+        let naddr =
+            Nip19Coordinate::new(Coordinate::new(Kind::Custom(35128), person).identifier("observer"), []).to_bech32().unwrap();
+
+        // Each kind of address, where a word may stand: alone, at the
+        // start of a line, after a bracket, before a full stop.
+        for address in [&npub, &nprofile, &note, &nevent, &naddr] {
+            assert_eq!(addressed(address), format!("nostr:{address}"));
+            assert_eq!(addressed(&format!("look\n{address}")), format!("look\nnostr:{address}"));
+            assert_eq!(addressed(&format!("see ({address}).")), format!("see (nostr:{address})."));
+        }
+        assert_eq!(addressed(&format!("{note} and {note}")), format!("nostr:{note} and nostr:{note}"));
+
+        // What has it already, what is in a web address, and what is
+        // after an at sign or in a word, is as it was.
+        for kept in [
+            format!("nostr:{naddr}"),
+            format!("https://njump.me/{naddr}"),
+            format!("@{npub}"),
+            format!("x{note}"),
+            format!("nostr:{npub} and https://example.com/{nevent}"),
+        ] {
+            assert_eq!(addressed(&kept), kept);
+        }
+        // Code is shown as it is written, in a line and in a block.
+        let in_code = format!("the address `{naddr}` and\n```\n{naddr}\n```\nthen {note}");
+        assert_eq!(addressed(&in_code), format!("the address `{naddr}` and\n```\n{naddr}\n```\nthen nostr:{note}"));
+        // What only starts as one is no address: cut short, or a word.
+        let cut = &naddr[..naddr.len() - 4];
+        for other in ["note1", "nevent1qqq", "npub1short", cut, "a note1 of mine", "nothing here", ""] {
+            assert_eq!(addressed(other), other, "{other:?}");
+        }
+        // A secret key is no address, and nothing is made of it.
+        let nsec = keys.secret_key().to_bech32().unwrap();
+        assert_eq!(addressed(&nsec), nsec);
     }
 }

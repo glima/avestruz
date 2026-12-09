@@ -559,6 +559,17 @@
 //! is, since a name is nobody's alone; and an at sign after a letter, as
 //! in an address, starts nothing ([`crate::nostr::mentions`]).
 //!
+//! What is named by its address is named for whoever reads the note,
+//! too. An address pasted as it is copied elsewhere (`naddr1…`,
+//! `nevent1…`, `note1…`, `npub1…`, `nprofile1…`) goes out with `nostr:`
+//! before it (NIP-21), which is what makes it the note, the article or
+//! the person to a client that reads it, and it is tagged as what it is.
+//! Preview shows what it names: the quoted note, the card of the
+//! article, the listing or the website, the person's name. One that is
+//! in a web address, or in code, or has `nostr:` already, is left as it
+//! is; and a secret key is no address
+//! ([`addressed`](crate::nostr::mentions::addressed)).
+//!
 //! Text pasted into a new note from a page in a browser comes with the
 //! page's address, where the browser says it (Firefox and Chromium do,
 //! each in a kind of its own on the clipboard). It is then asked what is

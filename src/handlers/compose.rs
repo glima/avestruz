@@ -174,11 +174,13 @@ fn going_out_with(mut said: Vec<Tag>, named: bool) -> Vec<Tag> {
 }
 
 /// What is in `composer` as it would go out: the text, without the space
-/// around it and with the people it names by name named by key, and under
-/// the text of a quote the address of the note it quotes.
+/// around it, with the people it names by name named by key and what it
+/// names by a bare address named as a note names it, and under the text
+/// of a quote the address of the note it quotes.
 fn outgoing(composer: &Composer) -> String {
-    // Those it names by name, it names by key (see `nostr::mentions`).
-    let text = mentions::written_out(composer.content.text().trim(), &composer.mentions);
+    // Those it names by name, it names by key; and what it names by an
+    // address alone is named as NIP-21 has it (see `nostr::mentions`).
+    let text = mentions::addressed(&mentions::written_out(composer.content.text().trim(), &composer.mentions));
     match (composer.target, &composer.about) {
         (Target::Quote(_), Some(quoted)) => compose::quote(&text, quoted),
         _ => text,
@@ -320,7 +322,13 @@ impl AppModel {
 
         let people = self.look_up_people(note.people().collect());
         let quoted = match self.nostr.clone() {
-            Some(service) if note.quotes_shown().next().is_some() => {
+            // What it quotes and names is looked for: notes, articles
+            // and websites.
+            Some(service)
+                if note.quotes_shown().next().is_some()
+                    || note.articles_shown().next().is_some()
+                    || note.sites_shown().next().is_some() =>
+            {
                 Task::perform(async move { service.quoting(note).await }, |note| {
                     cosmic::Action::App(Message::ComposePreviewed(note))
                 })
@@ -810,6 +818,15 @@ mod tests {
         let me = Keys::generate();
         let sent = compose::build(&said, None, me.public_key()).finalize(&me).unwrap();
         assert_eq!(sent.tags.public_keys().collect::<Vec<_>>(), [friend]);
+
+        // A note's address pasted as it is copied goes out as a quote
+        // of the note, which is what the row that shows it makes of it.
+        let quoted_id = EventId::from_byte_array([3; 32]);
+        let pasted = nostr_sdk::prelude::ToBech32::to_bech32(&quoted_id).unwrap();
+        let said = outgoing(&composer(Target::Note, None, &format!("look\n{pasted}")));
+        assert_eq!(said, format!("look\nnostr:{pasted}"));
+        let shown = Note::being_written(&said, &[], me.public_key(), 0);
+        assert_eq!(shown.content.quotes.iter().map(|quote| quote.id).collect::<Vec<_>>(), [quoted_id]);
     }
 
     #[test]
