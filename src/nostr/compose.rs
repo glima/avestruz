@@ -257,9 +257,19 @@ pub fn build(text: &str, parent: Option<&Event>, author: PublicKey) -> EventBuil
     EventBuilder::new(kind, text).tags(tags)
 }
 
+/// What the justfile sets `name` to, a word at a time: what `just
+/// handler` announces is there, and what it announces is checked against
+/// what the source does.
+#[cfg(test)]
+pub(crate) fn justfile_list(name: &str) -> Vec<&'static str> {
+    let set = format!("{name} := '");
+    let said = include_str!("../../justfile").lines().find_map(|line| line.strip_prefix(set.as_str()));
+    said.and_then(|said| said.strip_suffix('\'')).map(|said| said.split_whitespace().collect()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{CLIENT_HANDLER, CLIENT_NAME, Highlighted, build, client_tag, highlight, quote};
+    use super::{CLIENT_HANDLER, CLIENT_NAME, Highlighted, build, client_tag, highlight, justfile_list, quote};
     use crate::nostr::content;
     use crate::nostr::models::{Note, ReplyTo, reply_to};
     use nostr_sdk::prelude::{Coordinate, Event, EventBuilder, FinalizeEvent, FromBech32, Keys, Kind, Nip19Event, Tag, ToBech32};
@@ -410,6 +420,26 @@ mod tests {
         for field in ["picture", "website"] {
             assert!(said[field].as_str().is_some_and(|link| link.starts_with("https://")), "{field}");
         }
+
+        // The NIPs it is said to implement are those the guide says it
+        // does something with, but for the ones it only touches: what is
+        // announced and what is written down are one list.
+        let announced: Vec<&str> = justfile_list("handler-nips");
+        let untouched = ["04", "17", "42"];
+        let table = include_str!("../guide/protocol.rs");
+        let table = table.split_once("//! # The NIPs").expect("the guide has a table of NIPs").1;
+        let written: Vec<&str> = table
+            .lines()
+            .filter_map(|line| line.strip_prefix("//! | ")?.split_once(" |").map(|(nip, _)| nip))
+            .filter(|nip| nip.len() <= 3 && nip.chars().all(|c| c.is_ascii_alphanumeric()) && *nip != "NIP")
+            .filter(|nip| !untouched.contains(nip))
+            .collect();
+        fn sorted(mut nips: Vec<&str>) -> Vec<&str> {
+            nips.sort_unstable();
+            nips
+        }
+        assert!(written.len() > 20, "{written:?}");
+        assert_eq!(sorted(announced), sorted(written));
 
         // It goes last on a note and on a comment, after what they said
         // already, which is as it was.

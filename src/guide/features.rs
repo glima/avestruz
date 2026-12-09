@@ -505,7 +505,13 @@
 //! for a client that would show those, and the kinds of event it shows
 //! as something to read (profiles, notes, reposts, comments, highlights,
 //! articles, classified listings and websites kept on Nostr), for one
-//! that tells its user what an app is for;
+//! that tells its user what an app is for. It says besides what sort of
+//! app it is and where it runs, as topics; which NIPs it implements,
+//! which are those [the table of them](crate::guide::protocol) says it
+//! does something with, but for three it only touches; and where its
+//! source is announced on Nostr (NIP-34). It names no platform it can
+//! be opened on with an address: a handler names the web, Android or
+//! iOS, and Avestruz is on none of them;
 //! `just handler` publishes that event from `resources/handler.json`
 //! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
 //! carries such a tag, whoever wrote it and with whatever,

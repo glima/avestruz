@@ -506,7 +506,18 @@ announce-nostr:
 # keeps for the account (its lists).
 handler-kinds := '0 1 6 16 1111 5128 9802 15128 30023 30402 35128'
 
-# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, and the kinds it handles, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
+# What Avestruz says it is, for where apps are found by what they are: a
+# client for reading and writing notes, that plays what they link to and
+# zaps; and where it runs, which no tag of a handler says.
+handler-topics := 'social media zaps linux cosmic'
+
+# The NIPs Avestruz says it implements: those the guide says what it does
+# with (src/guide/protocol.rs), but for the ones it only reads a corner
+# of or leaves alone on purpose: 04 (old lists are read, nothing is
+# written so), 17 (only the list of relays), 42 (it does not authenticate).
+handler-nips := '01 02 05 10 11 18 19 21 22 23 25 27 30 37 44 46 50 51 57 65 70 84 85 89 92 99 5A'
+
+# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, the kinds it handles, what it is, the NIPs it implements and where its source is on Nostr, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
 handler *relays:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -534,11 +545,26 @@ handler *relays:
     said="$(python3 -c 'import json; print(json.dumps(json.load(open("resources/handler.json")), separators=(",", ":"), ensure_ascii=False))')"
     # Publishing it again replaces what is out there: it is kept by its address.
     # What nak says of each relay, as it goes, is on the terminal; the event is kept.
-    kinds=()
+    name="$(python3 -c 'import json; print(json.load(open("resources/handler.json"))["name"])')"
+    # What it is to a client that knows no handlers (NIP-31).
+    tags=(--tag "alt=NIP-89 handler: $name")
     for kind in {{ handler-kinds }}; do
-        kinds+=(--tag "k=$kind")
+        tags+=(--tag "k=$kind")
     done
-    event="$(nak event --kind 31990 -d "$identifier" "${kinds[@]}" --content "$said" --outbox {{ relays }} </dev/null | grep '^{' | tail -n 1)"
+    for topic in {{ handler-topics }}; do
+        tags+=(--tag "t=$topic")
+    done
+    # A NIP is named by where it is written, which is how others name them.
+    for nip in {{ handler-nips }}; do
+        tags+=(--tag "i=https://github.com/nostr-protocol/nips/blob/master/$nip.md")
+    done
+    # Its source, as it is announced on Nostr (NIP-34): by the same key,
+    # under the name the justfile gives it, and on the first of the
+    # servers this checkout mirrors it to, if it is set up to.
+    repository="30617:$owner:{{ nostr-identifier }}"
+    hint="$(python3 -c 'import json; print("wss://" + json.load(open("nip34.json"))["grasp-servers"][0].split("://")[-1].strip("/"))' 2>/dev/null || true)"
+    tags+=(--tag "a=$repository${hint:+;$hint}")
+    event="$(nak event --kind 31990 -d "$identifier" "${tags[@]}" --content "$said" --outbox {{ relays }} </dev/null | grep '^{' | tail -n 1)"
     id="$(printf '%s' "$event" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')"
     # A relay that was sent it need not have kept it, and one that was not
     # reached was sent nothing: each relay asked for by name is asked for

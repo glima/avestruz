@@ -5322,6 +5322,23 @@ mod tests {
     }
 
     #[test]
+    fn what_is_announced_as_handled_is_what_a_row_shows() {
+        // Profiles, which have a page; what a row shows as a note; and
+        // the two sorts of repost, which list one: what `just handler`
+        // says Avestruz handles is no more and no less.
+        let mut shown: Vec<u16> = [Kind::Metadata, Kind::Repost, Kind::GenericRepost]
+            .iter()
+            .chain(&super::NOTE_KINDS)
+            .map(|kind| kind.as_u16())
+            .collect();
+        shown.sort_unstable();
+        let mut announced: Vec<u16> =
+            compose::justfile_list("handler-kinds").iter().map(|kind| kind.parse().expect("a kind is a number")).collect();
+        announced.sort_unstable();
+        assert_eq!(announced, shown);
+    }
+
+    #[test]
     fn an_author_who_published_twice_is_known_by_the_later_profile() {
         let keys = Keys::generate();
         let profile = |name: &str, at: u64| {
