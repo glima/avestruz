@@ -499,7 +499,13 @@ announce-nostr:
         sys.exit(f"Not announced on {', '.join(without)}: what nak said above of publishing there is why.")
     print(f"Announced as {announced}, under: {{ nostr-topics }}. Its page: {tags[4][1]}")
 
-# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
+# The kinds of event Avestruz says it handles, which are those it shows
+# as something to read: profiles, notes, reposts of either sort, comments,
+# highlights and articles. Not what it only counts (reactions, zaps) or
+# keeps for the account (its lists).
+handler-kinds := '0 1 6 16 1111 9802 30023'
+
+# Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, and the kinds it handles, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
 handler *relays:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -527,7 +533,11 @@ handler *relays:
     said="$(python3 -c 'import json; print(json.dumps(json.load(open("resources/handler.json")), separators=(",", ":"), ensure_ascii=False))')"
     # Publishing it again replaces what is out there: it is kept by its address.
     # What nak says of each relay, as it goes, is on the terminal; the event is kept.
-    event="$(nak event --kind 31990 -d "$identifier" --tag k=1 --tag k=1111 --content "$said" --outbox {{ relays }} </dev/null | grep '^{' | tail -n 1)"
+    kinds=()
+    for kind in {{ handler-kinds }}; do
+        kinds+=(--tag "k=$kind")
+    done
+    event="$(nak event --kind 31990 -d "$identifier" "${kinds[@]}" --content "$said" --outbox {{ relays }} </dev/null | grep '^{' | tail -n 1)"
     id="$(printf '%s' "$event" | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')"
     # A relay that was sent it need not have kept it, and one that was not
     # reached was sent nothing: each relay asked for by name is asked for

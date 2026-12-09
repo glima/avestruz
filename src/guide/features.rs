@@ -502,8 +502,10 @@
 //! Avestruz"; reposts and reactions never do, and it is off unless turned
 //! on. After the name the tag has the address of the event in which
 //! Avestruz says what it is, its name, icon and website (kind 31990),
-//! for a client that would show those; `just handler` publishes that
-//! event from `resources/handler.json`
+//! for a client that would show those, and the kinds of event it shows
+//! as something to read (profiles, notes, reposts, comments, highlights
+//! and articles), for one that tells its user what an app is for;
+//! `just handler` publishes that event from `resources/handler.json`
 //! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
 //! carries such a tag, whoever wrote it and with whatever,
 //! shows the name in small print after its author's: "via" and the name,
