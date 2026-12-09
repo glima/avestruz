@@ -8,9 +8,11 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 [![Tip limachaves@strike.me with Lightning](https://img.shields.io/badge/tip-lightning-F7931A?logo=lightning&logoColor=white)](https://strike.me/@limachaves/)
 
-**[Website](https://glima.github.io/avestruz/)** ·
-**[Documentation](https://glima.github.io/avestruz/doc/)** ·
-**[Releases](https://github.com/glima/avestruz/releases)**
+<p align="center">
+  <b><a href="https://glima.github.io/avestruz/">Website</a></b> ·
+  <b><a href="https://glima.github.io/avestruz/doc/">Documentation</a></b> ·
+  <b><a href="https://github.com/glima/avestruz/releases">Releases</a></b>
+</p>
 
 A [Nostr](https://github.com/nostr-protocol/nostr) client that lives in the
 [COSMIC™](https://system76.com/cosmic) desktop panel: a panel button, and a
