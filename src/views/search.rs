@@ -29,6 +29,13 @@ use crate::views::feed::LOAD_OLDER_WITHIN;
 /// row.
 const PERSON_AVATAR_SIZE: f32 = 36.0;
 
+/// How tall the row of one of the people is, whatever is known of
+/// them: room for their name, their key and a line of what they say of
+/// themselves, and around those. The same for everyone, so that a long
+/// list of people is as long before their profiles arrive as after, and
+/// nothing in it moves when they do.
+const PERSON_ROW_HEIGHT: f32 = 66.0;
+
 /// How many characters of what someone says of themselves show under
 /// their name: about a line.
 const PERSON_ABOUT_CHARS: usize = 120;
@@ -107,7 +114,7 @@ impl AppModel {
                 None => line(first_line.into_owned(), 11),
             });
         }
-        let mut row = widget::Row::new().push(picture).push(who).spacing(8).align_y(Alignment::Center).padding([6, 0]);
+        let mut row = widget::Row::new().push(picture).push(who).spacing(8).align_y(Alignment::Center);
         // Followed, or not any more, from here: one at a time, and once
         // it is known who is followed.
         let own = self.account.as_ref().is_some_and(|account| account.public_key == *person);
@@ -117,13 +124,34 @@ impl AppModel {
             let follow = if followed { button::standard(label) } else { button::suggested(label) };
             row = row.push(follow.on_press_maybe(self.follow_pending.is_none().then_some(change)));
         }
+        let row = container(row).center_y(Length::Fixed(PERSON_ROW_HEIGHT)).width(Length::Fill).clip(true);
         widget::mouse_area(row).on_press(Message::OpenProfile(*person)).interaction(mouse::Interaction::Pointer).into()
     }
 
-    /// The people a search found, the best match first.
+    /// The people a search found, the best match first; or those
+    /// somebody follows, in their list's order. Only the rows in view
+    /// are built: somebody may follow thousands.
     fn view_people_found<'a>(&'a self, page: &'a SearchPage) -> Element<'a, Message> {
-        let people = page.people.iter().fold(widget::Column::new(), |people, person| people.push(self.view_person(person)));
+        let people: VirtualList<'_, PublicKey, _, Message, cosmic::Theme, cosmic::Renderer> = VirtualList::new(
+            &page.people,
+            &page.people_heights,
+            |person: &PublicKey| *person,
+            |_person, _width| PERSON_ROW_HEIGHT,
+            move |_index, person| self.view_person(person),
+        );
         list_scroller(&page.people_position, people)
+    }
+
+    /// Whose follows the people on show are, and how many, over them:
+    /// on a page that was opened from somebody's profile.
+    fn view_followed_by<'a>(&'a self, page: &'a SearchPage) -> Option<Element<'a, Message>> {
+        let person = page.followed_by?;
+        let name = display_name(&self.profiles, &person);
+        let line = text(fl!("search-followed-by", name = name.as_ref(), count = page.people.len()))
+            .size(11)
+            .wrapping(Wrapping::WordOrGlyph)
+            .width(Length::Fill);
+        Some(container(line).padding([6, 12]).into())
     }
 
     /// The notes a search found, the best match first.
@@ -156,6 +184,11 @@ impl AppModel {
     /// What is under where the search is typed: what was found, or why
     /// there is nothing to show.
     fn view_search_body<'a>(&'a self, page: &'a SearchPage) -> Element<'a, Message> {
+        // The people somebody follows: they are what there is to show,
+        // and no relay was asked to search for them.
+        if page.followed_by.is_some() {
+            return self.view_people_found(page);
+        }
         // A relay's address was typed: its notes are what there is to show.
         if page.relay.is_some() && page.what == SearchFor::People {
             return status_line(fl!("search-relay-people"));
@@ -208,11 +241,15 @@ impl AppModel {
 
     /// Render the search view.
     pub fn view_search<'a>(&'a self, page: &'a SearchPage) -> Element<'a, Message> {
+        // The people somebody follows are people alone: there is no
+        // choosing between them and notes.
+        let tabs = page.followed_by.is_none().then(|| Self::view_search_tabs(page));
         widget::Column::new()
             .push(self.view_search_header(page))
-            .push(Self::view_search_tabs(page))
+            .push_maybe(tabs)
             .push(widget::divider::horizontal::default())
             .push_maybe(Self::view_relay_shown(page))
+            .push_maybe(self.view_followed_by(page))
             .push(self.view_search_body(page))
             .into()
     }

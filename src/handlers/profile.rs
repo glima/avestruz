@@ -29,7 +29,7 @@ use crate::handlers::compose::publish_error_text;
 use crate::handlers::feed::fetch_profiles;
 use crate::messages::Message;
 use crate::nostr::app::App;
-use crate::nostr::client::{FetchError, FollowError};
+use crate::nostr::client::{FetchError, FollowError, PersonLists};
 use crate::nostr::nip05;
 use crate::state::{AppModel, AppOnShow, FollowProblem, Nip05Check, Nip05State, Page, ProfileState, ViewState};
 use crate::views::components::Held;
@@ -112,7 +112,100 @@ impl AppModel {
             }
             None => (Task::none(), Task::none()),
         };
-        Task::batch([opened, stored, fetched, stored_apps, asked_apps, self.load_feed(list), self.check_nip05(public_key)])
+        // Who they follow and which relays they list, likewise.
+        let listed =
+            |asked: bool| move |lists| cosmic::Action::App(Message::PersonListsLoaded { person: public_key, asked, lists });
+        let (stored_lists, asked_lists) = match self.nostr.clone() {
+            Some(service) => {
+                let store = service.clone();
+                (
+                    Task::perform(async move { store.stored_person_lists(public_key).await }, listed(false)),
+                    Task::perform(async move { service.fetch_person_lists(public_key).await }, listed(true)),
+                )
+            }
+            None => (Task::none(), Task::none()),
+        };
+        Task::batch([
+            opened,
+            stored,
+            fetched,
+            stored_apps,
+            asked_apps,
+            stored_lists,
+            asked_lists,
+            self.load_feed(list),
+            self.check_nip05(public_key),
+        ])
+    }
+
+    /// The row being read among the notes of the profile `state`, if its
+    /// reader is among them, past who the person is: the one to keep
+    /// where it is when what is above the notes comes to be another
+    /// height under them (see [`Held`]).
+    fn read_under(&self, state: &ProfileState) -> Option<Held<EventId>> {
+        let among_the_notes = state.notes.position.get() >= state.notes_top.get();
+        among_the_notes.then(|| self.row_read_in(state.notes.id)).flatten()
+    }
+
+    /// Who `person` follows and which relays they list were read from
+    /// the store, or asked of the relays (`asked`): their profile says
+    /// how many of each, wherever it is open. What the store has shows
+    /// only until the relays answer, and not over what they answered.
+    ///
+    /// How many there are is a line that is there from the first, so
+    /// nothing moves for it. The relays themselves, if they are on show
+    /// under it, may come to be others: the row being read among the
+    /// notes is then kept where it is.
+    pub fn handle_person_lists_loaded(
+        &mut self,
+        person: PublicKey,
+        asked: bool,
+        lists: PersonLists,
+    ) -> Task<cosmic::Action<Message>> {
+        let reading: Vec<(u64, Option<Held<EventId>>)> = self
+            .pages
+            .iter()
+            .filter_map(|page| match page {
+                Page::Profile(state) if state.public_key == person && (asked || !state.lists_asked) => Some(state),
+                _ => None,
+            })
+            .map(|state| {
+                let moved = state.relays_shown && state.lists.relays != lists.relays;
+                (state.notes.id, if moved { self.read_under(state) } else { None })
+            })
+            .collect();
+        for state in self.profiles_mut() {
+            let Some((_, held)) = reading.iter().find(|(list, _)| *list == state.notes.id) else {
+                continue;
+            };
+            state.lists.clone_from(&lists);
+            state.lists_asked |= asked;
+            if let Some(held) = held {
+                state.notes.held.set(Some(*held));
+            }
+        }
+        Task::none()
+    }
+
+    /// How many relays `person` lists was pressed, on their profile: show
+    /// which they are under it, or put that away if it is showing.
+    pub fn handle_toggle_profile_relays(&mut self, person: PublicKey) {
+        for state in self.profiles_mut().filter(|state| state.public_key == person) {
+            state.relays_shown = !state.relays_shown && state.lists.relays.as_ref().is_some_and(|relays| !relays.is_empty());
+        }
+    }
+
+    /// Who `person` follows, as their profile knows it: the account's
+    /// own follows for its own profile, which are the ones it has now;
+    /// and for anyone else what their contact list says, as far as it
+    /// was found.
+    pub(crate) fn followed_by(&self, person: PublicKey) -> Option<&Vec<PublicKey>> {
+        let own = self.account.as_ref().is_some_and(|account| account.public_key == person);
+        let listed = self.pages.iter().rev().find_map(|page| match page {
+            Page::Profile(state) if state.public_key == person => state.lists.following.as_ref(),
+            _ => None,
+        });
+        if own { self.follows.as_ref().or(listed) } else { listed }
     }
 
     /// The apps `person` recommends were read from the store, or asked
@@ -134,10 +227,7 @@ impl AppModel {
                 Page::Profile(state) if changed(state) => Some(state),
                 _ => None,
             })
-            .map(|state| {
-                let among_the_notes = state.notes.position.get() >= state.notes_top.get();
-                (state.notes.id, if among_the_notes { self.row_read_in(state.notes.id) } else { None })
-            })
+            .map(|state| (state.notes.id, self.read_under(state)))
             .collect();
         if reading.is_empty() {
             return Task::none();

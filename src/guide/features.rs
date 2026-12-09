@@ -337,6 +337,22 @@
 //! with the right button copies it, as it does a picture in a note.
 //! Whatever leads off the profile puts it away too.
 //!
+//! Under what they say of themselves is a line that says how many
+//! people they follow (their contact list, kind 3) and how many relays
+//! they list (NIP-65). The line is there from the first, with what is
+//! not known yet left open, so nothing moves when it is; what the store
+//! has shows at once, and the relays are asked when the profile opens,
+//! the account's own and those the person writes to. On the account's
+//! own profile the first is who it follows now. A press on how many
+//! they follow lists them on a page: each with their picture, their
+//! name and the start of what they say of themselves, in rows as tall
+//! as each other whatever is known of them, of which only those in view
+//! are built; a press on one opens their profile, and those the account
+//! may follow have Follow beside them. A press on how many relays shows
+//! which they are under the line, each with whether it is written to,
+//! read, or both, and a press on one of those shows what that relay
+//! has.
+//!
 //! The apps somebody recommends (NIP-89, kind 31989, one event for each
 //! kind of event they recommend any for) are listed under that, as
 //! **Recommends**: each once, the one recommended last first, as a small

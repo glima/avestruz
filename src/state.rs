@@ -58,6 +58,7 @@ use crate::nostr::account::{Account, CredentialError, Signer};
 use crate::nostr::app::App;
 use crate::nostr::blossom::{self, Sent};
 use crate::nostr::bookmarks::Bookmarks;
+use crate::nostr::client::PersonLists;
 use crate::nostr::client::{NostrService, RelayUse};
 use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::engagement::{Doer, Engagement, Left, Mark};
@@ -360,6 +361,13 @@ pub struct ProfileState {
     /// Which of those shows as its card, under the list of them, and
     /// whether the card shows all the app says: one that was pressed.
     pub app_shown: Option<AppOnShow>,
+    /// Who they follow and which relays they list, as far as is known:
+    /// what the store has, until the relays were asked (`lists_asked`).
+    pub lists: PersonLists,
+    pub lists_asked: bool,
+    /// The relays they list show under how many there are: that was
+    /// pressed.
+    pub relays_shown: bool,
 }
 
 /// The app a profile shows the card of, of those its person recommends.
@@ -383,6 +391,20 @@ impl ProfileState {
             notes_top: Cell::new(0.0),
             apps: Vec::new(),
             app_shown: None,
+            lists: PersonLists::default(),
+            lists_asked: false,
+            relays_shown: false,
+        }
+    }
+
+    /// How many `listed` is of, for where a profile says how many they
+    /// follow or how many relays they list: as many as their list has;
+    /// none, if the relays were asked and nobody has a list of theirs;
+    /// and not known, until then.
+    pub fn count_of<Listed>(&self, listed: Option<&Vec<Listed>>) -> Option<usize> {
+        match listed {
+            Some(listed) => Some(listed.len()),
+            None => self.lists_asked.then_some(0),
         }
     }
 }
@@ -538,6 +560,12 @@ pub struct SearchPage {
     pub heights: RowHeights<EventId>,
     /// Which of the long notes show in full.
     pub expanded: Expanded,
+    /// Whose follows the people on show are, if they are that and not
+    /// what a search found: the page was opened from that person's
+    /// profile.
+    pub followed_by: Option<PublicKey>,
+    /// How tall the rows of the people measured.
+    pub people_heights: RowHeights<PublicKey>,
     /// How far the people are scrolled, and how far the notes.
     pub people_position: Cell<f32>,
     pub notes_position: Cell<f32>,
@@ -565,6 +593,8 @@ impl SearchPage {
             notes: Vec::new(),
             heights: RowHeights::default(),
             expanded: Expanded::default(),
+            followed_by: None,
+            people_heights: RowHeights::default(),
             people_position: Cell::new(0.0),
             notes_position: Cell::new(0.0),
             marked: None,
@@ -1448,8 +1478,22 @@ pub struct AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::Expanded;
-    use nostr_sdk::prelude::EventId;
+    use super::{Expanded, FeedState, ProfileState};
+    use nostr_sdk::prelude::{EventId, Keys};
+
+    #[test]
+    fn how_many_somebody_lists_is_not_known_until_the_relays_were_asked() {
+        let mut profile = ProfileState::new(Keys::generate().public_key(), FeedState::new(1));
+        let (none, some): (Option<&Vec<u8>>, Vec<u8>) = (None, vec![1, 2, 3]);
+        // With a list, as many as it has, asked or not.
+        assert_eq!(profile.count_of(Some(&some)), Some(3));
+        // Without one: not known, until the relays were asked; and none
+        // once they were, and nobody has a list of theirs.
+        assert_eq!(profile.count_of(none), None);
+        profile.lists_asked = true;
+        assert_eq!(profile.count_of(none), Some(0));
+        assert_eq!(profile.count_of(Some(&some)), Some(3));
+    }
 
     #[test]
     fn a_note_shows_in_full_from_when_it_is_asked_to_until_it_is_asked_not_to() {

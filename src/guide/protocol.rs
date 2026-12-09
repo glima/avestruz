@@ -78,7 +78,7 @@
 //! | NIP | What it is | What Avestruz does with it | Where |
 //! |---|---|---|---|
 //! | 01 | Events, filters, relays | Everything | [`crate::nostr::client`] |
-//! | 02 | Contact lists | The feed is who the account follows. Following and unfollowing rewrite the list | [`crate::nostr::contacts`] |
+//! | 02 | Contact lists | The feed is who the account follows. Following and unfollowing rewrite the list. A profile says how many its person follows, and lists them | [`crate::nostr::contacts`] |
 //! | 04 | Encryption, the old way | Read, in lists older clients wrote. Never written | [`crate::nostr::account`] |
 //! | 05 | Names at a domain | Checked with the domain when a profile is open, and resolved when one is typed in a search | [`crate::nostr::nip05`] |
 //! | 10 | Replies to text notes | Threads are put in order by it, and replies are tagged by it | [`crate::nostr::thread`], [`crate::nostr::compose`] |
@@ -99,7 +99,7 @@
 //! | 50 | Search | The search page | [`crate::nostr::search`] |
 //! | 51 | Lists | The bookmark list and the lists of relays | [`crate::nostr::bookmarks`], [`crate::nostr::relay_lists`] |
 //! | 57 | Zaps | Zap requests are made, receipts are counted and waited for. A receipt for a zap to the account is checked against the key its Lightning address names, before it is told of | [`crate::nostr::zap`], [`crate::nostr::notifications`] |
-//! | 65 | Relay lists | Where the account writes, where everyone else is read from, and where what names the account is looked for: the relays it reads | [`crate::nostr::outbox`] |
+//! | 65 | Relay lists | Where the account writes, where everyone else is read from, and where what names the account is looked for: the relays it reads. A profile says how many relays its person lists, and which | [`crate::nostr::outbox`] |
 //! | 70 | Protected events | A note whose author asked that it go nowhere they didn't send it is reposted without being carried whole | [`crate::nostr::engagement`] |
 //! | 99 | Classified listings | Read: listed, named in notes as cards, and opened in full with what answers them, as articles are; with the price, the place, whether it is sold, and all its pictures. Drafts (kind 30403) are not read. Not written | [`crate::nostr::article`] |
 //! | 5A | Static websites | Read: sites and snapshots are cards, which open the site in the browser on a host that serves it under the name the NIP gives it. No file of a site is fetched here. Not written | [`crate::nostr::site`], [`crate::handlers::site`] |

@@ -786,6 +786,12 @@ impl AppModel {
             }
             Message::CollapseNote(id) => self.handle_collapse_note(id),
             Message::RecommendedApps { person, asked, apps } => self.handle_recommended_apps(person, asked, apps),
+            Message::PersonListsLoaded { person, asked, lists } => self.handle_person_lists_loaded(person, asked, lists),
+            Message::OpenFollowing(person) => self.handle_open_following(person),
+            Message::ToggleProfileRelays(person) => {
+                self.handle_toggle_profile_relays(person);
+                Task::none()
+            }
             Message::ShowRecommendedApp(person, which) => {
                 self.handle_show_recommended_app(person, which);
                 Task::none()

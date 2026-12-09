@@ -178,7 +178,9 @@ impl AppModel {
         page.relay_info = None;
         page.relay_older = RelayOlder::default();
         page.naming = None;
+        page.followed_by = None;
         page.people.clear();
+        page.people_heights = RowHeights::default();
         page.notes.clear();
         page.heights = RowHeights::default();
         page.people_position.set(0.0);
@@ -213,6 +215,29 @@ impl AppModel {
             cosmic::Action::App(Message::RelayInfoLoaded { page: id, serial, info })
         });
         Task::batch([notes, info, scroll_list_to(0.0)])
+    }
+
+    /// How many `person` follows was pressed, on their profile: show who
+    /// they are on a page of their own, a search page that has them for
+    /// the people it found, in their list's order. Each is looked up, for
+    /// their name and picture; and what is typed there next is searched
+    /// for as on any search page.
+    pub fn handle_open_following(&mut self, person: PublicKey) -> Task<cosmic::Action<Message>> {
+        if self.account.is_none() || self.search_on_top().is_some_and(|page| page.followed_by == Some(person)) {
+            return Task::none();
+        }
+        let Some(people) = self.followed_by(person).filter(|people| !people.is_empty()).cloned() else {
+            return Task::none();
+        };
+        self.feeds_made += 1;
+        let mut page = SearchPage::new(self.feeds_made);
+        page.followed_by = Some(person);
+        page.what = SearchFor::People;
+        page.people_progress = SearchProgress::Found;
+        page.people.clone_from(&people);
+        let opened = self.open_page(Page::Search(Box::new(page)));
+        let lists = self.load_relay_lists(&[Section::Search]);
+        Task::batch([opened, lists, self.look_up_people(people)])
     }
 
     /// The count of the relays the note `note` was seen on was pressed:

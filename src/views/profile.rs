@@ -24,9 +24,11 @@ use crate::messages::Message;
 use crate::nostr::feed::FeedMode;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::nip05;
+use crate::nostr::outbox::ListedRelay;
 use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
 use crate::views::components::app_card::{AppShown, Showing, app_card, app_chip};
 use crate::views::components::emoji_text::{self, Set};
+use crate::views::components::note_row::relay_name;
 use crate::views::components::{
     MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, avatar, link_line, list_scroller_holding, said_copied, zap_icon,
 };
@@ -101,6 +103,9 @@ const PROFILE_NAME_SIZE: u16 = 18;
 const PROFILE_TEXT_SIZE: u16 = 13;
 const PROFILE_SMALL_SIZE: u16 = 11;
 
+/// How much dimmer than the text what a number on a profile counts is.
+const PROFILE_DIM: f32 = 0.7;
+
 /// The room between two of the apps somebody recommends, across and
 /// down.
 const PROFILE_APP_GAP: f32 = 6.0;
@@ -131,6 +136,54 @@ fn banner<'a>(images: &'a ImageStore, url: &str) -> Option<Element<'a, Message>>
 /// A line of small print, wrapped.
 fn small_print<'a>(message: String) -> Element<'a, Message> {
     text(message).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::WordOrGlyph).width(Length::Fill).into()
+}
+
+/// How many the person of `state` follows (`following`, if that is
+/// known) and how many relays they list, on a line that is there from
+/// the first, with what is not known yet left open: nothing moves when
+/// it is. A press on how many they follow lists them on a page; one on
+/// how many relays shows which under the line, each with what it is
+/// for, and a press on one of those shows what that relay has.
+fn profile_counts<'a>(state: &'a ProfileState, following: Option<usize>) -> Element<'a, Message> {
+    let person = state.public_key;
+    let dim = cosmic::theme::Text::Color(Color { a: PROFILE_DIM, ..cosmic::theme::active().cosmic().on_bg_color().into() });
+    let counted = move |count: Option<usize>, label: String, on_press: Message| -> Element<'a, Message> {
+        let number = count.map_or_else(|| "\u{2026}".to_string(), |count| count.to_string());
+        let said = widget::Row::new()
+            .push(text(number).size(PROFILE_TEXT_SIZE).font(cosmic::font::bold()).wrapping(Wrapping::None))
+            .push(text(label).size(PROFILE_TEXT_SIZE).class(dim).wrapping(Wrapping::None))
+            .spacing(4);
+        // Nothing to show of none, or of what is not known yet.
+        match count {
+            Some(count) if count > 0 => {
+                widget::mouse_area(said).on_press(on_press).interaction(mouse::Interaction::Pointer).into()
+            }
+            _ => said.into(),
+        }
+    };
+    let relays = state.count_of(state.lists.relays.as_ref());
+    let counts = widget::Row::new()
+        .push(counted(following, fl!("profile-following"), Message::OpenFollowing(person)))
+        .push(counted(relays, fl!("profile-relays", count = relays.unwrap_or(0)), Message::ToggleProfileRelays(person)))
+        .spacing(16);
+    let mut said = widget::Column::new().push(counts).spacing(4);
+    if let Some(listed) = state.lists.relays.as_ref().filter(|_| state.relays_shown) {
+        let accent: Color = cosmic::theme::active().cosmic().accent_text_color().into();
+        for ListedRelay { relay, write, read } in listed {
+            let name = text(relay_name(relay)).size(PROFILE_TEXT_SIZE).class(cosmic::theme::Text::Color(accent));
+            let name = widget::mouse_area(name.wrapping(Wrapping::None))
+                .on_press(Message::OpenRelay(relay.clone()))
+                .interaction(mouse::Interaction::Pointer);
+            let is_for = match (write, read) {
+                (true, false) => fl!("profile-relay-write"),
+                (false, true) => fl!("profile-relay-read"),
+                _ => fl!("profile-relay-both"),
+            };
+            let is_for = text(is_for).size(PROFILE_SMALL_SIZE).class(dim).wrapping(Wrapping::None);
+            said = said.push(widget::Row::new().push(name).push(is_for).spacing(8).align_y(Alignment::Center));
+        }
+    }
+    said.into()
 }
 
 impl AppModel {
@@ -285,7 +338,10 @@ impl AppModel {
                 .align_y(Alignment::Center);
             person = person.push(address);
         }
-        person.push_maybe(self.view_profile_apps(state)).into()
+        // How many they follow: the account's own follows on its own
+        // profile, which are the ones it has now.
+        let following = state.count_of(self.followed_by(state.public_key));
+        person.push(profile_counts(state, following)).push_maybe(self.view_profile_apps(state)).into()
     }
 
     /// The apps the person of `state` recommends (NIP-89), if they
@@ -438,5 +494,92 @@ mod tests {
         assert!(across.abs_diff(400 - margin) <= 2 && down.abs_diff(400 - margin) <= 2, "{across} by {down}");
         let ((across, down), _) = drawn((300, 1200), room);
         assert!(down.abs_diff(500 - margin) <= 2 && across.abs_diff((500 - margin) / 4) <= 2, "{across} by {down}");
+    }
+
+    /// What is said of how many somebody follows and lists.
+    mod counts {
+        use super::super::profile_counts;
+        use crate::messages::Message;
+        use crate::nostr::client::PersonLists;
+        use crate::nostr::outbox::ListedRelay;
+        use crate::state::{FeedState, ProfileState};
+        use cosmic::iced::core::widget::Tree;
+        use cosmic::iced::core::{Event, Point, Size, clipboard, layout, mouse};
+        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+        use nostr_sdk::prelude::{Keys, RelayUrl};
+
+        /// How tall the line of counts of `state` lays out, 400 wide.
+        fn height(state: &ProfileState, following: Option<usize>) -> f32 {
+            let renderer = crate::views::components::testing::renderer();
+            let mut line = profile_counts(state, following);
+            let mut tree = Tree::new(line.as_widget());
+            let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, f32::INFINITY));
+            line.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
+        }
+
+        /// What comes of pressing the left button at points all over the
+        /// line of counts of `state`.
+        fn pressed(state: &ProfileState, following: Option<usize>) -> Vec<Message> {
+            let mut renderer = crate::views::components::testing::renderer();
+            let mut interface =
+                UserInterface::build(profile_counts(state, following), Size::new(400.0, 120.0), Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            for y in (0..120).step_by(4) {
+                for x in (0..400).step_by(4) {
+                    let point = Point::new(x as f32, y as f32);
+                    for event in [
+                        mouse::Event::CursorMoved { position: point },
+                        mouse::Event::ButtonPressed(mouse::Button::Left),
+                        mouse::Event::ButtonReleased(mouse::Button::Left),
+                    ] {
+                        let _ = interface.update(
+                            &[Event::Mouse(event)],
+                            mouse::Cursor::Available(point),
+                            &mut renderer,
+                            &mut clipboard::Null,
+                            &mut messages,
+                        );
+                    }
+                }
+            }
+            messages
+        }
+
+        #[test]
+        fn how_many_somebody_follows_and_lists_is_a_line_as_tall_known_as_not_and_leads_to_them() {
+            let person = Keys::generate().public_key();
+            let relay = |name: &str| RelayUrl::parse(name).unwrap();
+            let mut state = ProfileState::new(person, FeedState::new(1));
+            // Nothing is known yet: the line is there, and leads nowhere.
+            let unknown = height(&state, None);
+            assert!(unknown > 0.0);
+            assert!(pressed(&state, None).is_empty());
+
+            // Known, it is as tall, and each count leads to what it counts.
+            state.lists = PersonLists {
+                following: Some(vec![Keys::generate().public_key()]),
+                relays: Some(vec![
+                    ListedRelay { relay: relay("wss://one.example.com"), write: true, read: true },
+                    ListedRelay { relay: relay("wss://two.example.com"), write: false, read: true },
+                ]),
+            };
+            state.lists_asked = true;
+            assert_eq!(height(&state, Some(706)), unknown);
+            let came = pressed(&state, Some(706));
+            assert!(came.iter().any(|message| matches!(message, Message::OpenFollowing(of) if *of == person)), "{came:?}");
+            assert!(came.iter().any(|message| matches!(message, Message::ToggleProfileRelays(of) if *of == person)), "{came:?}");
+            assert!(!came.iter().any(|message| matches!(message, Message::OpenRelay(_))), "the relays are not on show");
+            // Somebody who follows nobody: there is nobody to list.
+            assert!(!pressed(&state, Some(0)).iter().any(|message| matches!(message, Message::OpenFollowing(_))));
+
+            // The relays on show stand under the line, and each leads to
+            // what that relay has.
+            state.relays_shown = true;
+            assert!(height(&state, Some(706)) > unknown);
+            let came = pressed(&state, Some(706));
+            for name in ["wss://one.example.com", "wss://two.example.com"] {
+                assert!(came.iter().any(|message| matches!(message, Message::OpenRelay(to) if *to == relay(name))), "{name}");
+            }
+        }
     }
 }

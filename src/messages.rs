@@ -50,7 +50,9 @@ use crate::nostr::app::App;
 use crate::nostr::article::ArticleLink;
 use crate::nostr::blossom::{Attachment, UploadError};
 use crate::nostr::bookmarks::Bookmarks;
-use crate::nostr::client::{FetchError, FollowError, ListError, NostrService, Notified, PublishError, RelayUse, Source};
+use crate::nostr::client::{
+    FetchError, FollowError, ListError, NostrService, Notified, PersonLists, PublishError, RelayUse, Source,
+};
 use crate::nostr::compose::Target;
 use crate::nostr::engagement::{Doer, Left, Mark, Reaction, Standing};
 use crate::nostr::feed::{FeedPage, FetchedPage};
@@ -469,6 +471,12 @@ pub enum Message {
     CloseVia,
     /// The apps this person recommends, each as it says what it is, from the store (`asked` is false) or after asking the relays
     RecommendedApps { person: PublicKey, asked: bool, apps: Vec<App> },
+    /// Who this person follows and which relays they list, from the store (`asked` is false) or after asking the relays
+    PersonListsLoaded { person: PublicKey, asked: bool, lists: PersonLists },
+    /// How many this person follows was pressed, on their profile: list them on a page
+    OpenFollowing(PublicKey),
+    /// How many relays this person lists was pressed, on their profile: show which under it, or put that away
+    ToggleProfileRelays(PublicKey),
     /// One of the apps this person recommends was pressed, on their profile: show its card under them, or put it away
     ShowRecommendedApp(PublicKey, usize),
     /// Show all that the app on show on this person's profile says of itself, or as much as a card first does

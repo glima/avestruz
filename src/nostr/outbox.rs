@@ -79,6 +79,38 @@ pub fn relays(list: &Event, listed: Listed) -> Vec<RelayUrl> {
         .collect()
 }
 
+/// A relay somebody's relay list names, and what they say it is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedRelay {
+    pub relay: RelayUrl,
+    /// They write to it: their own events are there.
+    pub write: bool,
+    /// They read it: what is meant for them is sent there.
+    pub read: bool,
+}
+
+/// Every relay the relay list `list` names, each once, in the list's
+/// order, with what it is for. A relay named without saying which is
+/// for both; one named once for each is for both too.
+pub fn listed_relays(list: &Event) -> Vec<ListedRelay> {
+    let mut listed: Vec<ListedRelay> = Vec::new();
+    for (relay, marked) in nip65::extract_relay_list(list) {
+        let (write, read) = match marked {
+            None => (true, true),
+            Some(RelayMetadata::Write) => (true, false),
+            Some(RelayMetadata::Read) => (false, true),
+        };
+        match listed.iter_mut().find(|known| known.relay == relay) {
+            Some(known) => {
+                known.write |= write;
+                known.read |= read;
+            }
+            None => listed.push(ListedRelay { relay, write, read }),
+        }
+    }
+    listed
+}
+
 /// Whether `relay`, which somebody else names (in their relay list, or in
 /// the address of a note), is one to connect to: on the open internet, and
 /// encrypted.
@@ -173,7 +205,7 @@ pub fn to_let_go(mut pooled: Vec<(Duration, RelayUrl)>, cap: usize, keep: Durati
 
 #[cfg(test)]
 mod tests {
-    use super::{Listed, plan, public, relays, to_let_go};
+    use super::{Listed, listed_relays, plan, public, relays, to_let_go};
     use nostr_sdk::prelude::{Event, EventBuilder, FinalizeEvent, Keys, Kind, PublicKey, RelayUrl, Tag};
     use std::collections::{HashMap, HashSet};
     use std::time::Duration;
@@ -197,6 +229,34 @@ mod tests {
 
     fn names(relays: &[RelayUrl]) -> Vec<&str> {
         relays.iter().map(RelayUrl::as_str_without_trailing_slash).collect()
+    }
+
+    #[test]
+    fn every_relay_of_a_list_is_named_once_with_what_it_is_for() {
+        let named = list(&[
+            &["r", "wss://both.example.com"],
+            &["r", "wss://out.example.com/", "write"],
+            &["r", "wss://in.example.com", "read"],
+            // Named once for each: it is for both. And what is no relay,
+            // and no relay tag.
+            &["r", "wss://twice.example.com", "read"],
+            &["r", "wss://twice.example.com/", "write"],
+            &["r", "https://example.com"],
+            &["p", "wss://other.example.com"],
+        ]);
+        let relays = listed_relays(&named);
+        let listed: Vec<(&str, bool, bool)> =
+            relays.iter().map(|listed| (listed.relay.as_str_without_trailing_slash(), listed.write, listed.read)).collect();
+        assert_eq!(
+            listed,
+            [
+                ("wss://both.example.com", true, true),
+                ("wss://out.example.com", true, false),
+                ("wss://in.example.com", false, true),
+                ("wss://twice.example.com", true, true),
+            ]
+        );
+        assert!(listed_relays(&list(&[])).is_empty());
     }
 
     #[test]

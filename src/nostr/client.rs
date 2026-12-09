@@ -92,7 +92,7 @@ use crate::nostr::feed::{self, FetchedPage, Listing};
 use crate::nostr::kept_drafts::{self, DRAFT_KIND};
 use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo, Repost, reply_to};
 use crate::nostr::notifications::{self, NOTIFICATIONS_PAGE, Notification};
-use crate::nostr::outbox::{self, Listed, Whereabouts};
+use crate::nostr::outbox::{self, Listed, ListedRelay, Whereabouts};
 use crate::nostr::private_relay::PrivateRelay;
 use crate::nostr::relay_lists::{self, Kept, ListedRelays, RelayLists, Section};
 use crate::nostr::search::{self, Found, SearchFor};
@@ -2561,6 +2561,51 @@ impl NostrService {
         ranks
     }
 
+    /// Who `person` follows and which relays they list, by the lists in
+    /// the store: what a profile says of them at once.
+    pub async fn stored_person_lists(&self, person: PublicKey) -> PersonLists {
+        PersonLists::of(
+            self.stored_list(Kind::ContactList, person).await.as_ref(),
+            self.stored_list(Kind::RelayList, person).await.as_ref(),
+        )
+    }
+
+    /// Who `person` follows and which relays they list, after asking for
+    /// their contact list (kind 3) and their relay list (NIP-65): the
+    /// account's own relays, and those `person` writes to, where theirs
+    /// are whatever the account's have. The newest of each, the store's
+    /// included; one that nobody has is `None`.
+    pub async fn fetch_person_lists(&self, person: PublicKey) -> PersonLists {
+        const KINDS: [Kind; 2] = [Kind::ContactList, Kind::RelayList];
+        let asking = Filter::new().kinds(KINDS).author(person);
+        let own = async { self.fetch_within(vec![asking.clone()], QUOTES_WAIT).await.map(Iterator::collect).unwrap_or_default() };
+        let theirs = self.ask_their_relays(std::slice::from_ref(&person), Listed::Write, true, |_| vec![asking.clone()]);
+        let sent: Vec<Event> = match tokio::time::timeout(HANDLER_WAIT, join(own, theirs)).await {
+            Ok((own, theirs)) => [own, theirs].concat(),
+            Err(_) => {
+                tracing::debug!("the relays somebody's lists may be on took too long to ask");
+                Vec::new()
+            }
+        };
+        // A relay sends what it is asked for or it doesn't: only their
+        // own lists count. The store's too: what was sent is in it, and
+        // it may have a newer one.
+        let mut lists: HashMap<Kind, Event> = HashMap::new();
+        let mut candidates = sent;
+        for kind in KINDS {
+            candidates.extend(self.stored_list(kind, person).await);
+        }
+        for list in candidates.into_iter().filter(|list| list.pubkey == person && KINDS.contains(&list.kind)) {
+            match lists.get(&list.kind) {
+                Some(known) if known.created_at >= list.created_at => {}
+                _ => {
+                    lists.insert(list.kind, list);
+                }
+            }
+        }
+        PersonLists::of(lists.get(&Kind::ContactList), lists.get(&Kind::RelayList))
+    }
+
     /// Who `account` follows, by the contact list already in the store.
     /// `None` if the store has no list of theirs.
     pub async fn cached_contacts(&self, account: PublicKey) -> Option<Vec<PublicKey>> {
@@ -3168,6 +3213,24 @@ impl NostrService {
             return Vec::new();
         }
         self.cached_profiles(missing).await
+    }
+}
+
+/// What somebody's lists say of them, for their profile: who they
+/// follow, and which relays they list. Each is `None` where they have no
+/// such list, as far as was found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonLists {
+    /// Who their contact list (kind 3) follows, each once, in its order.
+    pub following: Option<Vec<PublicKey>>,
+    /// The relays their relay list (NIP-65) names, with what each is for.
+    pub relays: Option<Vec<ListedRelay>>,
+}
+
+impl PersonLists {
+    /// What the contact list `contacts` and the relay list `relays` say.
+    fn of(contacts: Option<&Event>, relays: Option<&Event>) -> Self {
+        Self { following: contacts.map(contacts::followed), relays: relays.map(outbox::listed_relays) }
     }
 }
 
@@ -4557,6 +4620,48 @@ mod tests {
             let listed: Vec<_> = theirs.iter().map(|note| note.site.as_ref().map(|site| site.which.clone())).collect();
             assert_eq!(listed, [Some(Which::Named("paper".into())), Some(Which::Root), Some(Which::Snapshot(before.id))]);
             assert!(theirs.iter().all(|note| note.content.segments.is_empty()), "a site says nothing itself");
+        });
+    }
+
+    #[test]
+    fn who_somebody_follows_and_the_relays_they_list_are_found_where_they_write() {
+        with_relays("person-lists", 2, 20, async |service, relays, urls| {
+            let (person, friend, other) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let contacts = |at: u64, followed: &[&Keys]| {
+                EventBuilder::new(Kind::ContactList, "")
+                    .tags(followed.iter().map(|keys| Tag::public_key(keys.public_key())))
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(&person)
+                    .unwrap()
+            };
+            // Their relay list is on the account's own relay, and says
+            // they write to another, where their contact list is, the
+            // newest of two; somebody else's is not theirs.
+            relays[0].add_event(relay_list(&person, &[&urls[1]], &[&urls[0]])).await.unwrap();
+            relays[1].add_event(contacts(100, &[&friend])).await.unwrap();
+            relays[1].add_event(contacts(200, &[&friend, &other, &friend])).await.unwrap();
+            relays[1]
+                .add_event(
+                    EventBuilder::new(Kind::ContactList, "").tag(Tag::public_key(person.public_key())).finalize(&other).unwrap(),
+                )
+                .await
+                .unwrap();
+
+            // Nothing of it is in the store yet.
+            let stored = service.stored_person_lists(person.public_key()).await;
+            assert_eq!((stored.following, stored.relays), (None, None));
+            // Asked for, both are found: who they follow, each once, and
+            // their relays with what each is for.
+            let lists = service.fetch_person_lists(person.public_key()).await;
+            assert_eq!(lists.following, Some(vec![friend.public_key(), other.public_key()]));
+            let listed: Vec<(&RelayUrl, bool, bool)> =
+                lists.relays.iter().flatten().map(|listed| (&listed.relay, listed.write, listed.read)).collect();
+            assert_eq!(listed, [(&urls[1], true, false), (&urls[0], false, true)]);
+            // And the store has them from then on.
+            assert_eq!(service.stored_person_lists(person.public_key()).await, lists);
+            // Somebody with no list anywhere has none.
+            let none = service.fetch_person_lists(friend.public_key()).await;
+            assert_eq!((none.following, none.relays), (None, None));
         });
     }
 
