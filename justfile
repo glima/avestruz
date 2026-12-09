@@ -278,10 +278,15 @@ site out=(cargo-target-dir / 'site'): doc
         --target=es2022 --legal-comments=eof --log-level=warning --outfile="{{ out }}/scene/world.js"
     cp -r site/assets/models site/assets/tex site/assets/still.jpg "{{ out }}/assets/"
     cp resources/icon.svg "{{ out }}/assets/"
-    # The icon as a picture any client can show, which is what Avestruz
-    # says of itself has for a picture (see `just handler`). Made from the icon:
-    # rsvg-convert -w 512 -h 512 resources/icon.svg -o site/assets/icon.png
-    cp site/assets/icon.png "{{ out }}/assets/"
+    # The pictures what Avestruz says of itself has (see `just handler`),
+    # as any client can show them. The icon, on a ground of its own and
+    # with room around it, for where it is cut to a circle or shown on a
+    # dark page:
+    # rsvg-convert -w 512 -h 512 resources/icon-badge.svg -o site/assets/icon.png
+    # And the top of the screenshot, three times as wide as it is tall,
+    # for a banner:
+    # magick resources/screenshot_applet.png -crop 1068x356+10+10 +repage -background '#25282e' -flatten -strip site/assets/banner.png
+    cp site/assets/icon.png site/assets/banner.png "{{ out }}/assets/"
     # The documentation, as rustdoc wrote it. It has no page of its own at
     # the top, so doc/ goes to the crate's.
     cp -r "{{ cargo-target-dir / 'doc' }}" "{{ out }}/doc"

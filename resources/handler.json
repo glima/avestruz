@@ -3,5 +3,6 @@
   "display_name": "Avestruz",
   "about": "A Nostr client in the COSMIC panel",
   "picture": "https://glima.github.io/avestruz/assets/icon.png",
+  "banner": "https://glima.github.io/avestruz/assets/banner.png",
   "website": "https://glima.github.io/avestruz/"
 }
