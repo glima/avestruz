@@ -79,6 +79,7 @@ use nostr_sdk::prelude::{
 
 use crate::drafts::Draft;
 use crate::nostr::account::{SignError, Signer};
+use crate::nostr::app::{App, AppLink};
 use crate::nostr::article::{ARTICLE_KIND, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::blossom;
 use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
@@ -89,7 +90,7 @@ use crate::nostr::coverage::Coverage;
 use crate::nostr::engagement::{self, Doer, Left, Standing};
 use crate::nostr::feed::{self, FetchedPage, Listing};
 use crate::nostr::kept_drafts::{self, DRAFT_KIND};
-use crate::nostr::models::{HandlerAddress, Note, Profile, ReplyTo, Repost, reply_to};
+use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo, Repost, reply_to};
 use crate::nostr::notifications::{self, NOTIFICATIONS_PAGE, Notification};
 use crate::nostr::outbox::{self, Listed, Whereabouts};
 use crate::nostr::private_relay::PrivateRelay;
@@ -509,6 +510,13 @@ impl Addressed {
 impl From<&ArticleLink> for Addressed {
     fn from(link: &ArticleLink) -> Self {
         Self { kind: link.kind, author: link.author, identifier: Some(link.identifier.clone()), relay: link.relay.clone() }
+    }
+}
+
+impl From<&AppLink> for Addressed {
+    fn from(link: &AppLink) -> Self {
+        let HandlerAddress { author, identifier, relay } = link.address.clone();
+        Self { kind: HANDLER_KIND, author, identifier: Some(identifier), relay }
     }
 }
 
@@ -1873,6 +1881,14 @@ impl NostrService {
         self.addressed_at(&addresses, source, wait).await.iter().filter_map(Site::of).collect()
     }
 
+    /// The apps `links` are the addresses of, as the newest event of each
+    /// says (NIP-89), as far as `source` has them (see
+    /// [`Self::addressed_at`]).
+    async fn apps_at(&self, links: &[AppLink], source: Source, wait: Duration) -> Vec<App> {
+        let addresses: Vec<Addressed> = links.iter().map(Addressed::from).collect();
+        self.addressed_at(&addresses, source, wait).await.iter().filter_map(App::of).collect()
+    }
+
     /// The article `link` is the address of, as the event it is now: the
     /// newest version there is of it, on the relays or else in the store.
     /// What opens an article that was not at hand where it was named.
@@ -1883,8 +1899,9 @@ impl NostrService {
     /// `notes`, each with the notes its row shows it quoting, and those
     /// with the notes they quote in turn, [`QUOTE_DEPTH`] notes deep and no
     /// deeper, as far as `source` has them (see [`Self::notes_by_id`]);
-    /// and each, quoted ones too, with the articles and the websites its
-    /// row shows it naming (see [`Self::articles_at`], [`Self::sites_at`]).
+    /// and each, quoted ones too, with the articles, the websites and
+    /// the apps its row shows it naming (see [`Self::articles_at`],
+    /// [`Self::sites_at`], [`Self::apps_at`]).
     async fn with_quotes(&self, notes: Vec<Note>, source: Source) -> Vec<Note> {
         // With where each is, as far as the address that names it says.
         let quoted_by = |notes: &mut dyn Iterator<Item = &Note>| -> HashMap<EventId, Whereabouts> {
@@ -1918,16 +1935,26 @@ impl NostrService {
             }
         }
         let sites = self.sites_at(&sites, source, QUOTES_WAIT).await;
+        // And the apps.
+        let mut apps: Vec<AppLink> = Vec::new();
+        for note in notes.iter().chain(levels.iter().flat_map(HashMap::values)) {
+            for link in note.apps_shown() {
+                if !apps.contains(link) {
+                    apps.push(link.clone());
+                }
+            }
+        }
+        let apps = self.apps_at(&apps, source, QUOTES_WAIT).await;
+        let named = |note: Note, quoted: &HashMap<EventId, Note>| {
+            note.with_quoted(quoted).with_articles(&articles).with_sites(&sites).with_apps(&apps)
+        };
         // And put together from the deepest up: each note with the notes
         // it quotes, which have theirs already.
         let mut quoted: HashMap<EventId, Note> = HashMap::new();
         for level in levels.into_iter().rev() {
-            quoted = level
-                .into_iter()
-                .map(|(id, note)| (id, note.with_quoted(&quoted).with_articles(&articles).with_sites(&sites)))
-                .collect();
+            quoted = level.into_iter().map(|(id, note)| (id, named(note, &quoted))).collect();
         }
-        notes.into_iter().map(|note| note.with_quoted(&quoted).with_articles(&articles).with_sites(&sites)).collect()
+        notes.into_iter().map(|note| named(note, &quoted)).collect()
     }
 
     /// The notes `listed` names, in its order, each as a row shows it,
@@ -4466,6 +4493,54 @@ mod tests {
             let listed: Vec<_> = theirs.iter().map(|note| note.site.as_ref().map(|site| site.which.clone())).collect();
             assert_eq!(listed, [Some(Which::Named("paper".into())), Some(Which::Root), Some(Which::Snapshot(before.id))]);
             assert!(theirs.iter().all(|note| note.content.segments.is_empty()), "a site says nothing itself");
+        });
+    }
+
+    #[test]
+    fn an_app_a_note_names_is_shown_under_it_wherever_it_says_what_it_is() {
+        with_relays("apps", 3, 20, async |service, relays, urls| {
+            use nostr_sdk::prelude::Coordinate;
+
+            let (me, maker, far) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let app_by = |keys: &Keys, called: &str, name: &str, at: u64| {
+                EventBuilder::new(HANDLER_KIND, format!(r#"{{"name":"{name}","website":"https://example.com"}}"#))
+                    .tags([Tag::identifier(called), Tag::custom("t", ["social"]), Tag::custom("k", ["1"])])
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(keys)
+                    .unwrap()
+            };
+            let named = |event: &Event, relays: &[&RelayUrl]| {
+                let address = Coordinate::new(event.kind, event.pubkey).identifier(event.tags.identifier().unwrap_or_default());
+                format!(
+                    "nostr:{}",
+                    Nip19Coordinate::new(address, relays.iter().map(|relay| (*relay).clone())).to_bech32().unwrap()
+                )
+            };
+            // One is where its maker writes, in two versions; one is only
+            // where the address that names it says; and one is nowhere.
+            let (old, new) = (app_by(&maker, "reader", "Reader, as it was", 80), app_by(&maker, "reader", "Reader", 90));
+            let hinted = app_by(&far, "player", "Player", 70);
+            let lost = app_by(&far, "gone", "Gone", 60);
+            let text = format!(
+                "Enough of {} for today, and of {} and {}.",
+                named(&new, &[]),
+                named(&hinted, &[&urls[2]]),
+                named(&lost, &[])
+            );
+            let naming = note_by(&me, &text, 200, vec![]);
+            relays[0].add_event(relay_list(&maker, &[&urls[1]], &[])).await.unwrap();
+            relays[0].add_event(naming.clone()).await.unwrap();
+            for event in [old, new] {
+                relays[1].add_event(event).await.unwrap();
+            }
+            relays[2].add_event(hinted).await.unwrap();
+
+            let page = service.fetch_feed(Listing::Notes, &[me.public_key()], None, 50).await.unwrap().notes;
+            let links = page[0].content.apps.clone();
+            assert_eq!(links.len(), 3);
+            let names: Vec<_> = links.iter().map(|link| page[0].app_named(link).and_then(|app| app.said.name.clone())).collect();
+            assert_eq!(names, [Some("Reader".into()), Some("Player".into()), None]);
+            assert!(page[0].people().any(|person| person == far.public_key()), "who speaks for it is named on its card");
         });
     }
 

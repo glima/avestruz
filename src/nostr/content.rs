@@ -32,6 +32,7 @@ use std::borrow::Cow;
 use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBech32, Token, Url};
 
 use crate::http;
+use crate::nostr::app::AppLink;
 use crate::nostr::article::ArticleLink;
 use crate::nostr::markdown::{self, Block, Run, Style};
 use crate::nostr::outbox::Whereabouts;
@@ -117,7 +118,8 @@ pub enum Segment {
     /// An emoji of the note's own, where its short code stood (NIP-30).
     Emoji(CustomEmoji),
     /// An addressable event that is no article (`naddr1…`), as the short
-    /// form of its address. Not something this client opens.
+    /// form of its address. Not something this client opens; an app is
+    /// shown under the text besides (see [`Content::apps`]).
     Reference(String),
     /// A picture that stands where it was linked, between what is before
     /// it and what is after: one of an article's (see [`parse_article`]).
@@ -405,6 +407,10 @@ pub struct Content {
     /// The websites kept on Nostr (NIP-5A) it names by their addresses,
     /// likewise.
     pub sites: Vec<SiteLink>,
+    /// The apps (NIP-89) it names by their addresses, each once. Their
+    /// addresses stay in `segments`, as [`Segment::Reference`]s: an app
+    /// is named where it is spoken of, and shown under the text besides.
+    pub apps: Vec<AppLink>,
     /// How many characters each line of the shown text has, links and
     /// mentions counted as shown. What a row's height is estimated from
     /// before it has been laid out.
@@ -550,6 +556,8 @@ enum Named {
     Article(ArticleLink),
     /// A website kept on Nostr, likewise.
     Site(SiteLink),
+    /// An app, which shows under the text and is named in it too.
+    App(AppLink),
 }
 
 /// What the `nostr:` URI `uri` stands for.
@@ -563,6 +571,9 @@ fn named(uri: Nip21) -> Named {
             let label = coordinate.to_bech32().map_or_else(|_| "naddr1\u{2026}".to_string(), |naddr| short_reference(&naddr));
             if let Some(site) = SiteLink::at(coordinate.clone(), label.clone()) {
                 return Named::Site(site);
+            }
+            if let Some(app) = AppLink::at(&coordinate, label.clone()) {
+                return Named::App(app);
             }
             match ArticleLink::at(coordinate, label.clone()) {
                 Some(article) => Named::Article(article),
@@ -685,6 +696,13 @@ impl<'a> Builder<'a> {
         let same = |known: &SiteLink| known.author == site.author && known.identifier == site.identifier;
         if !self.content.sites.iter().any(same) {
             self.content.sites.push(site);
+        }
+    }
+
+    /// Set an app aside, as a website is.
+    fn app(&mut self, app: AppLink) {
+        if !self.content.apps.iter().any(|known| known.address == app.address) {
+            self.content.apps.push(app);
         }
     }
 
@@ -914,6 +932,15 @@ impl<'a> Builder<'a> {
                     Named::Site(site) => {
                         self.site(site);
                         self.gap = true;
+                    }
+                    // An app stays named where it is spoken of, as far
+                    // as the text is shown, and is set aside wherever
+                    // in the note it is.
+                    Named::App(app) => {
+                        if !self.full {
+                            self.whole(Segment::Reference(app.label.clone()), app.label.chars().count());
+                        }
+                        self.app(app);
                     }
                     // Past the cut, only what is set aside is still looked
                     // for: images, videos, quoted notes, and the page to
@@ -1919,6 +1946,42 @@ mod tests {
         assert!(
             highlight("a line", &[&[], &["e"], &["e", "not an id"], &["a", "30023"], &["r"], &["comment"]]).highlight.is_some()
         );
+    }
+
+    #[test]
+    fn an_app_a_note_names_stays_named_in_the_text_and_is_set_aside_too() {
+        let author = Keys::generate().public_key();
+        let relay = RelayUrl::parse("wss://relay.example.com").unwrap();
+        let app = Nip19Coordinate::new(Coordinate::new(Kind::Custom(31990), author).identifier("avestruz"), [relay.clone()])
+            .to_bech32()
+            .unwrap();
+        let content = parse(&format!("Enough of nostr:{app} for today, and of nostr:{app} tomorrow."), 10_000);
+        // Once, with where its address says it is.
+        assert_eq!(content.apps.len(), 1);
+        let named = &content.apps[0];
+        assert_eq!(
+            (named.address.author, named.address.identifier.as_str(), named.address.relay.as_ref()),
+            (author, "avestruz", Some(&relay))
+        );
+        // And the sentence it is named in is whole: its address stands
+        // where it was written, made short.
+        let label = named.label.clone();
+        assert!(label.starts_with("naddr1") && label.ends_with('\u{2026}'));
+        assert_eq!(
+            content.segments,
+            [
+                Segment::Text("Enough of ".into()),
+                Segment::Reference(label.clone()),
+                Segment::Text(" for today, and of ".into()),
+                Segment::Reference(label),
+                Segment::Text(" tomorrow.".into()),
+            ]
+        );
+        // One named past where the text is cut is set aside all the same.
+        let long = format!("{} nostr:{app}", "word ".repeat(40));
+        let cut = parse(&long, 50);
+        assert!(cut.whole.is_some() && cut.apps.len() == 1);
+        assert!(!cut.segments.iter().any(|segment| matches!(segment, Segment::Reference(_))));
     }
 
     #[test]

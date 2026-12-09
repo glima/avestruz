@@ -448,6 +448,7 @@ mod tests {
             article: None,
             site: None,
             sites: Vec::new(),
+            apps: Vec::new(),
         }
     }
 

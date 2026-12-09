@@ -58,6 +58,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Highlights** — passages highlighted by people you follow (NIP-84), with their source; and your own, of what you paste from the web.
 - **Classified listings** — things offered for sale or hire (NIP-99) by people you follow, and listings a note links to, shown as a card with what is asked and where; opened, the whole listing with its pictures and the comments under it. Nothing is bought here.
 - **Websites on Nostr** — a static site kept on Nostr (NIP-5A), or a snapshot of one, shows as a card: in the feed when someone you follow publishes it, and under a note that names it. Pressing the card opens the site in your browser, on the first of the hosts that serve such sites that has it.
+- **Apps** — an app a note names by the address in which it says what it is (NIP-89) shows under the note as a card with its picture, its name and what it says it is; the card opens the app's website.
 - **Articles** — long-form writing (NIP-23) by people you follow, in the feed and in a list of its own, and articles a note links to, shown as a card with picture, title and summary; opened, the whole article with its comments under it.
 - **Quoted notes** — shown as cards under the note that quotes them, two deep.
 - **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …". Where the client also says where it describes itself, a click on that shows its name, picture, website and what it is.

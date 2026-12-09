@@ -92,6 +92,9 @@ site-snapshot-by = Snapshot of a website by { $name } · { $files ->
         [one] 1 file
        *[other] { $files } files
     }
+app-card = App by { $name }
+app-card-topics = App by { $name } · { $topics }
+app-card-unknown = App by { $name }
 site-of = { $name }'s website
 site-opening = Looking for a host that has it…
 site-not-found = None of the hosts that serve websites kept on Nostr has that one.

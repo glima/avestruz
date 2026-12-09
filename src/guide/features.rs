@@ -856,6 +856,29 @@
 //! Where: [`crate::nostr::site`], [`crate::handlers::site`],
 //! [`crate::views::components::site_card`](mod@crate::views::components::site_card).
 //!
+//! # Apps
+//!
+//! An app says what it is in an event of its own (NIP-89, kind 31990):
+//! the one the "via" of a note leads to. A note that names such an event
+//! by its address (`nostr:naddr1…`) shows the app under its text as a
+//! card, as tall as the preview of a link: its picture, round as a
+//! person's, its name and what it says it is, and over them who speaks
+//! for it and the first few sorts of thing it says it is. Until what it
+//! says is found the card has what its address calls it, and it is as
+//! tall either way. Pressing the card opens the app's website in your
+//! browser, if it gives one.
+//!
+//! Unlike an article or a website, the address stays in the text where
+//! it was written, made short: an app is as often named in the middle
+//! of a sentence as after it, and the sentence is left whole.
+//!
+//! An app is not a row of its own in the feed when someone followed
+//! publishes one, and its address typed where things are searched for
+//! opens nothing.
+//!
+//! Where: [`crate::nostr::app`],
+//! [`crate::views::components::app_card`](mod@crate::views::components::app_card).
+//!
 //! # Quoted notes
 //!
 //! a note another note names (NIP-18, NIP-21) shows

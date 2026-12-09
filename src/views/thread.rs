@@ -186,6 +186,7 @@ mod tests {
             article: None,
             site: None,
             sites: Vec::new(),
+            apps: Vec::new(),
         };
         let renderer = crate::views::components::testing::renderer();
         let (profiles, images) = (HashMap::new(), ImageStore::new(1_000_000).0);

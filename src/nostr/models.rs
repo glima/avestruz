@@ -10,6 +10,7 @@ use nostr_sdk::prelude::{
 };
 
 use crate::helpers::truncate_chars;
+use crate::nostr::app::{App, AppLink};
 use crate::nostr::article::{ARTICLE_KIND, Article, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::compose::Highlighted;
 use crate::nostr::content::{
@@ -217,6 +218,11 @@ pub struct Note {
     /// rest of the [sites it names](Content::sites) show by their address
     /// alone.
     pub sites: Vec<Site>,
+    /// The apps it names, of those its row shows, that were at hand
+    /// when it was put together (NIP-89, see [`App`]). The rest of the
+    /// [apps it names](Content::apps) show by what their address calls
+    /// them.
+    pub apps: Vec<App>,
 }
 
 /// A repost: who passed a note on as it is, and when.
@@ -267,6 +273,7 @@ impl Note {
             article: Article::of(event),
             site: Site::of(event),
             sites: Vec::new(),
+            apps: Vec::new(),
         }
     }
 
@@ -388,6 +395,32 @@ impl Note {
         self
     }
 
+    /// The apps it names that its row shows, by their addresses: the
+    /// first few.
+    pub fn apps_shown(&self) -> impl Iterator<Item = &AppLink> + '_ {
+        self.content.apps.iter().take(MAX_NOTE_QUOTES)
+    }
+
+    /// This, with those of the apps its row shows it naming that are
+    /// among `found`.
+    #[must_use]
+    pub fn with_apps(mut self, found: &[App]) -> Self {
+        let named: Vec<App> = self
+            .apps_shown()
+            .filter(|link| self.app_named(link).is_none())
+            .filter_map(|link| found.iter().find(|app| link.names(app)))
+            .cloned()
+            .collect();
+        self.apps.extend(named);
+        self
+    }
+
+    /// The app `link` names, if it is one this names and it was at
+    /// hand.
+    pub fn app_named(&self, link: &AppLink) -> Option<&App> {
+        self.apps.iter().find(|app| link.names(app))
+    }
+
     /// The website `link` names, if it is one this names and its
     /// manifest was at hand.
     pub fn site_named(&self, link: &SiteLink) -> Option<&Site> {
@@ -419,6 +452,7 @@ impl Note {
             article: None,
             site: None,
             sites: Vec::new(),
+            apps: Vec::new(),
         }
     }
 
@@ -446,9 +480,9 @@ impl Note {
     }
 
     /// Everyone whose profile showing this note needs: its author, who
-    /// reposted it, the people it mentions, those whose websites it is
-    /// shown naming, and those of the notes it is shown quoting, as deep
-    /// as they go.
+    /// reposted it, the people it mentions, those whose websites and
+    /// apps it is shown naming, and those of the notes it is shown
+    /// quoting, as deep as they go.
     pub fn people(&self) -> impl Iterator<Item = PublicKey> + '_ {
         let reposter = self.repost.map(|repost| repost.by);
         // Whoever wrote the article a highlight is from is named under it.
@@ -457,8 +491,14 @@ impl Note {
             _ => None,
         };
         let sites = self.sites_shown().map(|site| site.author);
-        let mut people: Vec<PublicKey> =
-            std::iter::once(self.author).chain(reposter).chain(self.content.mentions()).chain(read).chain(sites).collect();
+        let apps = self.apps_shown().map(|app| app.address.author);
+        let mut people: Vec<PublicKey> = std::iter::once(self.author)
+            .chain(reposter)
+            .chain(self.content.mentions())
+            .chain(read)
+            .chain(sites)
+            .chain(apps)
+            .collect();
         for quoted in &self.quoted {
             people.extend(quoted.people());
         }

@@ -1451,6 +1451,7 @@ mod tests {
             article: None,
             site: None,
             sites: Vec::new(),
+            apps: Vec::new(),
         };
         let shown = |state: &ThreadState| -> Vec<(u8, Option<usize>)> {
             state.shown.iter().map(|row| (row.id.as_bytes()[0], row.folded)).collect()

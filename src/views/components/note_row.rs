@@ -44,6 +44,7 @@ use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
 use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ShareMenu, Sharing, ViaMenu, WHO_SHOWN, WhoMenu};
 use crate::video::Videos;
+use crate::views::components::app_card::{app_card, app_card_height};
 use crate::views::components::article::{
     article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
 };
@@ -419,6 +420,8 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     // The websites it names: each as a card, as tall with its manifest
     // at hand as without.
     let sites = (note.sites_shown().count() + usize::from(note.site.is_some())) as f32 * (spacing + site_card_height(sizes));
+    // And the apps, likewise.
+    let apps = note.apps_shown().count() as f32 * (spacing + app_card_height(sizes));
     // An article itself: its card, where it is listed; and where it is
     // opened, what stands over what it says and under it.
     let article = note.article.as_ref().map_or(0.0, |article| match article.whole {
@@ -430,7 +433,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     });
     let preview = note.content.preview.as_ref().map_or(0.0, |_| spacing + link_preview_height(sizes));
     let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
-    article + text + fold + highlight + images + videos + quotes + named + sites + preview
+    article + text + fold + highlight + images + videos + quotes + named + sites + apps + preview
 }
 
 /// How tall the picture `image` is shown in room `width` wide: as tall as
@@ -1413,6 +1416,9 @@ pub(super) fn said<'a>(
     for link in note.sites_shown() {
         column = column.push(site_card(link, note.site_named(link), context));
     }
+    for link in note.apps_shown() {
+        column = column.push(app_card(link, note.app_named(link), context));
+    }
     if let Some(page) = &note.content.preview {
         column = column.push_maybe(if context.videos.opened.contains(page) {
             let label = reqwest::Url::parse(page).map_or_else(|_| page.clone(), |url| link_label(&url));
@@ -1652,6 +1658,7 @@ mod tests {
             article: None,
             site: None,
             sites: Vec::new(),
+            apps: Vec::new(),
         }
     }
 
@@ -3803,6 +3810,51 @@ mod tests {
             .unwrap();
         let came = pressed_down(&Note::from(unnamed), None, mouse::Button::Left, 300.0);
         assert!(!came.iter().any(|message| matches!(message, Message::OpenSite(_))), "{came:?}");
+    }
+
+    #[test]
+    fn an_app_a_note_names_is_a_card_as_tall_with_what_it_says_as_without() {
+        use crate::nostr::app::App;
+        use crate::views::components::app_card::app_card_height;
+
+        let keys = Keys::generate();
+        let event = EventBuilder::new(
+            Kind::Custom(31990),
+            r#"{"name":"Avestruz","about":"A Nostr client in the COSMIC panel, which says more of itself than fits in the two lines a card has for it, so that it is cut.","picture":"https://example.com/icon.png","website":"https://example.com/app"}"#,
+        )
+        .tags([Tag::identifier("avestruz"), Tag::custom("t", ["social"]), Tag::custom("t", ["zaps"]), Tag::custom("k", ["1"])])
+        .finalize(&keys)
+        .unwrap();
+        let address = Nip19Coordinate::new(event.coordinate().unwrap(), []).to_bech32().unwrap();
+        let naming = note(&format!("Enough of nostr:{address} for today."));
+        assert_eq!(naming.content.apps.len(), 1);
+        let at_hand = naming.clone().with_apps(&[App::of(&event).unwrap()]);
+        assert_eq!(at_hand.apps.len(), 1);
+        // Found again, it is there once.
+        assert_eq!(at_hand.clone().with_apps(&[App::of(&event).unwrap()]).apps.len(), 1);
+
+        // The row is as tall either way, and its text is the same:
+        // nothing moves when what the app says is found.
+        let label = naming.content.apps[0].label.clone();
+        let plain = measured_height(&note(&format!("Enough of {label} for today.")));
+        let card = f32::from(NOTE_SPACING) + app_card_height(RowSizes::new(SIZE));
+        for note in [&naming, &at_hand] {
+            assert_eq!(measured_height(note), plain + card);
+            let estimated = estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
+            assert!((estimated - (plain + card)).abs() <= (plain + card) * 0.3, "estimated {estimated}");
+        }
+
+        // The card opens the app's website once the app has said where
+        // that is, and nothing before.
+        let opened = |note: &Note| {
+            pressed_down(note, None, mouse::Button::Left, 300.0)
+                .iter()
+                .any(|message| matches!(message, Message::OpenUrl(url) if url == "https://example.com/app"))
+        };
+        assert!(opened(&at_hand));
+        assert!(!opened(&naming));
+        // Whoever speaks for it is named on its card.
+        assert!(naming.people().any(|person| person == keys.public_key()));
     }
 
     #[test]

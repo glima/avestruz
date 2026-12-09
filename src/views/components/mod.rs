@@ -25,6 +25,7 @@
 //!     end
 //! ```
 
+pub mod app_card;
 pub mod article;
 pub mod avatar;
 pub mod badge;

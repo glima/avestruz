@@ -322,12 +322,13 @@ impl AppModel {
 
         let people = self.look_up_people(note.people().collect());
         let quoted = match self.nostr.clone() {
-            // What it quotes and names is looked for: notes, articles
-            // and websites.
+            // What it quotes and names is looked for: notes, articles,
+            // websites and apps.
             Some(service)
                 if note.quotes_shown().next().is_some()
                     || note.articles_shown().next().is_some()
-                    || note.sites_shown().next().is_some() =>
+                    || note.sites_shown().next().is_some()
+                    || note.apps_shown().next().is_some() =>
             {
                 Task::perform(async move { service.quoting(note).await }, |note| {
                     cosmic::Action::App(Message::ComposePreviewed(note))

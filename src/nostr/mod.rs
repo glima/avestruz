@@ -55,6 +55,7 @@
 //! [`crate::guide::relays`].
 
 pub mod account;
+pub mod app;
 pub mod article;
 pub mod beside_store;
 pub mod blossom;
