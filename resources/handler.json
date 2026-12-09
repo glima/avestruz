@@ -2,7 +2,7 @@
   "name": "Avestruz",
   "display_name": "Avestruz",
   "about": "A Nostr client in the COSMIC panel",
-  "picture": "https://glima.github.io/avestruz/assets/icon.png",
-  "banner": "https://glima.github.io/avestruz/assets/banner.png",
+  "picture": "https://glima.github.io/avestruz/assets/icon.png?v=2",
+  "banner": "https://glima.github.io/avestruz/assets/banner.png?v=2",
   "website": "https://glima.github.io/avestruz/"
 }
