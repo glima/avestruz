@@ -4,9 +4,12 @@
 //! people, hashtags, the images and the videos it carries, the notes it
 //! quotes, and the web page it is shown a preview of.
 //!
-//! Images, videos and quoted notes are set aside from the text: what stands
-//! for them in it is an address, and they are shown under it for what they
-//! are.
+//! What stands in the text for an image, a video or a quoted note is an
+//! address, and each is shown for what it is. An image and a video stand
+//! where they were linked, between the text before them and the text
+//! after ([`Segment::Picture`], [`Segment::Video`]): what a note says is
+//! shown in the order it was written. A quoted note is set aside from the
+//! text, and shown under it.
 //!
 //! What a link is is told by how its address ends, and by what the note
 //! says of it in a NIP-92 `imeta` tag (see [`Attachment`]): a link the note
@@ -121,10 +124,12 @@ pub enum Segment {
     /// form of its address. Not something this client opens; an app is
     /// shown under the text besides (see [`Content::apps`]).
     Reference(String),
-    /// A picture that stands where it was linked, between what is before
-    /// it and what is after: one of an article's (see [`parse_article`]).
-    /// A note's are set aside, and show under its text.
-    Picture(NoteImage),
+    /// A picture, where it was linked, between what is before it and
+    /// what is after: which of [`Content::images`] it is.
+    Picture(usize),
+    /// A video, or what is sound alone, likewise: which of
+    /// [`Content::videos`] it is.
+    Video(usize),
     /// What stands apart from the text, between what is before it and
     /// what is after: lines of code, a rule, a table, whose cells are
     /// pieces like these (see [`markdown`]).
@@ -142,7 +147,7 @@ impl Segment {
             Self::Hashtag(tag) => format!("#{tag}"),
             Self::Emoji(emoji) => emoji.written(),
             Self::Block(Block::Code(code)) => format!(" {code} "),
-            Self::Block(Block::Rule) | Self::Picture(_) => " ".to_string(),
+            Self::Block(Block::Rule) | Self::Picture(_) | Self::Video(_) => " ".to_string(),
             Self::Block(Block::Table(table)) => {
                 let cells =
                     table.rows.iter().flatten().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
@@ -393,10 +398,14 @@ pub struct Content {
     /// All of the text, if `segments` is cut. What is set aside from the
     /// text is the same either way: none of it is cut.
     pub whole: Option<Whole>,
-    /// The images, in the order they were linked. Their addresses are not in
-    /// `segments`.
+    /// The images, in the order they were linked. Their addresses are not
+    /// in `segments`: each stands there as a [`Segment::Picture`], where
+    /// it was linked, but for those past where the text is cut and those
+    /// in a table, which show under the text
+    /// ([`images_under`](Self::images_under)).
     pub images: Vec<NoteImage>,
-    /// The videos, likewise.
+    /// The videos, likewise ([`Segment::Video`],
+    /// [`videos_under`](Self::videos_under)).
     pub videos: Vec<NoteVideo>,
     /// The notes it quotes, in the order they were named, each once. Their
     /// addresses are not in `segments` either.
@@ -625,7 +634,7 @@ impl<'a> Builder<'a> {
     fn repeats(&self, space: char) -> bool {
         match self.content.segments.last() {
             Some(Segment::Text(before) | Segment::Styled { text: before, .. }) => before.ends_with(space),
-            Some(Segment::Block(_) | Segment::Picture(_)) | None => true,
+            Some(Segment::Block(_) | Segment::Picture(_) | Segment::Video(_)) | None => true,
             Some(_) => false,
         }
     }
@@ -635,28 +644,44 @@ impl<'a> Builder<'a> {
         self.attached.iter().find(|said| said.url == url.as_str())
     }
 
-    /// Set an image aside. Images take none of the room text does, so a
-    /// picture at the end of a long note is still shown. One of an
-    /// article's stands where it is, unless that is in a table.
-    fn image(&mut self, url: &Url) {
-        let size = self.said_of(url).and_then(|said| said.size);
-        let image = NoteImage { url: url.to_string(), label: link_label(url), size };
-        if self.prose && !self.in_cell {
-            let shown = self.content.segments.iter().filter(|segment| matches!(segment, Segment::Picture(_))).count();
-            if shown < MAX_ARTICLE_IMAGES {
-                self.stand_apart(Segment::Picture(image));
-            }
-        } else if self.content.images.len() < MAX_NOTE_IMAGES {
-            self.content.images.push(image);
+    /// Stand `media`, a picture or a video that was just kept, where it
+    /// was linked: between the text before it and the text after, in the
+    /// order they were written. Not past where the text is cut, nor in a
+    /// cell of a table, which has no room for it: there it is kept all
+    /// the same, and shows under the text.
+    fn place(&mut self, media: Segment) {
+        if !self.full && !self.in_cell {
+            self.stand_apart(media);
         }
     }
 
-    /// Set a video aside, as an image is; or what is `sound` alone, which
-    /// is played as one is.
+    /// Keep an image, and stand it where it was linked (see
+    /// [`Self::place`]). Images take none of the room text does, so a
+    /// picture at the end of a long note is still shown.
+    fn image(&mut self, url: &Url) {
+        let most = if self.prose { MAX_ARTICLE_IMAGES } else { MAX_NOTE_IMAGES };
+        if self.content.images.len() >= most {
+            return;
+        }
+        let size = self.said_of(url).and_then(|said| said.size);
+        self.content.images.push(NoteImage { url: url.to_string(), label: link_label(url), size });
+        self.place(Segment::Picture(self.content.images.len() - 1));
+    }
+
+    /// Keep a video, as an image is, and stand it where it was linked;
+    /// or what is `sound` alone, which is played as one is.
     fn video(&mut self, url: &Url, sound: bool) {
         if self.content.videos.len() >= MAX_NOTE_VIDEOS {
             return;
         }
+        let which = self.content.videos.len();
+        self.keep_video(url, sound);
+        self.place(Segment::Video(which));
+    }
+
+    /// The video at `url`, kept as what the note says of it and what is
+    /// known of where it is.
+    fn keep_video(&mut self, url: &Url, sound: bool) {
         let (said, hosted) = (self.said_of(url), youtube::video(url));
         let (url, label) = (url.to_string(), link_label(url));
         self.content.videos.push(match hosted {
@@ -750,7 +775,7 @@ impl<'a> Builder<'a> {
             last.truncate(last.trim_end().len());
         }
         // Under a block, it is a line of its own.
-        if matches!(self.content.segments.last(), Some(Segment::Block(_) | Segment::Picture(_))) {
+        if matches!(self.content.segments.last(), Some(Segment::Block(_) | Segment::Picture(_) | Segment::Video(_))) {
             self.count(1);
         }
         self.append("\u{2026}", Style::default());
@@ -1179,6 +1204,35 @@ impl Content {
         }
     }
 
+    /// Which of its pictures and of its videos stand in the text, all of
+    /// it if `in_full` and as a row first shows it otherwise.
+    fn placed(&self, in_full: bool) -> (Vec<usize>, Vec<usize>) {
+        let (mut pictures, mut videos) = (Vec::new(), Vec::new());
+        for segment in self.text(in_full).0 {
+            match segment {
+                Segment::Picture(which) => pictures.push(*which),
+                Segment::Video(which) => videos.push(*which),
+                _ => {}
+            }
+        }
+        (pictures, videos)
+    }
+
+    /// The pictures that show under the text, all of it if `in_full` and
+    /// as a row first shows it otherwise: those that do not stand in it,
+    /// for being linked past where it is cut, or in a table.
+    pub fn images_under(&self, in_full: bool) -> impl Iterator<Item = &NoteImage> {
+        let (placed, _) = self.placed(in_full);
+        self.images.iter().enumerate().filter(move |(which, _)| !placed.contains(which)).map(|(_, image)| image)
+    }
+
+    /// The videos that show under the text, as
+    /// [the pictures that do](Self::images_under).
+    pub fn videos_under(&self, in_full: bool) -> impl Iterator<Item = &NoteVideo> {
+        let (_, placed) = self.placed(in_full);
+        self.videos.iter().enumerate().filter(move |(which, _)| !placed.contains(which)).map(|(_, video)| video)
+    }
+
     /// The emoji of its own that its text names, each once, in the order
     /// they first stand: in all of the text.
     pub fn emoji(&self) -> Vec<CustomEmoji> {
@@ -1304,9 +1358,9 @@ mod tests {
         let content = parse("see [this](https://example.com/page)", 10_000);
         assert_eq!(content.preview.as_deref(), Some("https://example.com/page"));
         assert_eq!(content.first_link.as_deref(), Some("https://example.com/page"));
-        // And a picture written as one is set aside as any other.
+        // And a picture written as one stands where it is, as any other.
         let content = parse("look ![a cat](https://example.com/cat.png) there", 10_000);
-        assert_eq!(content.segments, [text("look there")]);
+        assert_eq!(content.segments, [text("look"), Segment::Picture(0), text("there")]);
         assert_eq!(content.images.iter().map(|image| image.url.as_str()).collect::<Vec<_>>(), ["https://example.com/cat.png"]);
     }
 
@@ -1506,34 +1560,67 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_is_set_aside_and_leaves_no_gap_in_the_text() {
+    fn a_picture_stands_where_it_was_linked_and_leaves_no_gap_in_the_text() {
         let content = parse("look at this\n\nhttps://example.com/cat.JPG?size=large\n", 10_000);
-        assert_eq!(content.segments, [text("look at this")]);
+        assert_eq!(content.segments, [text("look at this"), Segment::Picture(0)]);
         assert_eq!(content.line_chars, [12]);
+        assert_eq!(content.images_under(false).count(), 0, "it stands in the text, and not under it too");
         assert_eq!(
             content.images,
             [NoteImage { url: "https://example.com/cat.JPG?size=large".into(), label: "example.com/cat.JPG".into(), size: None }]
         );
 
-        // In the middle of the text, it leaves the space or the line
-        // breaks around it once.
-        let between = |content: &str| (parse(content, 10_000).segments, parse(content, 10_000).line_chars);
-        assert_eq!(between("before https://example.com/cat.png after"), (vec![text("before after")], vec![12]));
-        assert_eq!(between("before\nhttps://example.com/cat.png\nafter"), (vec![text("before\nafter")], vec![6, 5]));
-        assert_eq!(between("before\n\nhttps://example.com/cat.png\n\nafter"), (vec![text("before\n\nafter")], vec![6, 0, 5]));
-        // A line break is not blank space, and stays.
-        assert_eq!(between("before https://example.com/cat.png\nafter"), (vec![text("before \nafter")], vec![7, 5]));
+        // In the middle of the text, it stands between what is before it
+        // and what is after, whatever blank space or line breaks were
+        // around it: none of them is left.
+        let between = |content: &str| parse(content, 10_000).segments;
+        let apart = [text("before"), Segment::Picture(0), text("after")];
+        for written in [
+            "before https://example.com/cat.png after",
+            "before\nhttps://example.com/cat.png\nafter",
+            "before\n\nhttps://example.com/cat.png\n\nafter",
+            "before https://example.com/cat.png\nafter",
+        ] {
+            assert_eq!(between(written), apart, "{written:?}");
+        }
+        // What is set aside, as a quoted note is, still leaves its place
+        // in the text closed.
         let note = EventId::from_byte_array([7; 32]).to_bech32().unwrap();
-        assert_eq!(between(&format!("see nostr:{note} and https://example.com/a.png then")).0, [text("see and then")]);
+        assert_eq!(
+            between(&format!("see nostr:{note} and https://example.com/a.png then")),
+            [text("see and"), Segment::Picture(0), text("then")]
+        );
 
-        // A picture first leaves no blank line above the text either.
+        // A picture first stands over the text, with no blank line
+        // between them.
         let content = parse("https://example.com/cat.png\ncaption", 10_000);
-        assert_eq!((content.segments, content.line_chars), (vec![text("caption")], vec![7]));
+        assert_eq!((content.segments, content.line_chars), (vec![Segment::Picture(0), text("caption")], vec![7]));
+
+        // And pictures and videos stand in the order they were linked.
+        let mixed = parse("one https://example.com/a.png two https://example.com/b.mp4 three https://example.com/c.png", 10_000);
+        assert_eq!(
+            mixed.segments,
+            [text("one"), Segment::Picture(0), text("two"), Segment::Video(0), text("three"), Segment::Picture(1)]
+        );
 
         // A note that is only a picture has no text at all.
         let content = parse("https://example.com/cat.png", 10_000);
-        assert!(content.segments.is_empty());
+        assert_eq!(content.segments, [Segment::Picture(0)]);
         assert_eq!(image_urls(&content), ["https://example.com/cat.png"]);
+
+        // One linked past where the text is cut is kept all the same,
+        // and shows under what is shown of the text; in all of the text
+        // it stands where it was linked.
+        let long = format!("{} https://example.com/late.png and after", "word ".repeat(40));
+        let cut = parse(&long, 50);
+        assert!(!cut.segments.iter().any(|segment| matches!(segment, Segment::Picture(_))));
+        assert_eq!(cut.images_under(false).map(|image| image.url.as_str()).collect::<Vec<_>>(), ["https://example.com/late.png"]);
+        assert_eq!(cut.images_under(true).count(), 0);
+        let whole = cut.text(true).0;
+        assert!(
+            matches!(whole, [Segment::Text(_), Segment::Picture(0), Segment::Text(after)] if after == "and after"),
+            "{whole:?}"
+        );
     }
 
     #[test]
@@ -1674,9 +1761,9 @@ mod tests {
     }
 
     #[test]
-    fn sound_is_set_aside_as_a_video_is_and_is_what_the_note_calls_it() {
+    fn sound_stands_where_it_was_linked_as_a_video_does_and_is_what_the_note_calls_it() {
         let content = parse("listen\n\nhttps://example.com/song.MP3?download=1\n\nto the end", 10_000);
-        assert_eq!(content.segments, [text("listen\n\nto the end")]);
+        assert_eq!(content.segments, [text("listen"), Segment::Video(0), text("to the end")]);
         assert_eq!(
             content.videos,
             [NoteVideo {
@@ -1730,9 +1817,11 @@ mod tests {
     }
 
     #[test]
-    fn a_video_is_set_aside_as_a_picture_is() {
+    fn a_video_stands_where_it_was_linked_between_what_is_said_before_it_and_after() {
         let content = parse("watch this\n\nhttps://example.com/clip.MP4?download=1\n\nand say what you think", 10_000);
-        assert_eq!(content.segments, [text("watch this\n\nand say what you think")]);
+        assert_eq!(content.segments, [text("watch this"), Segment::Video(0), text("and say what you think")]);
+        assert_eq!(content.line_chars, [10, 22]);
+        assert_eq!(content.videos_under(false).count(), 0, "it stands in the text, and not under it too");
         assert_eq!(
             content.videos,
             [NoteVideo {
@@ -1771,7 +1860,7 @@ mod tests {
     #[test]
     fn a_youtube_link_is_a_video_and_no_page_to_preview() {
         let content = parse("worth an evening\nhttps://youtu.be/aqz-KE-bpKQ?si=Wh0Sh4redIt\nall of it", 10_000);
-        assert_eq!(content.segments, [text("worth an evening\nall of it")]);
+        assert_eq!(content.segments, [text("worth an evening"), Segment::Video(0), text("all of it")]);
         assert_eq!(
             content.videos,
             [NoteVideo {
@@ -1829,7 +1918,10 @@ mod tests {
                 sound: false,
             }]
         );
-        assert_eq!(content.segments, [text("look at this "), link("https://example.com/page", "example.com/page")]);
+        assert_eq!(
+            content.segments,
+            [text("look"), Segment::Video(0), text("at this "), link("https://example.com/page", "example.com/page")]
+        );
         assert_eq!(content.preview.as_deref(), Some("https://example.com/page"));
         // As the last link of a note, it is not taken for a page.
         assert_eq!(parse_attached(address, 100, &attached).preview, None);
@@ -2027,22 +2119,24 @@ mod tests {
         let article = parse_article(body, &Tagged::default());
         let picture = |url: &str| NoteImage { url: url.to_string(), label: link_label(&Url::parse(url).unwrap()), size: None };
         assert_eq!(article.segments.first(), Some(&Segment::Text("A paragraph on two lines.".to_string())));
-        assert_eq!(article.segments.get(1), Some(&Segment::Picture(picture("https://example.com/bird.png"))));
+        assert_eq!(article.segments.get(1), Some(&Segment::Picture(0)));
         assert!(
             matches!(article.segments.get(2), Some(Segment::Text(text)) if text == "And more, see "),
             "{:?}",
             article.segments
         );
         // One in a table is under the text: nothing stands apart in a cell.
-        assert_eq!(article.images, [picture("https://example.com/in-a-table.png")]);
+        assert_eq!(article.images, [picture("https://example.com/bird.png"), picture("https://example.com/in-a-table.png")]);
+        assert_eq!(article.images_under(true).collect::<Vec<_>>(), [&picture("https://example.com/in-a-table.png")]);
         // Nothing it links to is previewed under it, and none of it is cut.
         assert_eq!(article.preview, None);
         assert_eq!(article.whole, None);
 
         // A note with the same text is a note: its lines as written, its
-        // picture under it, the page it links to previewed.
+        // picture where it is as well, the page it links to previewed.
         let note = parse(body, 10_000);
-        assert_eq!(note.segments.first(), Some(&Segment::Text("A paragraph on\ntwo lines.\n\nAnd more, see ".to_string())));
+        assert_eq!(note.segments.first(), Some(&Segment::Text("A paragraph on\ntwo lines.".to_string())));
+        assert_eq!(note.segments.get(1), Some(&Segment::Picture(0)));
         assert_eq!(note.images.len(), 2);
         assert_eq!(note.preview.as_deref(), Some("https://example.com/a/page"));
     }

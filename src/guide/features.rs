@@ -247,7 +247,9 @@
 //! list is scrolled back to it, so that what is left to see is the note.
 //! From the keyboard, the arrow to the right shows the rest of the marked
 //! note and the one to the left cuts it again.
-//! Pictures, videos and quoted notes are under the text either way. Which
+//! Quoted notes are under the text either way, and so are the pictures
+//! and videos linked past where it is cut, which stand where they were
+//! linked once all of it is shown. Which
 //! notes show in full is each list's own, and kept while the list is. A
 //! note quoted in another stays cut: its own thread has the rest.
 //!
@@ -1064,8 +1066,12 @@
 //!
 //! links open in the browser and show as host and path;
 //! people mentioned show by name and open their profile; hashtags are picked
-//! out; images show under the text, from one edge of the note to the
-//! other and as tall as that makes them, unless they are narrower than
+//! out; images and videos show where they were linked, between what is
+//! said before them and what is said after, in the order it was written,
+//! and never under text that came after them. Only one linked in a cell
+//! of a table, or past where a long note is cut, shows under the text.
+//! Images run from one edge of the note to the
+//! other and are as tall as that makes them, unless they are narrower than
 //! that themselves: a picture is made smaller to fit, never larger. They
 //! keep their room while they load when the note says how large they are.
 //! A picture is kept at the size it is shown at on the screen, not as it

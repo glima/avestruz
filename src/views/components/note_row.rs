@@ -36,7 +36,7 @@ use crate::helpers::{compact_count, relative_time, truncate_chars};
 use crate::images::{ImageShape, ImageState, ImageStore};
 use crate::messages::Message;
 use crate::nostr::bookmarks::Bookmarks;
-use crate::nostr::content::{Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
+use crate::nostr::content::{Content, Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
 use crate::nostr::models::{Client, Note, Profile, Repost, display_name};
@@ -392,20 +392,23 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
         false => line_chars.iter().map(|chars| chars.div_ceil(chars_per_line).max(1)).sum(),
     };
     // What stands apart, and the room between the parts.
+    let played = |video: &NoteVideo| if video.sound { sound_height() } else { video_height(video.size, width) };
     let apart: f32 = segments
         .iter()
         .filter_map(|segment| match segment {
             Segment::Block(block) => Some(block_height(block, sizes, width)),
-            Segment::Picture(image) => Some(image_height(image, width)),
+            Segment::Picture(which) => note.content.images.get(*which).map(|image| image_height(image, width)),
+            Segment::Video(which) => note.content.videos.get(*which).map(played),
             _ => None,
         })
         .sum();
     let between = parts(segments).count().saturating_sub(1) as f32 * spacing;
     let text = if segments.is_empty() { 0.0 } else { spacing + lines as f32 * line_height(sizes.text()) + apart + between };
     let fold = if note.content.whole.is_some() && reading != Reading::Quoted { spacing + fold_height(sizes) } else { 0.0 };
-    let images: f32 = note.content.images.iter().map(|image| spacing + image_height(image, width)).sum();
-    let played = |video: &NoteVideo| if video.sound { sound_height() } else { video_height(video.size, width) };
-    let videos: f32 = note.content.videos.iter().map(|video| spacing + played(video)).sum();
+    // The pictures and the videos that do not stand in the text.
+    let in_full = reading == Reading::Whole;
+    let images: f32 = note.content.images_under(in_full).map(|image| spacing + image_height(image, width)).sum();
+    let videos: f32 = note.content.videos_under(in_full).map(|video| spacing + played(video)).sum();
     let quotes: f32 = note
         .quotes_shown()
         .map(|quote| {
@@ -574,6 +577,7 @@ impl NoteLink {
             | Segment::Emoji(_)
             | Segment::Reference(_)
             | Segment::Picture(_)
+            | Segment::Video(_)
             | Segment::Block(_) => None,
         }
     }
@@ -640,7 +644,7 @@ impl Faces {
 
 /// Whether `segment` stands apart from the text.
 fn stands_apart(segment: &Segment) -> bool {
-    matches!(segment, Segment::Block(_) | Segment::Picture(_))
+    matches!(segment, Segment::Block(_) | Segment::Picture(_) | Segment::Video(_))
 }
 
 /// The parts what a note says is shown in, one under the other: each
@@ -682,7 +686,7 @@ fn spans<'a>(
                     ImageState::Ready(_) | ImageState::Loading => emoji_text::place(sizes.text()),
                 },
                 // What stands apart is no part of a line of text.
-                Segment::Block(_) | Segment::Picture(_) => span(""),
+                Segment::Block(_) | Segment::Picture(_) | Segment::Video(_) => span(""),
             };
             match NoteLink::of(segment) {
                 Some(link) => shown.link(link),
@@ -771,23 +775,40 @@ fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &L
     }
 }
 
-/// What a note says, the `segments` of it: its text as rich text, and
-/// what stands apart from the text between the stretches of it, one
-/// under the other.
-fn note_text<'a>(segments: &'a [Segment], context: &RowContext<'a>) -> Element<'a, Message> {
+/// What a note says, the `segments` of what `content` is: its text as
+/// rich text, and what stands apart from the text between the stretches
+/// of it, one under the other, in the order they were written: a
+/// picture and a video where each was linked.
+fn note_text<'a>(segments: &'a [Segment], content: &'a Content, context: &RowContext<'a>) -> Element<'a, Message> {
     let faces = LazyCell::<Faces>::new(Faces::of_the_theme);
     if !segments.iter().any(stands_apart) {
         return lines(segments, context, &faces, false, Length::Fill);
     }
     let mut column = widget::Column::new().spacing(NOTE_SPACING).width(Length::Fill);
     for part in parts(segments) {
-        column = column.push(match part {
-            [Segment::Block(apart)] => block(apart, context, &faces),
-            [Segment::Picture(image)] => note_image(image, context),
-            text => lines(text, context, &faces, false, Length::Fill),
+        column = column.push_maybe(match part {
+            [Segment::Block(apart)] => Some(block(apart, context, &faces)),
+            [Segment::Picture(which)] => content.images.get(*which).map(|image| note_image(image, context)),
+            [Segment::Video(which)] => content.videos.get(*which).map(|video| note_video(video, context)),
+            text => Some(lines(text, context, &faces, false, Length::Fill)),
         });
     }
     column.into()
+}
+
+/// One of a note's videos: what plays it, or what plays what is sound
+/// alone.
+fn note_video<'a>(video: &'a NoteVideo, context: &RowContext<'a>) -> Element<'a, Message> {
+    if video.sound {
+        return sound_box(&video.url, &video.label, context);
+    }
+    // A page that shows a video is called what it calls itself, once
+    // it has said; a file by its address.
+    let label = match video.page.then(|| context.previews.get(&video.url)) {
+        Some(PreviewState::Ready(page)) => page.title.as_str(),
+        _ => video.label.as_str(),
+    };
+    video_box(&video.url, label, video.size, &video.posters, context)
 }
 
 /// How tall the passage a highlight marks will be, near enough, with
@@ -1372,7 +1393,7 @@ pub(super) fn said<'a>(
     }
     let (segments, _) = note.content.text(in_full);
     if !segments.is_empty() {
-        column = column.push(note_text(segments, context));
+        column = column.push(note_text(segments, &note.content, context));
     }
     if note.content.whole.is_some() && reading != Reading::Quoted {
         column = column.push(fold_button(note.id, in_full, context));
@@ -1381,21 +1402,13 @@ pub(super) fn said<'a>(
     if let Some(highlight) = &note.content.highlight {
         column = column.push(highlighted(highlight, context));
     }
-    for image in &note.content.images {
+    // The pictures and the videos that do not stand in the text: those
+    // linked past where it is cut, and those in a table.
+    for image in note.content.images_under(in_full) {
         column = column.push(note_image(image, context));
     }
-    for video in &note.content.videos {
-        if video.sound {
-            column = column.push(sound_box(&video.url, &video.label, context));
-            continue;
-        }
-        // A page that shows a video is called what it calls itself, once
-        // it has said; a file by its address.
-        let label = match video.page.then(|| context.previews.get(&video.url)) {
-            Some(PreviewState::Ready(page)) => page.title.as_str(),
-            _ => video.label.as_str(),
-        };
-        column = column.push(video_box(&video.url, label, video.size, &video.posters, context));
+    for video in note.content.videos_under(in_full) {
+        column = column.push(note_video(video, context));
     }
     for quote in note.quotes_shown() {
         column = column.push(match note.quoted(quote.id) {
@@ -3560,6 +3573,10 @@ mod tests {
             "https://example.com/only-a-picture.png".to_string(),
             "a video, of no size it says\nhttps://example.com/clip.mp4".to_string(),
             "and one of YouTube's\nhttps://youtu.be/aqz-KE-bpKQ".to_string(),
+            // A video and a picture between what is said before them and
+            // after.
+            "said before it\nhttps://youtu.be/aqz-KE-bpKQ comes to mind.".to_string(),
+            "one\nhttps://example.com/cat.png\ntwo\nhttps://example.com/clip.mp4\nthree".to_string(),
             // Marked: a heading, what is stressed, code in a line and in
             // lines of its own, something quoted, items, a rule.
             "## What is new\nIt is **fully** keyboard-navigable, *at last*, and has a `--toggle` flag.\n\n\
@@ -3855,6 +3872,24 @@ mod tests {
         assert!(!opened(&naming));
         // Whoever speaks for it is named on its card.
         assert!(naming.people().any(|person| person == keys.public_key()));
+    }
+
+    #[test]
+    fn a_video_between_two_lines_of_text_takes_the_room_one_under_them_would() {
+        // Where it stands changes the order things are in, and not how
+        // tall the row is: the same lines, the same video, the same room
+        // between them.
+        let between = note("said before it\nhttps://example.com/clip.mp4\ncomes to mind.");
+        let after = note("said before it\n\ncomes to mind.\nhttps://example.com/clip.mp4");
+        assert!(matches!(
+            between.content.segments.as_slice(),
+            [content::Segment::Text(_), content::Segment::Video(0), content::Segment::Text(_)]
+        ));
+        assert!(matches!(after.content.segments.as_slice(), [content::Segment::Text(_), content::Segment::Video(0)]));
+        let blank_line = super::line_height(RowSizes::new(SIZE).text());
+        assert_eq!(measured_height(&between) + blank_line, measured_height(&after) + f32::from(NOTE_SPACING));
+        // And it is there once: not under the text as well.
+        assert_eq!(between.content.videos_under(false).count(), 0);
     }
 
     #[test]

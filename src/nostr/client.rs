@@ -4622,7 +4622,7 @@ mod tests {
                 .segments
                 .iter()
                 .filter_map(|segment| match segment {
-                    Segment::Picture(picture) => Some(picture.url.as_str()),
+                    Segment::Picture(which) => Some(opened.content.images[*which].url.as_str()),
                     _ => None,
                 })
                 .collect();

@@ -70,7 +70,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
 - **Being zapped** — a bolt of lightning across the whole screen, from the panel button, when a verified zap comes in (`cosmic-applet-avestruz --strike` to see one).
 - **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture. Pictures are kept on disk, so they are not fetched again at every start.
-- **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move.
+- **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move. Pictures and videos stand where they were linked, between the text before them and the text after.
 - **Custom emoji** — the emoji a note, a reaction or a profile brings with it (NIP-30) show as their pictures, in the line, moving if they move: in notes, names and bios. Read only.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
