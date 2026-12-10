@@ -275,20 +275,32 @@ impl FeedState {
 }
 
 impl AppModel {
-    /// A new, empty list of notes, with an id no list had before.
+    /// A new, empty list of notes, with an id no list had before: made
+    /// of what the lists are made of now.
     pub(crate) fn new_feed(&mut self) -> FeedState {
         self.feeds_made += 1;
-        FeedState::new(self.feeds_made)
+        FeedState::of(self.config.feed_mode.listing(), self.feeds_made)
     }
 
     /// The list of notes `id`, if it is still there: the feed, or the notes
-    /// of an open profile.
+    /// of an open profile; and either as what is kept aside of it (see
+    /// [`FeedState::change_places`]), which what was asked for it still
+    /// comes back to.
     fn feed_mut(&mut self, id: u64) -> Option<&mut FeedState> {
         if self.following.id == id {
             return Some(&mut self.following);
         }
+        if let Some(aside) = self.following_aside.as_mut().filter(|aside| aside.id == id) {
+            return Some(aside);
+        }
         self.pages.iter_mut().find_map(|page| match page {
-            Page::Profile(profile) if profile.notes.id == id => Some(&mut profile.notes),
+            Page::Profile(profile) => {
+                if profile.notes.id == id {
+                    Some(&mut profile.notes)
+                } else {
+                    profile.notes_aside.as_mut().filter(|aside| aside.id == id)
+                }
+            }
             _ => None,
         })
     }
@@ -296,11 +308,15 @@ impl AppModel {
     /// Whose notes the list `id` is made of. `None` if the list is gone,
     /// and for the feed while who is followed isn't known.
     fn feed_authors(&self, id: u64) -> Option<Vec<PublicKey>> {
-        if self.following.id == id {
+        if self.following.id == id || self.following_aside.as_ref().is_some_and(|aside| aside.id == id) {
             return self.follows.clone();
         }
         self.pages.iter().find_map(|page| match page {
-            Page::Profile(profile) if profile.notes.id == id => Some(vec![profile.public_key]),
+            Page::Profile(profile)
+                if profile.notes.id == id || profile.notes_aside.as_ref().is_some_and(|aside| aside.id == id) =>
+            {
+                Some(vec![profile.public_key])
+            }
             _ => None,
         })
     }
@@ -327,7 +343,11 @@ impl AppModel {
         let (Some(service), Some(authors)) = (self.nostr.clone(), self.feed_authors(id)) else {
             return Task::none();
         };
-        let listing = self.config.feed_mode.listing();
+        let Some(state) = self.feed_mut(id) else {
+            return Task::none();
+        };
+        state.filling = true;
+        let listing = state.listing;
         let cached = Task::perform(async move { service.cached_feed(listing, &authors, FEED_PAGE).await }, move |result| {
             cosmic::Action::App(Message::FeedCached(id, result))
         });
@@ -341,12 +361,12 @@ impl AppModel {
         let (Some(service), Some(authors)) = (self.nostr.clone(), self.feed_authors(id)) else {
             return Task::none();
         };
-        // What every list is made of now: one made of anything else is
-        // gone, and its id with it (see [`Self::show_feed_mode`]).
-        let listing = self.config.feed_mode.listing();
         let Some(state) = self.feed_mut(id) else {
             return Task::none();
         };
+        // What this list is made of, which may not be what shows now:
+        // one kept aside is still asked for what it is.
+        let listing = state.listing;
         let until = match page {
             FeedPage::Newest => {
                 if state.refreshing {
@@ -384,6 +404,9 @@ impl AppModel {
     /// what it is, and the store has nothing to add to it, unless they
     /// answered with nothing.
     pub fn handle_feed_cached(&mut self, id: u64, result: Result<Vec<Note>, String>) -> Task<cosmic::Action<Message>> {
+        if let Some(state) = self.feed_mut(id) {
+            state.filling = false;
+        }
         match result {
             Ok(notes) => {
                 tracing::info!("list {id}: {} note(s) from the event store", notes.len());
@@ -544,7 +567,7 @@ impl AppModel {
             _ => return self.fetch_feed(id, FeedPage::Older),
         };
         state.reading_store = true;
-        let listing = self.config.feed_mode.listing();
+        let listing = state.listing;
         Task::perform(async move { service.cached_page(listing, &authors, Some(until), FEED_PAGE).await }, move |result| {
             cosmic::Action::App(Message::OlderCached { list: id, until, result })
         })
@@ -752,17 +775,15 @@ impl AppModel {
     /// read from its top.
     ///
     /// Where the lists are now made of something else (articles, and no
-    /// longer what people posted, or the other way about), each starts
-    /// over as a new list of that, filled from the store and then from
-    /// the relays as any new list is. What was asked for the old ones
-    /// comes back to lists that are gone, and is dropped.
+    /// longer what people posted, or the other way about), each gives
+    /// way to the list of that (see [`Self::show_other_lists`]).
     pub(crate) fn show_feed_mode(&mut self, was: FeedMode) -> Task<cosmic::Action<Message>> {
         let mode = self.config.feed_mode;
         if let Some(position) = FeedMode::ALL.iter().position(|offered| *offered == mode) {
             self.feed_modes.activate_position(position as u16);
         }
         if mode.listing() != was.listing() {
-            return self.start_lists_over();
+            return self.show_other_lists();
         }
         let mut lists = vec![self.following.id];
         lists.extend(self.profiles_mut().map(|profile| profile.notes.id));
@@ -779,24 +800,54 @@ impl AppModel {
         Task::batch(tasks)
     }
 
-    /// Start every list over, as what the lists are now made of: the
-    /// feed, and the notes of every open profile. A profile stays where
-    /// it is scrolled to, as far as its new list is long: what is over
-    /// its notes is still there. The feed, if it is on show, is read
-    /// from its top.
-    fn start_lists_over(&mut self) -> Task<cosmic::Action<Message>> {
-        self.following = self.new_feed();
-        let mut lists = vec![self.following.id];
-        let open = self.profiles_mut().count();
-        let fresh: Vec<FeedState> = (0..open).map(|_| self.new_feed()).collect();
-        for (profile, list) in self.profiles_mut().zip(fresh) {
-            list.position.set(profile.notes.position.get());
-            lists.push(list.id);
-            profile.notes = list;
+    /// Have every list be the one made of what the lists are now made
+    /// of: the feed, and the notes of every open profile. The list that
+    /// showed is kept aside, as it is, and the one kept aside the last
+    /// time comes back as it was left: its notes, without the store or
+    /// the relays being asked for them again, what waited, and for the
+    /// feed how far it was read. The relays are asked what is new for
+    /// it, which waits to be asked for as ever.
+    ///
+    /// The first time, there is none to come back: the list is a new
+    /// one, filled from the store and then from the relays as any new
+    /// list is, and the feed, if it is on show, is read from its top.
+    ///
+    /// A profile stays where it is scrolled to, as far as its list is
+    /// long: what is over its notes is still there.
+    fn show_other_lists(&mut self) -> Task<cosmic::Action<Message>> {
+        let listing = self.config.feed_mode.listing();
+        // Which lists show from here on, and whether each came back.
+        let mut lists = Vec::new();
+        if self.following.listing != listing {
+            let fresh = self.new_feed();
+            let came_back = FeedState::change_places(&mut self.following, &mut self.following_aside, fresh);
+            lists.push((self.following.id, came_back));
         }
-        let mut tasks: Vec<_> = lists.into_iter().map(|id| self.load_feed(id)).collect();
+        let open = self.profiles_mut().filter(|profile| profile.notes.listing != listing).count();
+        let fresh: Vec<FeedState> = (0..open).map(|_| self.new_feed()).collect();
+        for (profile, list) in self.profiles_mut().filter(|profile| profile.notes.listing != listing).zip(fresh) {
+            let place = profile.notes.position.get();
+            let came_back = FeedState::change_places(&mut profile.notes, &mut profile.notes_aside, list);
+            profile.notes.position.set(place);
+            lists.push((profile.notes.id, came_back));
+        }
+        let feed_came_back = lists.iter().any(|(id, came_back)| *id == self.following.id && *came_back);
+        let mut tasks = Vec::new();
+        for (id, came_back) in lists {
+            if !came_back {
+                tasks.push(self.load_feed(id));
+                continue;
+            }
+            // It may be read another way than when it was put aside,
+            // with or without the replies.
+            if let Some(state) = self.feed_mut(id) {
+                state.barren_pages = 0;
+            }
+            tasks.push(self.fetch_feed(id, FeedPage::Newest));
+            tasks.push(self.look_back_if_nothing_to_show(id));
+        }
         if self.view_state == ViewState::Feed {
-            tasks.push(self.read_from_the_top());
+            tasks.push(if feed_came_back { self.restore_feed_position() } else { self.read_from_the_top() });
         }
         Task::batch(tasks)
     }
@@ -897,6 +948,7 @@ impl AppModel {
         self.follows = None;
         self.trust = Trust::default();
         self.following = self.new_feed();
+        self.following_aside = None;
     }
 
     /// Find out about the account: who it follows, which fills the feed,
@@ -1013,7 +1065,9 @@ impl AppModel {
             return Task::none();
         }
         tracing::info!("following {} account(s)", follows.len());
+        // The one kept aside was of the notes of those followed before.
         self.following = self.new_feed();
+        self.following_aside = None;
         self.follows = Some(follows);
         // Who is followed is in the account's network, whoever else is.
         Task::batch([self.load_feed(self.following.id), self.judge_notifications()])

@@ -115,8 +115,12 @@
 //! is kept, and holds for the notes on a profile too. Comments (kind
 //! 1111, NIP-22), which answer what is not a text note, count as replies.
 //! Articles are few among many notes, so they are asked for by
-//! themselves: choosing them, or leaving them, starts each list over from
-//! its top as a list of the other, from the event store first.
+//! themselves, as a list of their own: the first time they are chosen,
+//! or left, each list is a new one, from the event store first. The list
+//! that showed is kept aside, and comes back at once and as it was left
+//! when its choice is made again: its notes, what waited, and for the
+//! feed how far it was read. The relays are then asked what is new, which
+//! waits to be asked for as ever.
 //!
 //! Where: [`crate::nostr::feed`], [`crate::handlers::feed`], [`crate::views::components::virtual_list`].
 //!

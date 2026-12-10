@@ -289,6 +289,12 @@ impl AppModel {
     /// says so in their place. For a scroller: the feed's, a profile's.
     pub(crate) fn view_notes<'a>(&'a self, state: &'a FeedState, nothing: String) -> Element<'a, Message> {
         let notes = state.feed.notes(self.config.feed_mode);
+        if notes.is_empty() && state.filling {
+            // The store answers in a moment, and mostly with notes: a
+            // line that says they are on their way would only flash by.
+            // Its room is kept, so what comes after says it in place.
+            return status_line(String::new());
+        }
         if notes.is_empty() {
             // While it is looking further back, or stopped short of the
             // end, the list's end says what there is to say. Otherwise

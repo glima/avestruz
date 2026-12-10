@@ -227,7 +227,10 @@
 //! ([`FeedMode`](crate::nostr::feed::FeedMode)). Articles are another
 //! list ([`Listing`](crate::nostr::feed::Listing)), asked for by
 //! themselves: a list that is to show them, or to show them no longer,
-//! starts over. Read without replies, an older
+//! gives way to the list of the other, and is kept aside for coming back
+//! to ([`FeedState::change_places`](crate::state::FeedState::change_places)).
+//! What was asked for a list kept aside still finds it, and is asked for
+//! as what that list is made of. Read without replies, an older
 //! page may bring only replies, which is nothing to show: the list then
 //! looks further back on its own, up to
 //! [`BARREN_PAGES_MAX`](crate::state::BARREN_PAGES_MAX) pages, and after

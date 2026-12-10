@@ -223,6 +223,7 @@ impl cosmic::Application for AppModel {
             login_progress: LoginProgress::Idle,
             signer: Signer::default(),
             following: FeedState::new(0),
+            following_aside: None,
             follows: None,
             feeds_made: 0,
             feed_checked_at: None,

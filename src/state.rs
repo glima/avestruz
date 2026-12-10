@@ -62,7 +62,7 @@ use crate::nostr::client::PersonLists;
 use crate::nostr::client::{NostrService, RelayUse};
 use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::engagement::{Doer, Engagement, Left, Mark};
-use crate::nostr::feed::{Feed, Pending};
+use crate::nostr::feed::{Feed, Listing, Pending};
 use crate::nostr::mentions::Mentioned;
 use crate::nostr::models::{HandlerAddress, Note, Profile};
 use crate::nostr::notifications::Notifications;
@@ -153,12 +153,19 @@ pub struct FeedState {
     /// store and the relays for it comes back with this, and finds the list
     /// or finds it gone: a feed that started over, a profile that was closed.
     pub id: u64,
+    /// What it is made of: what the store and the relays are asked for
+    /// to fill it, for as long as there is this list.
+    pub listing: Listing,
     /// Its notes, newest first.
     pub feed: Feed,
     /// How tall each of its rows has measured, by note.
     pub heights: RowHeights<EventId>,
     /// Which of its long notes show in full.
     pub expanded: Expanded,
+    /// The store is being read for its newest notes, which is the first
+    /// thing a new list asks: until it has answered, the list has
+    /// nothing to say of having no notes.
+    pub filling: bool,
     /// The newest notes are being fetched.
     pub refreshing: bool,
     /// An older page is being fetched.
@@ -211,13 +218,20 @@ impl FeedState {
         self.end_reached && self.store_ended
     }
 
-    /// An empty list, the `id`th there has been.
+    /// An empty list of what people posted, the `id`th there has been.
     pub fn new(id: u64) -> Self {
+        Self::of(Listing::default(), id)
+    }
+
+    /// An empty list made of `listing`, the `id`th there has been.
+    pub fn of(listing: Listing, id: u64) -> Self {
         Self {
             id,
+            listing,
             feed: Feed::default(),
             heights: RowHeights::default(),
             expanded: Expanded::default(),
+            filling: false,
             refreshing: false,
             loading_older: false,
             reading_store: false,
@@ -231,6 +245,27 @@ impl FeedState {
             pending: Pending::default(),
             show_when_fetched: false,
             marked: None,
+        }
+    }
+
+    /// Have `shown` be the list made of what `fresh` is made of, with
+    /// the one it was kept `aside`: its notes, how far it was read and
+    /// what waits for it are there when it is come back to, and what was
+    /// asked of the relays for it still finds it.
+    ///
+    /// The list comes back from `aside` if one of that is kept there,
+    /// and `fresh` is not needed. Otherwise it is `fresh`, to be filled.
+    /// Returns whether it came back.
+    pub fn change_places(shown: &mut Self, aside: &mut Option<Self>, fresh: Self) -> bool {
+        match aside.as_mut().filter(|kept| kept.listing == fresh.listing) {
+            Some(kept) => {
+                std::mem::swap(shown, kept);
+                true
+            }
+            None => {
+                *aside = Some(std::mem::replace(shown, fresh));
+                false
+            }
         }
     }
 }
@@ -347,6 +382,11 @@ pub struct ProfileState {
     pub public_key: PublicKey,
     /// Their notes.
     pub notes: FeedState,
+    /// Their notes as the other thing lists are made of (their articles,
+    /// while what they posted shows, or the other way about), once both
+    /// were looked at: kept for going back to (see
+    /// [`FeedState::change_places`]).
+    pub notes_aside: Option<FeedState>,
     /// Their `npub` was copied to the clipboard.
     pub npub_copied: bool,
     /// Why following them did not happen, the last time it was tried.
@@ -386,6 +426,7 @@ impl ProfileState {
         Self {
             public_key,
             notes,
+            notes_aside: None,
             npub_copied: false,
             follow_problem: None,
             notes_top: Cell::new(0.0),
@@ -1330,6 +1371,11 @@ pub struct AppModel {
 
     /// The feed: notes from the people the account follows.
     pub following: FeedState,
+    /// The feed as the other thing lists are made of (the articles of
+    /// those people, while what they posted shows, or the other way
+    /// about), once both were looked at: kept for going back to (see
+    /// [`FeedState::change_places`]).
+    pub following_aside: Option<FeedState>,
     /// Who the account follows, by its contact list. `None` until that is
     /// known; empty when it follows nobody.
     pub follows: Option<Vec<PublicKey>>,
@@ -1479,7 +1525,33 @@ pub struct AppModel {
 #[cfg(test)]
 mod tests {
     use super::{Expanded, FeedState, ProfileState};
+    use crate::nostr::feed::Listing;
     use nostr_sdk::prelude::{EventId, Keys};
+
+    #[test]
+    fn a_list_is_kept_aside_while_the_other_shows_and_comes_back_as_it_was() {
+        let mut shown = FeedState::of(Listing::Notes, 1);
+        shown.position.set(420.0);
+        shown.settled = true;
+        let mut aside = None;
+
+        // The articles, for the first time: a new list, to be filled.
+        assert!(!FeedState::change_places(&mut shown, &mut aside, FeedState::of(Listing::Articles, 2)));
+        assert_eq!((shown.id, shown.listing, shown.settled), (2, Listing::Articles, false));
+        assert_eq!(aside.as_ref().map(|kept| kept.id), Some(1));
+        shown.position.set(77.0);
+
+        // Back: the list that was there, where it was, and no new one.
+        assert!(FeedState::change_places(&mut shown, &mut aside, FeedState::of(Listing::Notes, 3)));
+        assert_eq!((shown.id, shown.listing, shown.settled), (1, Listing::Notes, true));
+        assert_eq!(shown.position.get(), 420.0);
+        assert_eq!(aside.as_ref().map(|kept| (kept.id, kept.position.get())), Some((2, 77.0)));
+
+        // And to the articles again: those too.
+        assert!(FeedState::change_places(&mut shown, &mut aside, FeedState::of(Listing::Articles, 4)));
+        assert_eq!((shown.id, shown.position.get()), (2, 77.0));
+        assert_eq!(aside.as_ref().map(|kept| kept.id), Some(1));
+    }
 
     #[test]
     fn how_many_somebody_lists_is_not_known_until_the_relays_were_asked() {

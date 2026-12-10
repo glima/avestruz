@@ -128,10 +128,18 @@ impl AppModel {
     /// be set in another size, and measure again as they come into view.
     fn forget_row_heights(&mut self) {
         self.following.heights = RowHeights::default();
+        if let Some(aside) = &mut self.following_aside {
+            aside.heights = RowHeights::default();
+        }
         for page in &mut self.pages {
             match page {
                 Page::Thread(state) => state.heights = RowHeights::default(),
-                Page::Profile(state) => state.notes.heights = RowHeights::default(),
+                Page::Profile(state) => {
+                    state.notes.heights = RowHeights::default();
+                    if let Some(aside) = &mut state.notes_aside {
+                        aside.heights = RowHeights::default();
+                    }
+                }
                 Page::Bookmarks(page) => page.notes.heights = RowHeights::default(),
                 Page::Search(page) => page.heights = RowHeights::default(),
                 Page::Notifications(page) => page.heights = RowHeights::default(),

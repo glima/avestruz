@@ -723,13 +723,24 @@ impl AppModel {
     fn show_published(&mut self, target: Target, note: Note) -> Task<cosmic::Action<Message>> {
         let mut people = Vec::new();
         // Lists of articles are of nothing else: what was written here
-        // is no article.
+        // is no article. It goes into the list of what its author
+        // posted, which is kept aside while their articles show.
         let listed = self.config.feed_mode.listing() == Listing::Notes;
-        for state in self.profiles_mut().filter(|state| listed && state.public_key == note.author) {
-            people.extend(state.notes.feed.merge([note.clone()]));
+        for state in self.profiles_mut().filter(|state| state.public_key == note.author) {
+            let posted = if listed { Some(&mut state.notes) } else { state.notes_aside.as_mut() };
+            if let Some(posted) = posted.filter(|list| list.listing == Listing::Notes) {
+                people.extend(posted.feed.merge([note.clone()]));
+            }
         }
         match target {
-            Target::Note | Target::Quote(_) if !listed => self.look_up_people(people),
+            // With the articles on show, it waits with whatever else
+            // does for the feed that is kept aside.
+            Target::Note | Target::Quote(_) if !listed => {
+                if let Some(aside) = self.following_aside.as_mut().filter(|list| list.listing == Listing::Notes) {
+                    aside.pending.add(note);
+                }
+                self.look_up_people(people)
+            }
             // With whatever waited to be shown, at the top of the feed:
             // nothing that waits is older than what the feed shows.
             Target::Note | Target::Quote(_) => {

@@ -208,7 +208,7 @@
 //! | The window | `core`, `popup`, `view_state`, `screen` | `popup` is `None` while it is closed |
 //! | Who is signed in | `account`, `signer`, `login_*` | The account is a public key and whether it can sign; no secret is in the model |
 //! | The relay client | `nostr` | `None` until the store is open |
-//! | The feed | `following`, `follows`, `feeds_made`, `feed_checked_at`, `feed_modes` | A [`FeedState`](crate::state::FeedState) |
+//! | The feed | `following`, `following_aside`, `follows`, `feeds_made`, `feed_checked_at`, `feed_modes` | A [`FeedState`](crate::state::FeedState), and the one of the other thing lists are made of, kept for going back to |
 //! | What is open over the feed | `pages` | A stack of [`Page`](crate::state::Page): threads, profiles, the bookmarks, searches, the notifications |
 //! | What the account is told of | `notifications`, `notification_tabs` | A [`NotificationsState`](crate::state::NotificationsState): kept up while no page shows it, for the count of what is new |
 //! | Writing | `composer`, `compose_tabs`, `drafts`, `drafts_kept`, `draft_path` | The editor's content is here, not in the editor, and so is what is written as it would show, while that is looked at |
