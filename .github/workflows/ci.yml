@@ -41,6 +41,15 @@ jobs:
             gstreamer1.0-plugins-base \
             gstreamer1.0-plugins-good
 
+      # What a release runs before it makes the source RPM, here so that a
+      # mistake is found on the commit that makes it and not on a tag. The
+      # spec itself is parsed only where there is an rpmspec: at a release.
+      - name: Check the RPM packaging and the release workflow
+        run: |
+          sudo apt-get install -y python3-yaml shellcheck
+          python3 -B -m unittest discover -s packaging/rpm -p 'test_*.py'
+          shellcheck packaging/rpm/build-srpm.sh
+
       - name: Install just
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
 

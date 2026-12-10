@@ -103,9 +103,74 @@ jobs:
           path: dist/*
           overwrite: true
 
+  # The source RPM COPR builds from: the release's sources with every
+  # dependency in them, so that it compiles with no network. It is a
+  # release asset whether or not it is sent to COPR.
+  srpm:
+    name: Build source RPM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # Fedora 45, pinned. Only where the source RPM is put together and
+    # handed over: which Fedora releases it is built for is COPR's to say.
+    container:
+      image: registry.fedoraproject.org/fedora@sha256:781a22526f6639ccf964f54f4974e45f61354ac2d3840381fc00619984f620ce
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install source-packaging tools
+        run: dnf install -y git cargo python3 python3-pyyaml rpm-build xz desktop-file-utils ShellCheck perl-Digest-SHA
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Trust the runner-owned checkout
+        # The Fedora container runs as root; the mounted checkout belongs to
+        # the host runner. checkout's temporary HOME does not cover later steps.
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Check packaging
+        run: |
+          python3 -B -m unittest discover -s packaging/rpm -p 'test_*.py'
+          shellcheck packaging/rpm/build-srpm.sh
+
+      - name: Prepare the source RPM from the release tag
+        run: |
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A source RPM requires a stable vX.Y.Z release tag."
+            exit 1
+          fi
+          # Fail closed if someone moved the tag after this release started.
+          tag_commit=$(git rev-parse --verify "${GITHUB_REF}^{commit}")
+          checkout_commit=$(git rev-parse --verify HEAD)
+          test "$tag_commit" = "$checkout_commit"
+          bash packaging/rpm/build-srpm.sh "$GITHUB_REF" 1
+
+      - name: Stage the source RPM
+        run: |
+          # Flatten the commit directory so the release's *.rpm globs include
+          # this file in assets, checksums, and both provenance attestations.
+          mkdir -p source-rpms
+          cp target/srpm/*/*.src.rpm source-rpms/
+
+      - name: Upload the source RPM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-srpm
+          path: source-rpms/*.src.rpm
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
   release:
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [build, srpm]
     permissions:
       contents: write
       id-token: write
@@ -226,3 +291,69 @@ jobs:
       base64-subjects: ${{ needs.release.outputs.hashes }}
       upload-assets: true
       upload-tag-name: ${{ github.ref_name }}
+
+  # The Fedora packages (see packaging/rpm/README.md): the source RPM of this
+  # release is handed to COPR, which builds it for every Fedora it is set up
+  # for. Off until the repository says otherwise: the variable COPR_ENABLED,
+  # and the secret COPR_CONFIG to submit with.
+  #
+  # Keep this in the same workflow: a release created with GITHUB_TOKEN does
+  # not trigger another workflow listening for `release: published`.
+  copr:
+    name: Publish the source RPM to COPR
+    needs: [release, provenance]
+    if: github.repository == 'glima/avestruz' && startsWith(github.ref, 'refs/tags/v') && vars.COPR_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # Fedora 45, pinned. Only where the source RPM is put together and
+    # handed over: which Fedora releases it is built for is COPR's to say.
+    container:
+      image: registry.fedoraproject.org/fedora@sha256:781a22526f6639ccf964f54f4974e45f61354ac2d3840381fc00619984f620ce
+    defaults:
+      run:
+        shell: bash
+    concurrency:
+      group: copr-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      COPR_PROJECT: limachaves/avestruz
+
+    steps:
+      - name: Check publishing credential
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: |
+          if [[ -z "$COPR_CONFIG" ]]; then
+            echo "::error::COPR_ENABLED is true, but the COPR_CONFIG Actions secret is missing."
+            exit 1
+          fi
+
+      - name: Install COPR client
+        run: dnf install -y copr-cli
+
+      - name: Download the published source RPM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-srpm
+          path: source-rpms
+
+      - name: Submit the source RPM to COPR
+        env:
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: |
+          umask 077
+          config=$(mktemp "$RUNNER_TEMP/copr-config.XXXXXXXX")
+          trap 'rm -f -- "$config"' EXIT
+          printf '%s\n' "$COPR_CONFIG" > "$config"
+          unset COPR_CONFIG
+          # Do not retry automatically: a lost response may still have queued
+          # a build. Inspect COPR before resubmitting after a partial failure.
+          copr-cli --config "$config" build --nowait --enable-net off \
+            "$COPR_PROJECT" source-rpms/*.src.rpm
+          {
+            echo "### COPR source RPM submitted"
+            echo "$GITHUB_REF_NAME was submitted to [$COPR_PROJECT](https://copr.fedorainfracloud.org/coprs/$COPR_PROJECT/)."
+            echo "COPR builds asynchronously for all enabled project targets; this job confirms submission, not build success."
+          } >> "$GITHUB_STEP_SUMMARY"

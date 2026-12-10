@@ -34,6 +34,10 @@ build-debug *args:
 # Compiles with release profile
 build-release *args: (build-debug '--release' args)
 
+# Prepares the vendored source RPM for COPR (does not compile or upload)
+build-srpm ref='HEAD' release='1':
+    bash packaging/rpm/build-srpm.sh {{ quote(ref) }} {{ quote(release) }}
+
 # Runs a formatting check, clippy check, unused dependency check, commit-message check, licence check, and security audit
 check *args:
     #!/usr/bin/env bash
