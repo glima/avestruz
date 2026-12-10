@@ -181,7 +181,9 @@ A Nostr key cannot be changed: whoever has your `nsec` can sign as you.
 - **Releases.** Every release ships a `SHA256SUMS` file and two provenance
   attestations covering every package: GitHub build provenance
   (`provenance.sigstore`) and SLSA level 3 provenance
-  (`multiple.intoto.jsonl`), both signed keylessly with Sigstore.
+  (`multiple.intoto.jsonl`), both signed keylessly with Sigstore. The
+  Fedora COPR packages are built from the release's source RPM, which is
+  one of the files those cover.
 
 ### Verifying a download
 

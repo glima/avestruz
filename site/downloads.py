@@ -71,7 +71,8 @@ def table(release: dict) -> str:
     return (
         '<article class="card install-card downloads">\n'
         "  <h3>Packages</h3>\n"
-        f'  <p>From the latest release, <a href="{url}">{tag}</a>. They name what the applet needs to run.</p>\n'
+        f'  <p>From the latest release, <a href="{url}">{tag}</a>. They name what the applet needs to run, '
+        "and don't update themselves: on Fedora, prefer COPR.</p>\n"
         '  <div class="table-wrap"><table>\n'
         "    <tbody>\n      " + "\n      ".join(rows) + "\n    </tbody>\n"
         "  </table></div>\n"

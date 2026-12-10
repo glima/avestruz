@@ -237,9 +237,16 @@
     <section id="install" class="install band">
       <div class="section-head">
         <h2>Get it</h2>
-        <p>Packages for Debian, Ubuntu and RPM distributions, a tarball for the rest, or build it from source.</p>
+        <p>A repository for Fedora, packages for Debian, Ubuntu and RPM distributions, a tarball for the rest, or build it from source.</p>
       </div>
       <div class="install-grid">
+        <article class="card install-card">
+          <h3>Fedora (COPR)</h3>
+          <p>Fedora 44 and 45, x86_64 and aarch64. Updates arrive with your normal system updates.</p>
+          <div class="code"><pre><code>sudo dnf copr enable limachaves/avestruz
+sudo dnf install cosmic-applet-avestruz</code></pre><button class="copy" type="button" hidden>Copy</button></div>
+          <p class="note">Built by <a href="https://copr.fedorainfracloud.org/coprs/limachaves/avestruz/">COPR</a> from each release's sources.</p>
+        </article>
         <!-- downloads -->
         <article class="card install-card">
           <h3>From source</h3>

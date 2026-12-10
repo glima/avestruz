@@ -88,6 +88,14 @@ contacts and where its code lives, in the guide's
 
 ## Installing
 
+| Your system | Install from | Updates |
+|---|---|---|
+| Fedora 44 or 45 | [COPR](#fedora-copr) | With your system updates |
+| Debian, Ubuntu, Pop!_OS | The `.deb` of a [release](https://github.com/glima/avestruz/releases/latest) | Install each new release |
+| Other RPM distributions | The `.rpm` of a release | Install each new release |
+| Any other distribution | The tarball of a release | Install each new release |
+| Anything, or to work on Avestruz | [Source](#building) | Pull and rebuild |
+
 A release has a `.deb` and an `.rpm` for x86_64 and aarch64, and a
 tarball of the same files for anything else, with their checksums
 (`SHA256SUMS`). The packages name what the applet needs to run, and
@@ -95,6 +103,24 @@ recommend the GStreamer plugins most videos are decoded with and yt-dlp
 for YouTube; what yt-dlp itself needs to read YouTube is said under
 [Building](#building). Once installed, add **Avestruz** to the panel
 from COSMIC Settings → Desktop → Panel → Applets.
+
+### Fedora (COPR)
+
+The [COPR repository](https://copr.fedorainfracloud.org/coprs/limachaves/avestruz/)
+has packages for Fedora 44 and 45, x86_64 and aarch64, built from each
+release's sources with Fedora's own toolchain. They are for DNF-managed
+systems, not the immutable editions. If `dnf copr` is unavailable,
+install `dnf5-plugins` first (`dnf-plugins-core` for DNF4).
+
+```sh
+sudo dnf copr enable limachaves/avestruz
+sudo dnf install cosmic-applet-avestruz
+```
+
+Updates arrive with normal system updates (`sudo dnf upgrade`). What most
+videos are encoded in is decoded by RPM Fusion's `gstreamer1-libav`, which
+COPR can't name. For how the packages are made and published, see the
+[maintainer guide](packaging/rpm/README.md).
 
 ## Building
 
@@ -258,6 +284,7 @@ build.rs            # Writes the list of tests the docs show
 i18n/               # What the interface says, by language (Fluent)
 resources/          # The icon, the desktop entry, the metainfo, the screenshot
 site/               # The website, and the scripts that make its scene
+packaging/          # The Fedora source package COPR builds from, and how it is published
 .github/            # What GitHub runs: the checks and tests on every push, code scanning, dependency updates, the website, and a release for every `vX.Y.Z` tag
 fuzz/               # The fuzz targets, a crate of their own (cargo-fuzz)
 docs/               # The script that draws the docs' diagrams
