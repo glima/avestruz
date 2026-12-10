@@ -30,6 +30,7 @@ use crate::handlers::feed::fetch_profiles;
 use crate::messages::Message;
 use crate::nostr::app::App;
 use crate::nostr::client::{FetchError, FollowError, PersonLists};
+use crate::nostr::models::Note;
 use crate::nostr::nip05;
 use crate::state::{AppModel, AppOnShow, FollowProblem, Nip05Check, Nip05State, Page, ProfileState, ViewState};
 use crate::views::components::Held;
@@ -83,6 +84,8 @@ impl AppModel {
         let notes = self.new_feed();
         let list = notes.id;
         let opened = self.open_page(Page::Profile(Box::new(ProfileState::new(public_key, notes))));
+        // What they say about themselves, if that is known already.
+        let about = self.read_about(public_key);
 
         // Asked about here and now, whatever was asked before: the store
         // for what it has, and the relays for anything newer.
@@ -127,6 +130,7 @@ impl AppModel {
         };
         Task::batch([
             opened,
+            about,
             stored,
             fetched,
             stored_apps,
@@ -145,6 +149,71 @@ impl AppModel {
     fn read_under(&self, state: &ProfileState) -> Option<Held<EventId>> {
         let among_the_notes = state.notes.position.get() >= state.notes_top.get();
         among_the_notes.then(|| self.row_read_in(state.notes.id)).flatten()
+    }
+
+    /// Have the profiles of `person` that are open show what they say
+    /// about themselves as it is known now, read as what a note says is
+    /// (see [`Note::about`]): whoever it names is looked up, and so are
+    /// the notes it quotes and whatever else it names, in the store and
+    /// on the relays, as those of a note being written are. Nothing, if
+    /// it is what they show already.
+    ///
+    /// What they say is above their notes. Under a reader who is among
+    /// the notes, the row they are reading is kept where it is.
+    pub(crate) fn read_about(&mut self, person: PublicKey) -> Task<cosmic::Action<Message>> {
+        let known = self.profiles.get(&person);
+        let about = known
+            .and_then(|profile| Some((profile.about.as_deref()?.trim(), profile.emoji.as_slice())))
+            .filter(|(about, _)| !about.is_empty())
+            .map(|(about, emoji)| Note::about(about, emoji, person));
+        // What it says, whatever was found of what it names since.
+        let says = |about: Option<&Note>| about.map(|about| about.content.clone());
+        let changed = self.show_about(person, about.as_ref(), |shown| says(shown) != says(about.as_ref()));
+        let (Some(about), true) = (about, changed) else {
+            return Task::none();
+        };
+        let people = self.look_up_people(about.people().collect());
+        let named = match self.nostr.clone().filter(|_| about.names_something()) {
+            Some(service) => Task::perform(async move { service.quoting(about).await }, move |about| {
+                cosmic::Action::App(Message::AboutNamed { person, about: Box::new(about) })
+            }),
+            None => Task::none(),
+        };
+        Task::batch([people, named])
+    }
+
+    /// What `person` says about themselves came back with the notes it
+    /// quotes and whatever else it names, as far as they were found:
+    /// their profiles show it so, if that is still what they say.
+    pub fn handle_about_named(&mut self, person: PublicKey, about: Note) -> Task<cosmic::Action<Message>> {
+        let found = |shown: Option<&Note>| shown.is_some_and(|shown| shown.content == about.content && *shown != about);
+        if self.show_about(person, Some(&about), found) { self.look_up_people(about.people().collect()) } else { Task::none() }
+    }
+
+    /// Have the open profiles of `person` whose own `gives_way` show
+    /// `about` for what they say about themselves, keeping the row that
+    /// is being read among their notes where it is. Returns whether any
+    /// did.
+    fn show_about(&mut self, person: PublicKey, about: Option<&Note>, gives_way: impl Fn(Option<&Note>) -> bool) -> bool {
+        let reading: Vec<(u64, Option<Held<EventId>>)> = self
+            .pages
+            .iter()
+            .filter_map(|page| match page {
+                Page::Profile(state) if state.public_key == person && gives_way(state.about.as_ref()) => Some(state),
+                _ => None,
+            })
+            .map(|state| (state.notes.id, self.read_under(state)))
+            .collect();
+        for state in self.profiles_mut() {
+            let Some((_, held)) = reading.iter().find(|(list, _)| *list == state.notes.id) else {
+                continue;
+            };
+            state.about = about.cloned();
+            if let Some(held) = held {
+                state.notes.held.set(Some(*held));
+            }
+        }
+        !reading.is_empty()
     }
 
     /// Who `person` follows and which relays they list were read from

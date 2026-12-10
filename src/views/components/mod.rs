@@ -71,7 +71,7 @@ pub use media_placeholder::{MediaPlaceholder, shown_size};
 pub use menu::{MENU_GAP, MENU_WIDTH, choice_menu, menu, menu_at, menu_height, menu_label_width, menu_of};
 pub use note_row::{
     Bookmarking, Reacting, RowContext, RowSizes, estimated_note_height, link_line, marking, note_being_written, note_row,
-    opening_thread, said_copied,
+    note_said, opening_thread, said_copied,
 };
 pub use notification_row::{Showing, estimated_notification_height, notification_row};
 pub use picture::Picture;

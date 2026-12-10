@@ -1487,6 +1487,13 @@ pub fn note_row<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
     }
 }
 
+/// What `note` says, all of it, and nothing else of a row: neither who
+/// says it nor the line of actions. What somebody says about
+/// themselves, on their profile (see [`Note::about`]).
+pub fn note_said<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
+    said(widget::Column::new().spacing(NOTE_SPACING).width(Length::Fill), note, context, Reading::Whole).into()
+}
+
 /// A note that is being written, as its row would show it once it is out:
 /// who writes it, and all it says. Without the line of actions and the
 /// line under a row: there is nothing to act on yet, and no row after it.
@@ -1619,7 +1626,7 @@ fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
 mod tests {
     use super::{
         Bookmarking, NOTE_ACTION_WIDTH, NOTE_SPACING, NoteLink, Reacting, RowContext, RowSizes, SEEN_WIDTH,
-        estimated_note_height, fold_height, note_being_written, note_row, opening_thread, relay_name, seen_on_width,
+        estimated_note_height, fold_height, note_being_written, note_row, note_said, opening_thread, relay_name, seen_on_width,
     };
     use crate::emoji::Group;
     use crate::http::Unfetched;
@@ -2646,6 +2653,69 @@ mod tests {
             }
         }
         messages
+    }
+
+    #[test]
+    fn what_somebody_says_about_themselves_names_people_and_leads_to_them() {
+        use nostr_sdk::prelude::ToBech32;
+        let (person, sponsor) = (Keys::generate().public_key(), Keys::generate().public_key());
+        let about = Note::about(&format!("nostr:{} pays for this", sponsor.to_bech32().unwrap()), &[], person);
+        let (profiles, images, previews) = (HashMap::new(), no_images(), no_previews());
+        let (engagement, seen_on) = (HashMap::new(), HashMap::new());
+        let (videos, expanded) = (Videos::default(), Expanded::default());
+        let context = RowContext {
+            profiles: &profiles,
+            images: &images,
+            previews: &previews,
+            videos: &videos,
+            engagement: &engagement,
+            seen_on: &seen_on,
+            now: 0,
+            accent: Color::WHITE,
+            can_publish: true,
+            repost_menu: None,
+            share_menu: None,
+            who: None,
+            via: None,
+            seen: None,
+            reacting: Reacting::NONE,
+            expanded: &expanded,
+            marked: None,
+            share_copied: None,
+            site_opening: None,
+            picture_copied: None,
+            bookmarking: Bookmarking::Unavailable,
+            menu_open: false,
+            sizes: RowSizes::new(SIZE),
+        };
+        let mut renderer = crate::views::components::testing::renderer();
+        let mut interface =
+            UserInterface::build(note_said(&about, &context), Size::new(WIDTH, 300.0), Cache::new(), &mut renderer);
+        // Pressed all over: what it names leads to them, and there is
+        // nothing of a row around it to press, neither who says it nor
+        // a line of actions.
+        let mut messages = Vec::new();
+        for (x, y) in (0..300).step_by(6).flat_map(|y| (0..WIDTH as usize).step_by(12).map(move |x| (x, y))) {
+            let point = Point::new(x as f32, y as f32);
+            for event in [
+                mouse::Event::CursorMoved { position: point },
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                let _ = interface.update(
+                    &[Event::Mouse(event)],
+                    mouse::Cursor::Available(point),
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
+            }
+        }
+        assert!(!messages.is_empty());
+        assert!(
+            messages.iter().all(|message| matches!(message, Message::OpenProfile(opened) if *opened == sponsor)),
+            "{messages:?}"
+        );
     }
 
     #[test]

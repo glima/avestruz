@@ -791,6 +791,7 @@ impl AppModel {
                 Task::none()
             }
             Message::CollapseNote(id) => self.handle_collapse_note(id),
+            Message::AboutNamed { person, about } => self.handle_about_named(person, *about),
             Message::RecommendedApps { person, asked, apps } => self.handle_recommended_apps(person, asked, apps),
             Message::PersonListsLoaded { person, asked, lists } => self.handle_person_lists_loaded(person, asked, lists),
             Message::OpenFollowing(person) => self.handle_open_following(person),

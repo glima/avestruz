@@ -935,7 +935,9 @@ impl AppModel {
     fn keep_profiles(&mut self, found: Vec<(PublicKey, Profile)>) -> Task<cosmic::Action<Message>> {
         let people: Vec<PublicKey> = found.iter().map(|(person, _)| *person).collect();
         self.profiles.extend(found);
-        Task::batch(people.into_iter().map(|person| self.check_nip05(person)))
+        // And something about themselves that they hadn't said before.
+        let said: Vec<_> = people.iter().map(|person| self.read_about(*person)).collect();
+        Task::batch(people.into_iter().map(|person| self.check_nip05(person)).chain(said))
     }
 
     // =========================================================================

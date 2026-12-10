@@ -395,6 +395,11 @@ pub struct ProfileState {
     /// by the view. How far the page is scrolled when their first note is
     /// at the top of what is in view.
     pub notes_top: Cell<f32>,
+    /// What they say about themselves, read as what a note says is,
+    /// with the notes it quotes and whatever else it names, as far as
+    /// they were found: `None` while they say nothing, or nothing is
+    /// known of them (see [`Note::about`]).
+    pub about: Option<Note>,
     /// The apps they recommend (NIP-89), each as it says what it is, in
     /// the order they recommend them in: those that were found.
     pub apps: Vec<App>,
@@ -427,6 +432,7 @@ impl ProfileState {
             public_key,
             notes,
             notes_aside: None,
+            about: None,
             npub_copied: false,
             follow_problem: None,
             notes_top: Cell::new(0.0),

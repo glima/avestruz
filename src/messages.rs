@@ -474,6 +474,8 @@ pub enum Message {
     ViaLoaded { address: HandlerAddress, asked: bool, said: Option<Box<Profile>> },
     /// Put what a client says of itself away
     CloseVia,
+    /// What this person says about themselves, with the notes it quotes and whatever else it names, as far as they were found
+    AboutNamed { person: PublicKey, about: Box<Note> },
     /// The apps this person recommends, each as it says what it is, from the store (`asked` is false) or after asking the relays
     RecommendedApps { person: PublicKey, asked: bool, apps: Vec<App> },
     /// Who this person follows and which relays they list, from the store (`asked` is false) or after asking the relays

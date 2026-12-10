@@ -456,6 +456,33 @@ impl Note {
         }
     }
 
+    /// What `person` says about themselves, `about`, read as what a note
+    /// says is: whoever it names is named, a note it quotes is a card,
+    /// and so is an article, a website or an app it gives the address
+    /// of, once whoever has them added them (see [`Self::being_written`]).
+    /// With the emoji of their own it is written with, `emoji` (NIP-30).
+    ///
+    /// It is no note: it is known by who says it, so that no two that
+    /// are open are taken for each other, and it was written at no
+    /// time. A page it links to has no preview under it: a profile has
+    /// a line of its own for their website.
+    pub fn about(about: &str, emoji: &[CustomEmoji], person: PublicKey) -> Self {
+        let said: Vec<Tag> =
+            emoji.iter().filter_map(|emoji| Tag::parse(["emoji", emoji.shortcode.as_str(), emoji.url.as_str()]).ok()).collect();
+        let mut note = Self::being_written(about.trim(), &said, person, 0);
+        note.id = EventId::from_byte_array(person.to_bytes());
+        note.content.preview = None;
+        note
+    }
+
+    /// Whether this names anything that is shown as more than its
+    /// address once it is found: a note it quotes, an article, a
+    /// website or an app.
+    pub fn names_something(&self) -> bool {
+        let said = &self.content;
+        !(said.quotes.is_empty() && said.articles.is_empty() && said.sites.is_empty() && said.apps.is_empty())
+    }
+
     /// As [`Self::being_written`], of a highlight: `highlighted`, the
     /// passage and the page it is from, with `comment` for what `author`
     /// says of it.
@@ -799,6 +826,39 @@ mod tests {
             Tag::parse(["e", &id(1).to_hex()]).unwrap(),
         ]);
         assert_eq!(note_reply_to(&tags), Some(ReplyTo { root: id(1), parent: id(1) }));
+    }
+
+    #[test]
+    fn what_somebody_says_about_themselves_is_read_as_what_a_note_says() {
+        use crate::nostr::content::{CustomEmoji, Segment};
+        let (person, sponsor) = (Keys::generate().public_key(), Keys::generate().public_key());
+        let quoted = EventBuilder::new(Kind::TextNote, "worth a look").finalize(&Keys::generate()).unwrap();
+        let emoji = CustomEmoji { shortcode: "bolt".into(), url: "https://example.com/bolt.png".into() };
+        let said = format!(
+            "  all news :bolt:\n\n➤ Sponsors: nostr:{} and https://example.com/us\nnostr:{}  ",
+            sponsor.to_bech32().unwrap(),
+            quoted.id.to_bech32().unwrap()
+        );
+        let about = Note::about(&said, std::slice::from_ref(&emoji), person);
+
+        // Whoever it names is named, and the emoji of their own is one.
+        assert!(about.content.segments.contains(&Segment::Mention(sponsor)));
+        assert!(about.content.segments.contains(&Segment::Emoji(emoji.clone())));
+        assert!(about.people().any(|named| named == sponsor));
+        // The note it quotes is to be looked for, as a note's is.
+        assert_eq!(about.content.quotes.iter().map(|quote| quote.id).collect::<Vec<_>>(), [quoted.id]);
+        assert!(about.names_something());
+        // All of it, with no page shown under it, and no space around it.
+        assert!(about.content.whole.is_none() && about.content.preview.is_none());
+        assert_eq!(about.content, Note::about(said.trim(), &[emoji], person).content);
+        // It is known by who says it: no two are taken for each other.
+        assert_eq!(about.id.as_bytes(), &person.to_bytes());
+        assert_ne!(Note::about("the same", &[], person).id, Note::about("the same", &[], sponsor).id);
+
+        // Plain words name nothing.
+        let plain = Note::about("just words, and https://example.com", &[], person);
+        assert!(!plain.names_something());
+        assert_eq!(plain.people().collect::<Vec<_>>(), [person]);
     }
 
     #[test]

@@ -334,6 +334,16 @@
 //! theirs, which it is asked when the profile opens. A note there opens its
 //! thread, and Back returns to the profile where it was left.
 //!
+//! What they say of themselves is read as what a note says is (see
+//! **Note content**): whoever it names by an `npub` or an `nprofile`
+//! shows by name and leads to their profile, links lead where they
+//! say, Markdown is honoured, and a note, an article, a website or an
+//! app it gives the address of shows as its card, looked for in the
+//! store and on the relays as a note's are. The cards come when they
+//! are found: under a reader who is among the notes by then, the note
+//! being read stays where it is. A page it links to gets no preview
+//! under it; a profile has a line of its own for a website.
+//!
 //! A click on their picture shows it enlarged: whole, and not the round
 //! middle of it, as large as it came and no larger than the popup has
 //! room for, over the profile, which is dimmed under it. It takes no
