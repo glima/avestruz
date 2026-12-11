@@ -401,6 +401,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             Segment::Picture(which) => note.content.images.get(*which).map(|image| image_height(image, width)),
             Segment::Video(which) => note.content.videos.get(*which).map(played),
             Segment::App(_) => Some(app_card_height(sizes, width)),
+            Segment::Preview(_) => Some(link_preview_height(sizes)),
             _ => None,
         })
         .sum();
@@ -436,7 +437,8 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             spacing + article_head_height(article, sizes, width) + if topics > 0.0 { spacing + topics } else { 0.0 }
         }
     });
-    let preview = note.content.previews.len() as f32 * (spacing + link_preview_height(sizes));
+    // And the previews that do not.
+    let preview = note.content.previews_under(in_full).count() as f32 * (spacing + link_preview_height(sizes));
     let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
     article + text + fold + highlight + images + videos + quotes + named + sites + apps + preview
 }
@@ -581,6 +583,7 @@ impl NoteLink {
             | Segment::Picture(_)
             | Segment::Video(_)
             | Segment::App(_)
+            | Segment::Preview(_)
             | Segment::Block(_) => None,
         }
     }
@@ -684,7 +687,7 @@ fn spans<'a>(
                     ImageState::Ready(_) | ImageState::Loading => emoji_text::place(sizes.text()),
                 },
                 // What stands apart is no part of a line of text.
-                Segment::Block(_) | Segment::Picture(_) | Segment::Video(_) | Segment::App(_) => span(""),
+                Segment::Block(_) | Segment::Picture(_) | Segment::Video(_) | Segment::App(_) | Segment::Preview(_) => span(""),
             };
             match NoteLink::of(segment) {
                 Some(link) => shown.link(link),
@@ -790,6 +793,7 @@ fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'
             [Segment::Picture(which)] => content.images.get(*which).map(|image| note_image(image, context)),
             [Segment::Video(which)] => content.videos.get(*which).map(|video| note_video(video, context)),
             [Segment::App(which)] => content.apps.get(*which).map(|link| note_app(note, *which, link, context)),
+            [Segment::Preview(which)] => content.previews.get(*which).and_then(|page| note_preview(note, *which, page, context)),
             text => Some(lines(text, context, &faces, false, Length::Fill)),
         });
     }
@@ -802,6 +806,18 @@ fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'
 fn note_app<'a>(note: &'a Note, which: usize, link: &'a AppLink, context: &RowContext<'a>) -> Element<'a, Message> {
     let showing = Showing { in_full: context.expanded.has_app(&note.id, which), toggle: Message::ToggleAppCard(note.id, which) };
     app_card(AppShown::named(link, note.app_named(link)), showing, context)
+}
+
+/// The preview of `page`, the `which`th of those `note` has: its card,
+/// or the video it turned out to be, once that was played. Nothing, if
+/// the page has nothing to say.
+fn note_preview<'a>(note: &'a Note, which: usize, page: &'a str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+    if context.videos.opened.contains(page) {
+        let label = reqwest::Url::parse(page).map_or_else(|_| page.to_string(), |url| link_label(&url));
+        Some(video_box(page, label, None, &[], context))
+    } else {
+        link_preview(note.id, which, page, context)
+    }
 }
 
 /// One of a note's videos: what plays it, or what plays what is sound
@@ -1442,13 +1458,9 @@ pub(super) fn said<'a>(
     for (which, link) in note.content.apps_under(in_full) {
         column = column.push(note_app(note, which, link, context));
     }
-    for (which, page) in note.content.previews.iter().enumerate() {
-        column = column.push_maybe(if context.videos.opened.contains(page) {
-            let label = reqwest::Url::parse(page).map_or_else(|_| page.clone(), |url| link_label(&url));
-            Some(video_box(page, label, None, &[], context))
-        } else {
-            link_preview(note.id, which, page, context)
-        });
+    // The previews that do not stand in the text, likewise.
+    for (which, page) in note.content.previews_under(in_full) {
+        column = column.push_maybe(note_preview(note, which, page, context));
     }
     // What an opened article is about, under all of it.
     column.push_maybe(note.article.as_ref().filter(|article| article.whole).and_then(|article| article_topics(article, context)))
@@ -2217,7 +2229,7 @@ mod tests {
     }
 
     #[test]
-    fn a_note_that_links_to_two_pages_has_a_card_for_each_and_one_that_links_to_more_for_the_last_two() {
+    fn a_note_that_links_to_two_pages_has_a_card_under_each_link_and_one_that_links_to_more_for_the_last_two() {
         let (first, second) = ("https://example.com/a/page", "https://example.org/another");
         let one = note(&format!("worth reading\n{second}"));
         let two = note(&format!("worth reading\n{first}\n{second}"));
@@ -2227,15 +2239,30 @@ mod tests {
         let line = super::line_height(SIZE);
         let taken = |note: &Note| estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
 
-        // Room is kept for both while they are asked, under the line
-        // each link is on; and it is what the row was taken to be.
+        // Each stands under the line that links to its page: the text,
+        // the first, the line of the second, the second.
+        assert!(matches!(
+            two.content.segments.as_slice(),
+            [
+                content::Segment::Text(_),
+                content::Segment::Link { .. },
+                content::Segment::Preview(0),
+                content::Segment::Link { .. },
+                content::Segment::Preview(1)
+            ]
+        ));
+
+        // Room is kept for both while they are asked, each under its
+        // line, with the room there is between the parts of a note; and
+        // it is what the row was taken to be.
+        let between = f32::from(NOTE_SPACING);
         let waiting = measured_height(&two);
-        assert!((waiting - measured_height(&one) - card - line).abs() < 0.01, "{waiting}");
+        assert!((waiting - measured_height(&one) - card - line - between).abs() < 0.01, "{waiting}");
         assert!((measured_height(&three) - waiting - line).abs() < 0.01);
-        assert!((taken(&two) - taken(&one) - card - line).abs() < 0.01);
+        assert!((taken(&two) - taken(&one) - card - line - between).abs() < 0.01);
 
         // Each is the card of its own page, and as tall when it is there:
-        // the first over the second, as the note links to them.
+        // the first over the line of the second, and the second under it.
         let mut found = previews_knowing(first, Some(page(Some("The first."), None)));
         assert!(found.begin(&second.to_string()));
         found.finish(second.to_string(), Ok(Linked::Video));

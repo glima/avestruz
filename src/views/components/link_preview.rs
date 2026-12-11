@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-//! The preview of a web page a note links to: a card under the note with
+//! The preview of a web page a note links to: a card under the line that
+//! links to it (see [`Segment::Preview`](crate::nostr::content::Segment::Preview)), with
 //! the picture the page is shared with, the site it is on, its title and a
 //! few words about it. A click opens the page.
 //!

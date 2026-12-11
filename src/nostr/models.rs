@@ -475,7 +475,7 @@ impl Note {
             emoji.iter().filter_map(|emoji| Tag::parse(["emoji", emoji.shortcode.as_str(), emoji.url.as_str()]).ok()).collect();
         let mut note = Self::being_written(about.trim(), &said, person, 0);
         note.id = EventId::from_byte_array(person.to_bytes());
-        note.content.previews.clear();
+        note.content.without_previews();
         note
     }
 

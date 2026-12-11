@@ -31,6 +31,7 @@
 //! marks nothing is one run, and is read as it always was.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBech32, Token, Url};
 
@@ -136,6 +137,10 @@ pub enum Segment {
     /// An app (NIP-89), where it was named, likewise: which of
     /// [`Content::apps`] it is. It shows there as its card.
     App(usize),
+    /// The preview of a web page, under the line that links to the page:
+    /// which of [`Content::previews`] it is. The link itself stays in
+    /// that line.
+    Preview(usize),
     /// What stands apart from the text, between what is before it and
     /// what is after: lines of code, a rule, a table, whose cells are
     /// pieces like these (see [`markdown`]).
@@ -146,7 +151,7 @@ impl Segment {
     /// Whether this stands apart from the text, between what is before
     /// it and what is after, rather than in a line of it.
     pub fn stands_apart(&self) -> bool {
-        matches!(self, Self::Block(_) | Self::Picture(_) | Self::Video(_) | Self::App(_))
+        matches!(self, Self::Block(_) | Self::Picture(_) | Self::Video(_) | Self::App(_) | Self::Preview(_))
     }
 
     /// What this piece says as plain words, `named` saying who a mention
@@ -159,7 +164,7 @@ impl Segment {
             Self::Hashtag(tag) => format!("#{tag}"),
             Self::Emoji(emoji) => emoji.written(),
             Self::Block(Block::Code(code)) => format!(" {code} "),
-            Self::Block(Block::Rule) | Self::Picture(_) | Self::Video(_) | Self::App(_) => " ".to_string(),
+            Self::Block(Block::Rule) | Self::Picture(_) | Self::Video(_) | Self::App(_) | Self::Preview(_) => " ".to_string(),
             Self::Block(Block::Table(table)) => {
                 let cells =
                     table.rows.iter().flatten().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
@@ -439,10 +444,14 @@ pub struct Content {
     /// mentions counted as shown. What a row's height is estimated from
     /// before it has been laid out.
     pub line_chars: Vec<usize>,
-    /// The web pages shown a preview of under the note, in the order it
-    /// links to them: the last it links to, each once, and no more than
+    /// The web pages shown a preview of, in the order the note links to
+    /// them: the last it links to, each once, and no more than
     /// [`MAX_NOTE_PREVIEWS`] of them. Their links stay where they are in
-    /// the text.
+    /// the text, and each preview stands in `segments` as a
+    /// [`Segment::Preview`], under the line that links to its page (the
+    /// last that does), as in Jumble; but for those linked to past where
+    /// the text is cut and those in a table, which show under the text
+    /// ([`previews_under`](Self::previews_under)).
     pub previews: Vec<String>,
     /// The first address it links to that is not a picture's: a video's,
     /// or anything else on the web. What the key that plays a note's
@@ -629,6 +638,16 @@ struct Builder<'a> {
     prose: bool,
     /// A cell of a table is being read: nothing stands apart in one.
     in_cell: bool,
+    /// How many times each page that may be previewed was linked to so
+    /// far.
+    linked: HashMap<String, usize>,
+    /// The pages that are previewed, as an earlier reading found them,
+    /// each with how many times the note links to it: the preview of one
+    /// stands under the line that links to it the last time.
+    cards: &'a [(String, usize)],
+    /// The previews that stand under the line being read, once it ends:
+    /// which of `cards` each is of.
+    waiting: Vec<usize>,
 }
 
 impl<'a> Builder<'a> {
@@ -642,6 +661,9 @@ impl<'a> Builder<'a> {
             gap: false,
             prose: false,
             in_cell: false,
+            linked: HashMap::new(),
+            cards: &[],
+            waiting: Vec::new(),
         }
     }
 
@@ -762,6 +784,11 @@ impl<'a> Builder<'a> {
     /// The content, without the blank space the address of an image or of
     /// a quoted note left at either end of the text.
     fn finish(mut self) -> Content {
+        // A line that ends with the text ends all the same; one the text
+        // was cut in has its previews under the text, with the rest.
+        if !self.full {
+            self.stand_previews();
+        }
         if let Some(Segment::Text(first)) = self.content.segments.first_mut() {
             *first = first.trim_start().to_string();
         }
@@ -899,6 +926,27 @@ impl<'a> Builder<'a> {
     /// so far, which ends where it starts: the blank space before it is
     /// left out, and what follows it starts a line of its own.
     fn stand_apart(&mut self, apart: Segment) {
+        // The line ends here: the previews of what it links to come
+        // first.
+        self.stand_previews();
+        self.set_down(apart);
+    }
+
+    /// Set down the previews that wait for the line being read to end,
+    /// which it does here: each stands apart, under the line. Not in a
+    /// cell of a table, whose lines are not the text's.
+    fn stand_previews(&mut self) {
+        if self.in_cell {
+            return;
+        }
+        for which in std::mem::take(&mut self.waiting) {
+            self.set_down(Segment::Preview(which));
+        }
+    }
+
+    /// What [`Self::stand_apart`] does with `apart`, once the line has
+    /// ended.
+    fn set_down(&mut self, apart: Segment) {
         while let Some(Segment::Text(last) | Segment::Styled { text: last, .. }) = self.content.segments.last_mut() {
             last.truncate(last.trim_end().len());
             if !last.is_empty() {
@@ -918,7 +966,13 @@ impl<'a> Builder<'a> {
     /// Add text in `style`, as much of it as there is room for.
     fn text(&mut self, text: &str, style: Style) {
         for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
+            if index > 0 && !self.waiting.is_empty() && !self.in_cell {
+                // The line ends, and the previews of what it links to
+                // stand under it: they end it, and what follows starts
+                // a line of its own, as after a picture.
+                self.stand_previews();
+                self.gap = true;
+            } else if index > 0 {
                 self.append("\n", style);
                 self.content.line_chars.push(0);
             }
@@ -930,7 +984,11 @@ impl<'a> Builder<'a> {
                 self.cut();
                 return;
             }
-            self.append(line, style);
+            // Nothing is no text: a piece of it would stand after what
+            // stands apart, and hide that from what follows.
+            if !line.is_empty() {
+                self.append(line, style);
+            }
             // Code is wider than it is long.
             self.count(if style.code { (chars * CODE_CHARS_PER_FOUR).div_ceil(4) } else { chars });
         }
@@ -1024,8 +1082,14 @@ impl<'a> Builder<'a> {
         let video = sound || is_video(&url, self.said_of(&url));
         // The last pages linked to are the ones previewed, wherever in
         // the note they are; one linked to again, where it last is.
+        let mut card = None;
         if !video && !self.prose && may_be_page(&url) {
             let page = url.to_string();
+            // Whether this is the last time a page that is previewed is
+            // linked to: its preview stands under this line.
+            let times = self.linked.entry(page.clone()).or_default();
+            *times += 1;
+            card = self.cards.iter().position(|(card, last)| *card == page && last == times);
             let previews = &mut self.content.previews;
             previews.retain(|known| *known != page);
             previews.push(page);
@@ -1050,6 +1114,11 @@ impl<'a> Builder<'a> {
             let label = labelled(&url, label);
             let chars = label.chars().count();
             self.whole(Segment::Link { url: url.to_string(), label }, chars);
+            // Under the line the link stands in, if it does stand there:
+            // not one that was cut, nor one in a table.
+            if let Some(which) = card.filter(|_| !self.full && !self.in_cell) {
+                self.waiting.push(which);
+            }
         } else {
             // Other schemes are not followed, so they are not dressed as links.
             self.text(url.as_str(), style);
@@ -1076,11 +1145,20 @@ pub fn parse(content: &str, max_chars: usize) -> Content {
 
 /// As [`parse`], of a note whose tags say `tagged` of what is in it.
 pub fn parse_tagged(content: &str, max_chars: usize, tagged: &Tagged) -> Content {
-    let (mut cut, was_cut) = parse_up_to(content, max_chars, tagged);
+    let (mut cut, was_cut, linked) = parse_up_to(content, max_chars, tagged, &[]);
+    // Which pages are previewed is known once all of the note is read,
+    // and where a preview stands is under the line that links to its
+    // page the last time: so a note that has any is read again, knowing
+    // them.
+    let times = |page: &String| linked.get(page).copied().unwrap_or_default();
+    let cards: Vec<(String, usize)> = cut.previews.iter().map(|page| (page.clone(), times(page))).collect();
+    if !cards.is_empty() {
+        (cut, _, _) = parse_up_to(content, max_chars, tagged, &cards);
+    }
     if was_cut {
         // Read once more without a limit, for the text alone: what is
         // set aside is found past the cut the first time already.
-        let (whole, _) = parse_up_to(content, usize::MAX, tagged);
+        let (whole, _, _) = parse_up_to(content, usize::MAX, tagged, &cards);
         cut.whole = Some(Whole { segments: whole.segments, line_chars: whole.line_chars });
     }
     cut
@@ -1138,7 +1216,7 @@ pub fn parse_video(title: &str, summary: &str, max_chars: usize, tagged: &Tagged
         _ => summary.to_string(),
     };
     let mut content = parse_tagged(said.trim(), max_chars, tagged);
-    content.previews.clear();
+    content.without_previews();
 
     let title = title.trim();
     if title.is_empty() {
@@ -1196,8 +1274,10 @@ pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, tagg
     let source = match said {
         Some(("r", said)) => match Url::parse(said).ok().filter(|url| matches!(url.scheme(), "http" | "https")) {
             Some(url) => {
-                // The page read, and not one its reader names in passing.
+                // The page read, and not one its reader names in passing:
+                // under what is said of it, with where it is from.
                 if may_be_page(&url) {
+                    content.without_previews();
                     content.previews = vec![url.to_string()];
                 }
                 content.first_link = Some(url.to_string());
@@ -1237,13 +1317,20 @@ pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, tagg
 
 /// `content`, with at most `max_chars` characters of its text, and
 /// whether there was more.
-fn parse_up_to(content: &str, max_chars: usize, tagged: &Tagged) -> (Content, bool) {
+fn parse_up_to(
+    content: &str,
+    max_chars: usize,
+    tagged: &Tagged,
+    cards: &[(String, usize)],
+) -> (Content, bool, HashMap<String, usize>) {
     let mut builder = Builder::new(max_chars, tagged);
+    builder.cards = cards;
     for run in markdown::runs(content.trim()) {
         builder.run(run);
     }
     let was_cut = builder.full;
-    (builder.finish(), was_cut)
+    let linked = std::mem::take(&mut builder.linked);
+    (builder.finish(), was_cut, linked)
 }
 
 /// How many pixels a side is, as an `imeta` tag's `dim` field gives it:
@@ -1346,6 +1433,58 @@ impl Content {
         self.apps.iter().enumerate().filter(move |(which, _)| !placed.contains(which))
     }
 
+    /// The previews that show under the text, as
+    /// [the pictures that do](Self::images_under), each with which of
+    /// the [pages previewed](Self::previews) it is of.
+    pub fn previews_under(&self, in_full: bool) -> impl Iterator<Item = (usize, &String)> {
+        let placed: Vec<usize> = self
+            .text(in_full)
+            .0
+            .iter()
+            .filter_map(|segment| match segment {
+                Segment::Preview(which) => Some(*which),
+                _ => None,
+            })
+            .collect();
+        self.previews.iter().enumerate().filter(move |(which, _)| !placed.contains(which))
+    }
+
+    /// Preview none of the pages it links to: its text is then as it
+    /// was written, a line under the other where a preview stood
+    /// between two.
+    pub fn without_previews(&mut self) {
+        fn unbroken(segments: &mut Vec<Segment>) {
+            let mut at = 0;
+            while at < segments.len() {
+                if !matches!(segments.get(at), Some(Segment::Preview(_))) {
+                    at += 1;
+                    continue;
+                }
+                segments.remove(at);
+                // What a preview stood between was two lines of the
+                // text, if it was text on both sides.
+                let before =
+                    at.checked_sub(1).and_then(|before| segments.get(before)).is_some_and(|before| !before.stands_apart());
+                let after = segments.get(at).is_some_and(|after| !after.stands_apart());
+                if !(before && after) {
+                    continue;
+                }
+                if let Some(Segment::Text(before)) = at.checked_sub(1).and_then(|before| segments.get_mut(before)) {
+                    before.push('\n');
+                } else if let Some(Segment::Text(after)) = segments.get_mut(at) {
+                    after.insert(0, '\n');
+                } else {
+                    segments.insert(at, Segment::Text("\n".to_string()));
+                }
+            }
+        }
+        self.previews.clear();
+        unbroken(&mut self.segments);
+        if let Some(whole) = &mut self.whole {
+            unbroken(&mut whole.segments);
+        }
+    }
+
     /// The emoji of its own that its text names, each once, in the order
     /// they first stand: in all of the text.
     pub fn emoji(&self) -> Vec<CustomEmoji> {
@@ -1396,8 +1535,13 @@ mod tests {
         Segment::Link { url: url.to_string(), label: label.to_string() }
     }
 
+    /// What a note says, as the pieces of its text: without where the
+    /// previews of the pages it links to stand in it, which is told of
+    /// by itself.
     fn segments(content: &str) -> Vec<Segment> {
-        parse(content, 10_000).segments
+        let mut segments = parse(content, 10_000).segments;
+        segments.retain(|segment| !matches!(segment, Segment::Preview(_)));
+        segments
     }
 
     #[test]
@@ -1744,7 +1888,7 @@ mod tests {
         for url in ["https://example.com/drawing.svg", "https://example.com/page"] {
             let content = parse(url, 10_000);
             assert!(content.images.is_empty(), "{url}");
-            assert!(matches!(&content.segments[..], [Segment::Link { .. }]), "{url}");
+            assert!(matches!(&content.segments[..], [Segment::Link { .. }, ..]), "{url}");
         }
     }
 
@@ -1792,6 +1936,104 @@ mod tests {
         let content = parse(&long, 20);
         assert_eq!(content.segments, [text("word word word word…")]);
         assert_eq!(content.previews.last().map(String::as_str), Some("https://example.com/at-the-end"));
+    }
+
+    #[test]
+    fn the_preview_of_a_page_stands_under_the_line_that_links_to_it() {
+        let (one, two) = ("https://example.com/one", "https://example.org/two");
+        let (link_one, link_two) = (link(one, "example.com/one"), link(two, "example.org/two"));
+        let read = |content: &str| parse(content, 10_000);
+
+        // As a note that gives a link and where it is discussed: text,
+        // preview, text, preview.
+        let content = read(&format!("A title\n\nLink: {one}\nDiscussion: {two}"));
+        assert_eq!(content.previews, [one, two]);
+        assert_eq!(
+            content.segments,
+            [
+                text("A title\n\nLink: "),
+                link_one.clone(),
+                Segment::Preview(0),
+                text("Discussion: "),
+                link_two.clone(),
+                Segment::Preview(1)
+            ]
+        );
+        // A line more or less: the preview ends the line, and what
+        // follows starts one, with no blank lines between.
+        assert_eq!(content.line_chars, [7, 0, 21, 27]);
+        assert_eq!(content.previews_under(false).count(), 0);
+
+        // Under the line, not the link: what the line goes on to say
+        // stays on it, and the blank lines after it are the preview's.
+        let content = read(&format!("see {one} for more\n\n\nand then this"));
+        assert_eq!(
+            content.segments,
+            [text("see "), link_one.clone(), text(" for more"), Segment::Preview(0), text("and then this")]
+        );
+        assert_eq!(content.line_chars, [28, 13]);
+
+        // Two on a line stand under it in their order; and a page linked
+        // to twice, under the line that links to it last.
+        let content = read(&format!("{one} and {two}\nafter"));
+        assert_eq!(
+            content.segments,
+            [link_one.clone(), text(" and "), link_two.clone(), Segment::Preview(0), Segment::Preview(1), text("after")]
+        );
+        let content = read(&format!("{one}\nthen {two}\nand again {one}"));
+        assert_eq!(content.previews, [two, one]);
+        assert_eq!(
+            content.segments,
+            [
+                link_one.clone(),
+                text("\nthen "),
+                link_two.clone(),
+                Segment::Preview(0),
+                text("and again "),
+                link_one.clone(),
+                Segment::Preview(1)
+            ]
+        );
+        // One that is not among the last two has none, and its line
+        // goes on to the next.
+        let content = read(&format!("https://example.net/zero\n{one}\n{two}"));
+        assert!(matches!(
+            &content.segments[..],
+            [
+                Segment::Link { .. },
+                Segment::Text(_),
+                Segment::Link { .. },
+                Segment::Preview(0),
+                Segment::Link { .. },
+                Segment::Preview(1)
+            ]
+        ));
+
+        // Before what else stands apart at the end of the line.
+        let content = read(&format!("see {one} https://example.com/cat.png after"));
+        assert_eq!(content.segments, [text("see "), link_one.clone(), Segment::Preview(0), Segment::Picture(0), text("after")]);
+
+        // A page linked to past where the text is cut is previewed under
+        // the text, until all of the text is shown.
+        let long = format!("{} {one}\nand the end", "word ".repeat(50));
+        let content = parse(&long, 20);
+        assert_eq!(content.segments, [text("word word word word…")]);
+        assert_eq!(content.previews_under(false).collect::<Vec<_>>(), [(0, &one.to_string())]);
+        assert_eq!(content.previews_under(true).count(), 0);
+        assert!(
+            matches!(content.text(true).0, [Segment::Text(_), Segment::Link { .. }, Segment::Preview(0), Segment::Text(end)] if end == "and the end")
+        );
+
+        // And one a table links to, under the text: a cell has no room.
+        let content = read(&format!("| a | b |\n|---|---|\n| {one} | c |\n\nafter"));
+        assert!(!content.segments.iter().any(|segment| matches!(segment, Segment::Preview(_))), "{:?}", content.segments);
+        assert_eq!(content.previews_under(false).count(), 1);
+
+        // Without its previews, the text is as it was written.
+        let mut content = read(&format!("Link: {one}\nDiscussion: {two}"));
+        content.without_previews();
+        assert!(content.previews.is_empty());
+        assert_eq!(content.segments, [text("Link: "), link_one, text("\nDiscussion: "), link_two]);
     }
 
     fn tag(fields: &[&str]) -> Vec<String> {
@@ -2022,7 +2264,17 @@ mod tests {
         // after it is the one previewed.
         let plain = parse(&note, 10_000);
         assert!(plain.videos.is_empty());
-        assert!(matches!(&plain.segments[..], [Segment::Text(_), Segment::Link { .. }, Segment::Text(_), Segment::Link { .. }]));
+        assert!(matches!(
+            &plain.segments[..],
+            [
+                Segment::Text(_),
+                Segment::Link { .. },
+                Segment::Text(_),
+                Segment::Link { .. },
+                Segment::Preview(_),
+                Segment::Preview(_)
+            ]
+        ));
 
         let attached = [said(&[
             "imeta",
@@ -2045,7 +2297,13 @@ mod tests {
         );
         assert_eq!(
             content.segments,
-            [text("look"), Segment::Video(0), text("at this "), link("https://example.com/page", "example.com/page")]
+            [
+                text("look"),
+                Segment::Video(0),
+                text("at this "),
+                link("https://example.com/page", "example.com/page"),
+                Segment::Preview(0)
+            ]
         );
         assert_eq!(content.previews.last().map(String::as_str), Some("https://example.com/page"));
         // As the last link of a note, it is not taken for a page.
@@ -2318,7 +2576,7 @@ mod tests {
         assert_eq!(said("**a :funkycat_sm: b**"), [styled("a ", bold), emoji("funkycat_sm", cat), styled(" b", bold)]);
         // In a link it is the link's, and in code it is as written.
         assert_eq!(said("`:funkycat_sm:`"), [styled(":funkycat_sm:", Style { code: true, ..Style::default() })]);
-        assert!(matches!(said("https://example.com/:funkycat_sm:/x").as_slice(), [Segment::Link { .. }]));
+        assert!(matches!(said("https://example.com/:funkycat_sm:/x").as_slice(), [Segment::Link { .. }, Segment::Preview(0)]));
     }
 
     #[test]

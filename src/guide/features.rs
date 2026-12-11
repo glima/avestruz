@@ -1262,12 +1262,15 @@
 //!
 //! # Link previews
 //!
-//! under a note that links to a web page, a card with
+//! under the line of a note that links to a web page, a card with
 //! what the page says of itself: the picture it is shared with, the site,
 //! its title and a few words about it. A click opens
-//! the page. A note that links to several pages has a card for each of
-//! the last two, in the order it links to them; one it links to twice
-//! has one card. Only the
+//! the page. The card stands where the link does, between the line it
+//! is in and the next, so a note reads in the order it was written:
+//! text, card, text, card. A note that links to several pages has a
+//! card for each of the last two; one it links to twice has one card,
+//! under the line that links to it last; and one linked to in a table,
+//! or past where a long note is cut, has its card under the text. Only the
 //! head of the page is fetched, and read for its Open Graph tags and its
 //! title; nothing of it is run. The card is always the same height, and its
 //! room is kept while the page is asked, so nothing moves when the preview
