@@ -14,7 +14,8 @@
 //! [`video_box`](mod@crate::views::components::video_box)).
 //!
 //! A link to a post on X is one too (see [`crate::x_post`]): its card
-//! says who wrote the post, and how it starts. Pressed, it gives way to
+//! says who wrote the post, and how it starts, and that there is more to
+//! show. Pressed, it gives way to
 //! all of the post, drawn as a quoted note is: who wrote it and when,
 //! what it says, its pictures, its video, and the post it quotes. That
 //! card is as tall as the post is, which is why it is there only once it
@@ -23,9 +24,10 @@
 use std::borrow::Cow;
 
 use cosmic::Element;
+use cosmic::iced::widget::svg;
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Color, ContentFit, Length, mouse};
-use cosmic::widget::{self, container, text};
+use cosmic::widget::{self, container, icon, text};
 use nostr_sdk::prelude::EventId;
 
 use crate::fl;
@@ -35,7 +37,7 @@ use crate::messages::Message;
 use crate::previews::PreviewState;
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image};
 use crate::views::components::video_box::video_box;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, card_style};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, card_style, fold_icon};
 use crate::x_post::Post;
 
 /// The room between the card's edge and what it says, and between the
@@ -53,6 +55,10 @@ pub(super) const PREVIEW_DIM: f32 = 0.7;
 /// shows all of the post, and the gap between it and their name.
 const POST_FACE_SIZE: f32 = 20.0;
 const POST_FACE_GAP: u16 = 8;
+
+/// The gap between what the line over a card's title says, the words
+/// that say a press shows more, and the arrows after them.
+const MORE_GAP: u16 = 4;
 
 /// The site a post on X is on, as its card says it.
 const POST_SITE: &str = "x.com";
@@ -81,6 +87,10 @@ pub(super) struct Page<'a> {
     pub description: Option<&'a str>,
     /// The picture it is shown with, if it has one.
     pub image: Option<&'a str>,
+    /// Whether a press on the card shows more of what it is, where it
+    /// is, and does not lead away: the card then says so, at the end of
+    /// the line over its title, as a long note does under what it says.
+    pub more: bool,
 }
 
 /// The card of `page`, as tall as [`link_preview_height`] says whatever
@@ -110,9 +120,29 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
 
     let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
-    let over = text(page.over).size(sizes.preview_site()).class(dim).wrapping(Wrapping::None);
+    let over = cut_line(text(page.over).size(sizes.preview_site()).class(dim).wrapping(Wrapping::None));
+    let over: Element<'a, Message> = if page.more {
+        // In the size of the line it is at the end of, and no taller:
+        // the card is as tall with it as without.
+        let size = sizes.preview_site();
+        let accent = context.accent;
+        let more = text(fl!("note-show-more")).size(size).class(cosmic::theme::Text::Color(accent)).wrapping(Wrapping::None);
+        let arrows = icon::icon(fold_icon(false))
+            .size(size)
+            .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(accent) }));
+        widget::Row::new()
+            .push(over)
+            .push(more)
+            .push(arrows)
+            .spacing(MORE_GAP)
+            .height(Length::Fixed(line_height(size)))
+            .align_y(Alignment::Center)
+            .into()
+    } else {
+        over
+    };
     let title = text(page.title).size(sizes.preview_title()).font(cosmic::font::bold()).wrapping(Wrapping::None);
-    let mut words = widget::Column::new().push(cut_line(over)).push(cut_line(title)).spacing(PREVIEW_SPACING);
+    let mut words = widget::Column::new().push(over).push(cut_line(title)).spacing(PREVIEW_SPACING);
     if let Some(description) = page.description {
         // As many lines as fit the room it is given, and no part of the
         // next.
@@ -246,6 +276,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
                     title: post.name.as_str().into(),
                     description: Some(post.gist.as_str()).filter(|gist| !gist.is_empty()),
                     image: post.picture(),
+                    more: true,
                 },
                 context,
             );
@@ -265,6 +296,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
             title: preview.title.as_str().into(),
             description: preview.description.as_deref(),
             image: preview.image.as_deref(),
+            more: false,
         },
         context,
     );

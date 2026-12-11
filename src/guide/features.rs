@@ -1282,7 +1282,9 @@
 //! is no web engine here. That program is sent the post as JSON, from an
 //! address that takes the post's number; so that is asked, and the card
 //! says who wrote the post and how it starts, beside its first picture.
-//! It is the card of any page, as tall, so nothing moves when X answers.
+//! It is the card of any page, as tall, so nothing moves when X answers;
+//! at the end of its first line it says **Show more**, since a press on
+//! it does not lead to the browser as a press on another card does.
 //! Pressed, it gives way to all of the post, drawn as a quoted note is:
 //! who wrote it and how long ago, who it answers, what it says, its
 //! pictures as wide as the row, its video in the player a note's video
