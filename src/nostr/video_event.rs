@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(content.videos[0].posters, [picture]);
         assert!(!content.videos[0].sound && !content.videos[0].page);
         // Nothing of it is a page to preview, and it is not cut.
-        assert!(content.preview.is_none() && content.whole.is_none());
+        assert!(content.previews.is_empty() && content.whole.is_none());
         assert_eq!(content.line_chars, ["Finished piece looks amazing".chars().count()]);
     }
 

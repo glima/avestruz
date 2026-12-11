@@ -1265,7 +1265,9 @@
 //! under a note that links to a web page, a card with
 //! what the page says of itself: the picture it is shared with, the site,
 //! its title and a few words about it. A click opens
-//! the page. The last page a note links to is the one previewed. Only the
+//! the page. A note that links to several pages has a card for each of
+//! the last two, in the order it links to them; one it links to twice
+//! has one card. Only the
 //! head of the page is fetched, and read for its Open Graph tags and its
 //! title; nothing of it is run. The card is always the same height, and its
 //! room is kept while the page is asked, so nothing moves when the preview

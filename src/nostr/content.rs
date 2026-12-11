@@ -62,6 +62,10 @@ const MAX_NOTE_VIDEOS: usize = 4;
 /// How many of the notes a note quotes are shown under it.
 pub const MAX_NOTE_QUOTES: usize = 3;
 
+/// How many of the web pages a note links to are shown a preview of under
+/// it: the last ones it links to.
+pub const MAX_NOTE_PREVIEWS: usize = 2;
+
 /// How many of an article's pictures are shown where they are linked:
 /// each is fetched when the article is opened.
 const MAX_ARTICLE_IMAGES: usize = 40;
@@ -435,9 +439,11 @@ pub struct Content {
     /// mentions counted as shown. What a row's height is estimated from
     /// before it has been laid out.
     pub line_chars: Vec<usize>,
-    /// The web page shown a preview of under the note: the last one it
-    /// links to, as in Jumble. Its link stays where it is in the text.
-    pub preview: Option<String>,
+    /// The web pages shown a preview of under the note, in the order it
+    /// links to them: the last it links to, each once, and no more than
+    /// [`MAX_NOTE_PREVIEWS`] of them. Their links stay where they are in
+    /// the text.
+    pub previews: Vec<String>,
     /// The first address it links to that is not a picture's: a video's,
     /// or anything else on the web. What the key that plays a note's
     /// video is for (see [`crate::handlers::keys`]): a picture is shown
@@ -1016,10 +1022,16 @@ impl<'a> Builder<'a> {
     fn link(&mut self, url: Url, label: Option<&str>, style: Style) {
         let sound = is_audio(&url, self.said_of(&url));
         let video = sound || is_video(&url, self.said_of(&url));
-        // The last page linked to is the one previewed, wherever in the
-        // note it is.
+        // The last pages linked to are the ones previewed, wherever in
+        // the note they are; one linked to again, where it last is.
         if !video && !self.prose && may_be_page(&url) {
-            self.content.preview = Some(url.to_string());
+            let page = url.to_string();
+            let previews = &mut self.content.previews;
+            previews.retain(|known| *known != page);
+            previews.push(page);
+            if previews.len() > MAX_NOTE_PREVIEWS {
+                previews.remove(0);
+            }
         }
         // The first link is the first of all of the note, past where its
         // text is cut too: a video, or what a link in the text may be.
@@ -1126,7 +1138,7 @@ pub fn parse_video(title: &str, summary: &str, max_chars: usize, tagged: &Tagged
         _ => summary.to_string(),
     };
     let mut content = parse_tagged(said.trim(), max_chars, tagged);
-    content.preview = None;
+    content.previews.clear();
 
     let title = title.trim();
     if title.is_empty() {
@@ -1184,8 +1196,9 @@ pub fn parse_highlight(passage: &str, tags: &[&[String]], max_chars: usize, tagg
     let source = match said {
         Some(("r", said)) => match Url::parse(said).ok().filter(|url| matches!(url.scheme(), "http" | "https")) {
             Some(url) => {
+                // The page read, and not one its reader names in passing.
                 if may_be_page(&url) {
-                    content.preview = Some(url.to_string());
+                    content.previews = vec![url.to_string()];
                 }
                 content.first_link = Some(url.to_string());
                 Some(Source::Web { label: link_label(&url), url: url.to_string() })
@@ -1434,7 +1447,7 @@ mod tests {
     fn code_is_shown_as_written_and_read_for_nothing() {
         let content = parse("run `curl https://example.com/x #now` first", 10_000);
         assert_eq!(content.segments, [text("run "), styled("curl https://example.com/x #now", CODE), text(" first")]);
-        assert_eq!((content.preview, content.first_link), (None, None), "what is in code is no link");
+        assert_eq!((content.previews.last(), content.first_link.as_ref()), (None, None), "what is in code is no link");
         // Code is counted wider than it is long: its letters are.
         assert_eq!(parse("`abcdefgh`", 10_000).line_chars, [10]);
     }
@@ -1456,7 +1469,7 @@ mod tests {
 
         // It is a link like any other: the page to preview, the first link.
         let content = parse("see [this](https://example.com/page)", 10_000);
-        assert_eq!(content.preview.as_deref(), Some("https://example.com/page"));
+        assert_eq!(content.previews.last().map(String::as_str), Some("https://example.com/page"));
         assert_eq!(content.first_link.as_deref(), Some("https://example.com/page"));
         // And a picture written as one stands where it is, as any other.
         let content = parse("look ![a cat](https://example.com/cat.png) there", 10_000);
@@ -1497,7 +1510,7 @@ mod tests {
             ]
         );
         assert_eq!(content.images.iter().map(|image| image.url.as_str()).collect::<Vec<_>>(), ["https://example.com/cat.png"]);
-        assert_eq!(content.preview.as_deref(), Some("https://example.com/page"));
+        assert_eq!(content.previews.last().map(String::as_str), Some("https://example.com/page"));
         assert_eq!(content.mentions().collect::<Vec<_>>(), [friend], "who is named in a cell is named");
         // The lines of text are the two around it: its own height is its own.
         assert_eq!(content.line_chars, [4, 2]);
@@ -1747,13 +1760,25 @@ mod tests {
     }
 
     #[test]
-    fn the_last_page_a_note_links_to_is_the_one_previewed() {
-        let preview = |content: &str| parse(content, 10_000).preview;
+    fn the_last_pages_a_note_links_to_are_the_ones_previewed() {
+        let preview = |content: &str| parse(content, 10_000).previews.pop();
         assert_eq!(preview("no links here"), None);
         assert_eq!(
             preview("first https://example.com/one then https://example.org/two?x=1 and a word").as_deref(),
             Some("https://example.org/two?x=1")
         );
+        // And the one before it, over it: the last two there are, each
+        // once, in the order the note links to them.
+        let previews = |content: &str| parse(content, 10_000).previews;
+        assert_eq!(
+            previews("https://example.com/one https://example.com/two and https://example.com/three"),
+            ["https://example.com/two", "https://example.com/three"]
+        );
+        assert_eq!(
+            previews("https://example.com/one https://example.com/two https://example.com/one"),
+            ["https://example.com/two", "https://example.com/one"]
+        );
+        assert_eq!(previews("https://example.com/one twice https://example.com/one"), ["https://example.com/one"]);
         // Its link stays in the text.
         assert!(matches!(&segments("see https://example.com/one")[..], [Segment::Text(_), Segment::Link { .. }]));
 
@@ -1766,7 +1791,7 @@ mod tests {
         let long = format!("{} https://example.com/at-the-end", "word ".repeat(50));
         let content = parse(&long, 20);
         assert_eq!(content.segments, [text("word word word word…")]);
-        assert_eq!(content.preview.as_deref(), Some("https://example.com/at-the-end"));
+        assert_eq!(content.previews.last().map(String::as_str), Some("https://example.com/at-the-end"));
     }
 
     fn tag(fields: &[&str]) -> Vec<String> {
@@ -1879,7 +1904,7 @@ mod tests {
         // It is the note's first link, which Space plays.
         assert!(content.images.is_empty());
         assert_eq!(
-            (content.preview.as_deref(), content.first_link.as_deref()),
+            (content.previews.last().map(String::as_str), content.first_link.as_deref()),
             (None, Some("https://example.com/song.MP3?download=1"))
         );
 
@@ -1935,7 +1960,7 @@ mod tests {
         );
         // It is nothing else as well: no picture, and no page to preview.
         assert!(content.images.is_empty());
-        assert_eq!(content.preview, None);
+        assert!(content.previews.is_empty());
 
         for played in ["mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"] {
             assert_eq!(parse(&format!("https://example.com/clip.{played}"), 100).videos.len(), 1, "{played}");
@@ -1976,7 +2001,7 @@ mod tests {
                 sound: false,
             }]
         );
-        assert_eq!(content.preview, None);
+        assert!(content.previews.is_empty());
 
         // A short is given the room of something upright.
         let short = parse("https://www.youtube.com/shorts/aqz-KE-bpKQ", 100);
@@ -1984,7 +2009,7 @@ mod tests {
         // What on YouTube is not a video stays a link, and a page.
         let channel = parse("https://www.youtube.com/@BlenderOfficial", 100);
         assert!(channel.videos.is_empty());
-        assert_eq!(channel.preview.as_deref(), Some("https://www.youtube.com/@BlenderOfficial"));
+        assert_eq!(channel.previews.last().map(String::as_str), Some("https://www.youtube.com/@BlenderOfficial"));
     }
 
     #[test]
@@ -2022,9 +2047,9 @@ mod tests {
             content.segments,
             [text("look"), Segment::Video(0), text("at this "), link("https://example.com/page", "example.com/page")]
         );
-        assert_eq!(content.preview.as_deref(), Some("https://example.com/page"));
+        assert_eq!(content.previews.last().map(String::as_str), Some("https://example.com/page"));
         // As the last link of a note, it is not taken for a page.
-        assert_eq!(parse_attached(address, 100, &attached).preview, None);
+        assert!(parse_attached(address, 100, &attached).previews.is_empty());
 
         // A video by its address has what the note says of it too.
         let sized = [said(&["imeta", "url https://example.com/clip.mp4", "dim 640x360"])];
@@ -2066,7 +2091,7 @@ mod tests {
             Some(Source::Web { url: page.to_string(), label: "example.com/essays/on-reading".to_string() })
         );
         assert!(marked.segments.is_empty() && marked.images.is_empty(), "nothing in the passage is read as a note's is");
-        assert_eq!((marked.preview.as_deref(), marked.first_link.as_deref()), (Some(page), Some(page)));
+        assert_eq!((marked.previews.last().map(String::as_str), marked.first_link.as_deref()), (Some(page), Some(page)));
 
         // With what its author said of it, which is read as a note is;
         // an address the comment names is no source.
@@ -2077,7 +2102,7 @@ mod tests {
             &[&["r", "https://other.example.com/", "mention"], &["comment", &said], &["r", page, "source"]],
         );
         assert_eq!(quoting.mentions().collect::<Vec<_>>(), [friend]);
-        assert_eq!(quoting.preview.as_deref(), Some(page), "the page read, not the one named in passing");
+        assert_eq!(quoting.previews.last().map(String::as_str), Some(page), "the page read, not the one named in passing");
         assert!(matches!(&quoting.highlight.unwrap().source, Some(Source::Web { url, .. }) if url == page));
     }
 
@@ -2122,7 +2147,10 @@ mod tests {
         // An address that is no page is where it is from, and not opened
         // to be previewed; what is not one for the web is words.
         let file = highlight("a line", &[&["r", "https://example.com/paper.pdf"]]);
-        assert_eq!((file.preview.as_deref(), file.first_link.as_deref()), (None, Some("https://example.com/paper.pdf")));
+        assert_eq!(
+            (file.previews.last().map(String::as_str), file.first_link.as_deref()),
+            (None, Some("https://example.com/paper.pdf"))
+        );
         assert!(matches!(
             highlight("a line", &[&["r", "javascript:alert(1)"]]).highlight.unwrap().source,
             Some(Source::Named(_))
@@ -2247,7 +2275,7 @@ mod tests {
         assert_eq!(article.images, [picture("https://example.com/bird.png"), picture("https://example.com/in-a-table.png")]);
         assert_eq!(article.images_under(true).collect::<Vec<_>>(), [&picture("https://example.com/in-a-table.png")]);
         // Nothing it links to is previewed under it, and none of it is cut.
-        assert_eq!(article.preview, None);
+        assert!(article.previews.is_empty());
         assert_eq!(article.whole, None);
 
         // A note with the same text is a note: its lines as written, its
@@ -2256,7 +2284,7 @@ mod tests {
         assert_eq!(note.segments.first(), Some(&Segment::Text("A paragraph on\ntwo lines.".to_string())));
         assert_eq!(note.segments.get(1), Some(&Segment::Picture(0)));
         assert_eq!(note.images.len(), 2);
-        assert_eq!(note.preview.as_deref(), Some("https://example.com/a/page"));
+        assert_eq!(note.previews.last().map(String::as_str), Some("https://example.com/a/page"));
     }
 
     /// What the tags `tags` say, each given as its fields.

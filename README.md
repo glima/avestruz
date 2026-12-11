@@ -75,7 +75,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Note content** — links, mentions and hashtags picked out, and pictures as wide as the row; GIFs and other animated pictures move. Pictures and videos stand where they were linked, between the text before them and the text after.
 - **Custom emoji** — the emoji a note, a reaction or a profile brings with it (NIP-30) show as their pictures, in the line, moving if they move: in notes, names and bios. Read only.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
-- **Link previews** — a card with the picture, the title and a few words of the page a note links to.
+- **Link previews** — a card with the picture, the title and a few words of the page a note links to; of the last two, if it links to more.
 - **Posts on X** — a link to one is a card with who wrote it and how it starts; pressed, it shows all of the post where it is: what it says, its pictures, its video and the post it quotes.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed.
 - **YouTube videos** — played in the same player, through yt-dlp.

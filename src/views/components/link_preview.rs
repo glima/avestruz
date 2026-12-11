@@ -196,11 +196,11 @@ fn post_said<'a>(post: &'a Post, context: &RowContext<'a>) -> widget::Column<'a,
     column.push_maybe(post.video.as_ref().map(|video| video_box(&video.url, POST_SITE, video.size, &video.posters, context)))
 }
 
-/// All of the post on X at `url`, which the note `note` links to: what
-/// it says and shows, the post it quotes in a card of its own, and
-/// under those the way to it in the browser and the way back to the
-/// card that says how it starts.
-fn post_card<'a>(post: &'a Post, url: &'a str, note: EventId, context: &RowContext<'a>) -> Element<'a, Message> {
+/// All of the post on X at `url`: what it says and shows, the post it
+/// quotes in a card of its own, and under those the way to it in the
+/// browser and the way back to the card that says how it starts, which
+/// is what `fold` asks for.
+fn post_card<'a>(post: &'a Post, url: &'a str, fold: Message, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { accent, sizes, .. } = *context;
     let inset = CARD_BORDER + PREVIEW_PADDING;
     let quoted = post
@@ -214,7 +214,7 @@ fn post_card<'a>(post: &'a Post, url: &'a str, note: EventId, context: &RowConte
     let foot = widget::Row::new()
         .push(way(fl!("video-open"), Message::OpenUrl(url.to_string())))
         .push(widget::Space::new().width(Length::Fill))
-        .push(way(fl!("note-show-less"), Message::TogglePostCard(note)))
+        .push(way(fl!("note-show-less"), fold))
         .align_y(Alignment::Center);
     container(post_said(post, context).push_maybe(quoted).push(foot))
         .padding(inset)
@@ -223,18 +223,20 @@ fn post_card<'a>(post: &'a Post, url: &'a str, note: EventId, context: &RowConte
         .into()
 }
 
-/// The preview of the page at `url`, which the note `note` links to, for
-/// under that note: the card, once the page has said what it is; the room
-/// the card will take, until then; and nothing, if the page has nothing
-/// to say.
-pub fn link_preview<'a>(note: EventId, url: &'a str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+/// The preview of the page at `url`, the `which`th of those previewed
+/// under the note `note`: the card, once the page has said what it is;
+/// the room the card will take, until then; and nothing, if the page has
+/// nothing to say.
+pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
     let RowContext { previews, sizes, .. } = *context;
     let height = link_preview_height(sizes);
     let preview = match previews.get(url) {
         PreviewState::Ready(preview) => preview,
         PreviewState::Loading => return Some(MediaPlaceholder::new(None, height).radius(CARD_RADIUS).into()),
         PreviewState::Video => return Some(video_offer(url, context)),
-        PreviewState::Post(post) if context.expanded.has_post(&note) => return Some(post_card(post, url, note, context)),
+        PreviewState::Post(post) if context.expanded.has_post(&note, which) => {
+            return Some(post_card(post, url, Message::TogglePostCard(note, which), context));
+        }
         PreviewState::Post(post) => {
             // As tall as the card of any page, until it is asked for
             // all of the post.
@@ -248,7 +250,10 @@ pub fn link_preview<'a>(note: EventId, url: &'a str, context: &RowContext<'a>) -
                 context,
             );
             return Some(
-                widget::mouse_area(card).on_press(Message::TogglePostCard(note)).interaction(mouse::Interaction::Pointer).into(),
+                widget::mouse_area(card)
+                    .on_press(Message::TogglePostCard(note, which))
+                    .interaction(mouse::Interaction::Pointer)
+                    .into(),
             );
         }
         PreviewState::Nothing => return None,

@@ -475,7 +475,7 @@ impl Note {
             emoji.iter().filter_map(|emoji| Tag::parse(["emoji", emoji.shortcode.as_str(), emoji.url.as_str()]).ok()).collect();
         let mut note = Self::being_written(about.trim(), &said, person, 0);
         note.id = EventId::from_byte_array(person.to_bytes());
-        note.content.preview = None;
+        note.content.previews.clear();
         note
     }
 
@@ -853,7 +853,7 @@ mod tests {
         assert_eq!(about.content.quotes.iter().map(|quote| quote.id).collect::<Vec<_>>(), [quoted.id]);
         assert!(about.names_something());
         // All of it, with no page shown under it, and no space around it.
-        assert!(about.content.whole.is_none() && about.content.preview.is_none());
+        assert!(about.content.whole.is_none() && about.content.previews.is_empty());
         assert_eq!(about.content, Note::about(said.trim(), &[emoji], person).content);
         // It is known by who says it: no two are taken for each other.
         assert_eq!(about.id.as_bytes(), &person.to_bytes());

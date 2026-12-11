@@ -792,13 +792,14 @@ impl AppModel {
         heights.measure_anew(note);
     }
 
-    /// Show all of the post on X the note `note` links to on its card,
-    /// in the list on show; or as much as a card first does, if it shows
-    /// all. Nothing is scrolled, and the row is measured anew, as for an
-    /// app's card (see [`Self::handle_toggle_app_card`]).
-    pub fn handle_toggle_post_card(&mut self, note: EventId) {
+    /// Show all of the post on X that is the `which`th page previewed
+    /// under the note `note` on its card, in the list on show; or as
+    /// much as a card first does, if it shows all. Nothing is scrolled,
+    /// and the row is measured anew, as for an app's card (see
+    /// [`Self::handle_toggle_app_card`]).
+    pub fn handle_toggle_post_card(&mut self, note: EventId, which: usize) {
         let (expanded, heights, _) = self.rows_on_show();
-        expanded.toggle_post(note);
+        expanded.toggle_post(note, which);
         heights.measure_anew(note);
     }
 

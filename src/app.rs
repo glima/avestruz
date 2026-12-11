@@ -811,8 +811,8 @@ impl AppModel {
                 self.handle_toggle_app_card(note, which);
                 Task::none()
             }
-            Message::TogglePostCard(note) => {
-                self.handle_toggle_post_card(note);
+            Message::TogglePostCard(note, which) => {
+                self.handle_toggle_post_card(note, which);
                 Task::none()
             }
 

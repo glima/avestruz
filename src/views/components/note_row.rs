@@ -436,7 +436,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             spacing + article_head_height(article, sizes, width) + if topics > 0.0 { spacing + topics } else { 0.0 }
         }
     });
-    let preview = note.content.preview.as_ref().map_or(0.0, |_| spacing + link_preview_height(sizes));
+    let preview = note.content.previews.len() as f32 * (spacing + link_preview_height(sizes));
     let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
     article + text + fold + highlight + images + videos + quotes + named + sites + apps + preview
 }
@@ -1442,12 +1442,12 @@ pub(super) fn said<'a>(
     for (which, link) in note.content.apps_under(in_full) {
         column = column.push(note_app(note, which, link, context));
     }
-    if let Some(page) = &note.content.preview {
+    for (which, page) in note.content.previews.iter().enumerate() {
         column = column.push_maybe(if context.videos.opened.contains(page) {
             let label = reqwest::Url::parse(page).map_or_else(|_| page.clone(), |url| link_label(&url));
             Some(video_box(page, label, None, &[], context))
         } else {
-            link_preview(note.id, page, context)
+            link_preview(note.id, which, page, context)
         });
     }
     // What an opened article is about, under all of it.
@@ -2174,7 +2174,7 @@ mod tests {
                     Message::ExpandNote(_) => "show more",
                     Message::CollapseNote(_) => "show less",
                     Message::VideoPress(_) => "play",
-                    Message::TogglePostCard(_) => "post",
+                    Message::TogglePostCard(..) => "post",
                     Message::VideoWhole(_) => "whole",
                     Message::VideoMute => "mute",
                     Message::VideoSpeedMenu => "speeds",
@@ -2214,6 +2214,40 @@ mod tests {
             image: image.map(String::from),
             site: "example.com".into(),
         }
+    }
+
+    #[test]
+    fn a_note_that_links_to_two_pages_has_a_card_for_each_and_one_that_links_to_more_for_the_last_two() {
+        let (first, second) = ("https://example.com/a/page", "https://example.org/another");
+        let one = note(&format!("worth reading\n{second}"));
+        let two = note(&format!("worth reading\n{first}\n{second}"));
+        let three = note(&format!("worth reading\nhttps://example.net/before\n{first}\n{second}"));
+        assert_eq!(three.content.previews, [first, second]);
+        let card = link_preview_height(RowSizes::new(SIZE)) + f32::from(NOTE_SPACING);
+        let line = super::line_height(SIZE);
+        let taken = |note: &Note| estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
+
+        // Room is kept for both while they are asked, under the line
+        // each link is on; and it is what the row was taken to be.
+        let waiting = measured_height(&two);
+        assert!((waiting - measured_height(&one) - card - line).abs() < 0.01, "{waiting}");
+        assert!((measured_height(&three) - waiting - line).abs() < 0.01);
+        assert!((taken(&two) - taken(&one) - card - line).abs() < 0.01);
+
+        // Each is the card of its own page, and as tall when it is there:
+        // the first over the second, as the note links to them.
+        let mut found = previews_knowing(first, Some(page(Some("The first."), None)));
+        assert!(found.begin(&second.to_string()));
+        found.finish(second.to_string(), Ok(Linked::Video));
+        assert_eq!(measured_height_in(&two, &no_images(), &found, SIZE, WIDTH), waiting);
+        let clicked = clicked_down_with(&two, &found, &Videos::default(), WIDTH / 2.0);
+        // As far down as is clicked: the actions are under the second.
+        assert_eq!(clicked, ["thread", "page", "thread", "play", "thread"]);
+
+        // One with nothing to say gives its room back, and leaves the
+        // other where a card is.
+        let silent = previews_knowing(first, None);
+        assert!((measured_height_in(&two, &no_images(), &silent, SIZE, WIDTH) - waiting + card).abs() < 0.01);
     }
 
     #[test]
@@ -2644,8 +2678,8 @@ mod tests {
         // Asked for, all of the post is there, and the post it quotes:
         // taller than the card by more than the lines it says. Under it
         // are the way to it in the browser, and the way back.
-        all.toggle_post(linking.id);
-        assert!(all.has_post(&linking.id));
+        all.toggle_post(linking.id, 0);
+        assert!(all.has_post(&linking.id, 0));
         let grown = height(&found, &all) - waiting;
         assert!(grown > 4.0 * super::line_height(SIZE), "{grown}");
         let pressed = |x: f32| clicked_down_among(&linking, &found, &Videos::default(), &all, x);
@@ -2653,7 +2687,7 @@ mod tests {
         assert!(pressed(WIDTH - 40.0).contains(&"post".to_string()), "{:?}", pressed(WIDTH - 40.0));
         assert!(!pressed(WIDTH / 2.0).contains(&"post".to_string()), "{:?}", pressed(WIDTH / 2.0));
         // In another list it is the card again.
-        all.toggle_post(linking.id);
+        all.toggle_post(linking.id, 0);
         assert_eq!(height(&found, &all), waiting);
     }
 
