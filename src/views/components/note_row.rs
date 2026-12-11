@@ -36,8 +36,9 @@ use crate::helpers::{compact_count, relative_time, truncate_chars};
 use crate::images::{ImageShape, ImageState, ImageStore};
 use crate::messages::Message;
 use crate::nostr::app::AppLink;
+use crate::nostr::article::ArticleLink;
 use crate::nostr::bookmarks::Bookmarks;
-use crate::nostr::content::{Highlight, NoteImage, NoteVideo, Segment, Source, link_label};
+use crate::nostr::content::{Content, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, link_label};
 use crate::nostr::engagement::{Did, Engagement, Left, Reaction};
 use crate::nostr::markdown::{Align, Block, Style};
 use crate::nostr::models::{Client, Note, Profile, Repost, display_name};
@@ -394,6 +395,13 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     };
     // What stands apart, and the room between the parts.
     let played = |video: &NoteVideo| if video.sound { sound_height() } else { video_height(video.size, width) };
+    // A note it quotes and an article it names: each as its card, or as
+    // its link. A website it names: as a card, as tall with its
+    // manifest at hand as without.
+    let quote = |quote: &Quote| {
+        note.quoted(quote.id).map_or(line_height(sizes.text()), |quoted| quoted_note_height(quoted, sizes, width))
+    };
+    let article = |link: &ArticleLink| note.article_named(link).map_or(line_height(sizes.text()), |_| article_card_height(sizes));
     let apart: f32 = segments
         .iter()
         .filter_map(|segment| match segment {
@@ -401,6 +409,9 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             Segment::Picture(which) => note.content.images.get(*which).map(|image| image_height(image, width)),
             Segment::Video(which) => note.content.videos.get(*which).map(played),
             Segment::App(_) => Some(app_card_height(sizes, width)),
+            Segment::Quote(which) => note.content.quotes.get(*which).map(quote),
+            Segment::Article(which) => note.content.articles.get(*which).map(article),
+            Segment::Site(_) => Some(site_card_height(sizes)),
             Segment::Preview(_) => Some(link_preview_height(sizes)),
             _ => None,
         })
@@ -412,20 +423,23 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     let in_full = reading == Reading::Whole;
     let images: f32 = note.content.images_under(in_full).map(|image| spacing + image_height(image, width)).sum();
     let videos: f32 = note.content.videos_under(in_full).map(|video| spacing + played(video)).sum();
+    // The notes it quotes, the articles and the websites it names, that
+    // do not stand in the text; and the website it is.
+    let under = |which: &usize, is_under: fn(&Content, usize, bool) -> bool| is_under(&note.content, *which, in_full);
     let quotes: f32 = note
         .quotes_shown()
-        .map(|quote| {
-            spacing + note.quoted(quote.id).map_or(line_height(sizes.text()), |quoted| quoted_note_height(quoted, sizes, width))
-        })
+        .enumerate()
+        .filter(|(which, _)| under(which, Content::quote_is_under))
+        .map(|(_, named)| spacing + quote(named))
         .sum();
-    // The articles it names: each as its card, or as its link.
     let named: f32 = note
         .articles_shown()
-        .map(|link| spacing + note.article_named(link).map_or(line_height(sizes.text()), |_| article_card_height(sizes)))
+        .enumerate()
+        .filter(|(which, _)| under(which, Content::article_is_under))
+        .map(|(_, link)| spacing + article(link))
         .sum();
-    // The websites it names: each as a card, as tall with its manifest
-    // at hand as without.
-    let sites = (note.sites_shown().count() + usize::from(note.site.is_some())) as f32 * (spacing + site_card_height(sizes));
+    let sites_under = note.sites_shown().enumerate().filter(|(which, _)| under(which, Content::site_is_under)).count();
+    let sites = (sites_under + usize::from(note.site.is_some())) as f32 * (spacing + site_card_height(sizes));
     // And the apps that do not stand in the text, likewise.
     let apps = note.content.apps_under(in_full).count() as f32 * (spacing + app_card_height(sizes, width));
     // An article itself: its card, where it is listed; and where it is
@@ -583,6 +597,9 @@ impl NoteLink {
             | Segment::Picture(_)
             | Segment::Video(_)
             | Segment::App(_)
+            | Segment::Quote(_)
+            | Segment::Article(_)
+            | Segment::Site(_)
             | Segment::Preview(_)
             | Segment::Block(_) => None,
         }
@@ -687,7 +704,14 @@ fn spans<'a>(
                     ImageState::Ready(_) | ImageState::Loading => emoji_text::place(sizes.text()),
                 },
                 // What stands apart is no part of a line of text.
-                Segment::Block(_) | Segment::Picture(_) | Segment::Video(_) | Segment::App(_) | Segment::Preview(_) => span(""),
+                Segment::Block(_)
+                | Segment::Picture(_)
+                | Segment::Video(_)
+                | Segment::App(_)
+                | Segment::Quote(_)
+                | Segment::Article(_)
+                | Segment::Site(_)
+                | Segment::Preview(_) => span(""),
             };
             match NoteLink::of(segment) {
                 Some(link) => shown.link(link),
@@ -793,6 +817,9 @@ fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'
             [Segment::Picture(which)] => content.images.get(*which).map(|image| note_image(image, context)),
             [Segment::Video(which)] => content.videos.get(*which).map(|video| note_video(video, context)),
             [Segment::App(which)] => content.apps.get(*which).map(|link| note_app(note, *which, link, context)),
+            [Segment::Quote(which)] => content.quotes.get(*which).map(|quote| note_quote(note, quote, context)),
+            [Segment::Article(which)] => content.articles.get(*which).map(|link| note_article(note, link, context)),
+            [Segment::Site(which)] => content.sites.get(*which).map(|link| site_card(link, note.site_named(link), context)),
             [Segment::Preview(which)] => content.previews.get(*which).and_then(|page| note_preview(note, *which, page, context)),
             text => Some(lines(text, context, &faces, false, Length::Fill)),
         });
@@ -806,6 +833,24 @@ fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'
 fn note_app<'a>(note: &'a Note, which: usize, link: &'a AppLink, context: &RowContext<'a>) -> Element<'a, Message> {
     let showing = Showing { in_full: context.expanded.has_app(&note.id, which), toggle: Message::ToggleAppCard(note.id, which) };
     app_card(AppShown::named(link, note.app_named(link)), showing, context)
+}
+
+/// One of the notes `note` quotes: its card, if it was at hand, and
+/// else the link it is.
+fn note_quote<'a>(note: &'a Note, quote: &'a Quote, context: &RowContext<'a>) -> Element<'a, Message> {
+    match note.quoted(quote.id) {
+        Some(quoted) => quoted_note(quoted, context),
+        None => quote_link(quote, context),
+    }
+}
+
+/// One of the articles `note` names: its card, if it was at hand, and
+/// else the link it is.
+fn note_article<'a>(note: &'a Note, link: &'a ArticleLink, context: &RowContext<'a>) -> Element<'a, Message> {
+    match note.article_named(link).and_then(|named| Some((named, named.article.as_ref()?))) {
+        Some((named, article)) => article_card(named, article, true, context),
+        None => article_link(link, context),
+    }
 }
 
 /// The preview of `page`, the `which`th of those `note` has: its card,
@@ -1434,23 +1479,20 @@ pub(super) fn said<'a>(
     for video in note.content.videos_under(in_full) {
         column = column.push(note_video(video, context));
     }
-    for quote in note.quotes_shown() {
-        column = column.push(match note.quoted(quote.id) {
-            Some(quoted) => quoted_note(quoted, context),
-            None => quote_link(quote, context),
-        });
+    // The notes it quotes and the articles it names that do not stand
+    // in the text, likewise.
+    for (_, quote) in note.quotes_shown().enumerate().filter(|(which, _)| note.content.quote_is_under(*which, in_full)) {
+        column = column.push(note_quote(note, quote, context));
     }
-    for link in note.articles_shown() {
-        column = column.push(match note.article_named(link).and_then(|named| Some((named, named.article.as_ref()?))) {
-            Some((named, article)) => article_card(named, article, true, context),
-            None => article_link(link, context),
-        });
+    for (_, link) in note.articles_shown().enumerate().filter(|(which, _)| note.content.article_is_under(*which, in_full)) {
+        column = column.push(note_article(note, link, context));
     }
-    // The website it is, and those it names.
+    // The website it is, and those it names that do not stand in the
+    // text.
     if let Some(site) = &note.site {
         column = column.push(own_site_card(site, context));
     }
-    for link in note.sites_shown() {
+    for (_, link) in note.sites_shown().enumerate().filter(|(which, _)| note.content.site_is_under(*which, in_full)) {
         column = column.push(site_card(link, note.site_named(link), context));
     }
     // The apps that do not stand in the text, as the pictures that
@@ -3197,6 +3239,40 @@ mod tests {
     /// A note to quote: not the one `note` makes, which quotes it.
     fn quotable(text: &str) -> Note {
         Note { id: EventId::from_byte_array([8; 32]), ..note(text) }
+    }
+
+    #[test]
+    fn a_quoted_note_stands_where_it_was_named_between_what_is_said_before_it_and_after() {
+        let quoted = quotable("what was said before");
+        let address = quoted.id.to_bech32().unwrap();
+        let with = |text: &str| Note { quoted: vec![quoted.clone()], ..note(text) };
+        // Named at the end, and named between two lines.
+        let last = with(&format!("before\nafter\nnostr:{address}"));
+        let between = with(&format!("before\nnostr:{address}\nafter"));
+        assert!(matches!(last.content.segments.as_slice(), [content::Segment::Text(_), content::Segment::Quote(0)]));
+        assert!(matches!(
+            between.content.segments.as_slice(),
+            [content::Segment::Text(before), content::Segment::Quote(0), content::Segment::Text(after)]
+                if before == "before" && after == "after"
+        ));
+
+        // The same lines and the same card, with the room there is
+        // between the parts of a note once more: and that is what the
+        // row was taken to be.
+        let spacing = f32::from(NOTE_SPACING);
+        assert!((measured_height(&between) - measured_height(&last) - spacing).abs() < 0.01);
+        let taken = |note: &Note| estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
+        assert!((taken(&between) - taken(&last) - spacing).abs() < 0.01);
+
+        // A click on the card opens the quoted note, and one on what is
+        // said after it the note itself.
+        let opened = |y: f32| match &clicked(&between, &no_previews(), false, false, Point::new(WIDTH / 2.0, y))[..] {
+            [Message::OpenThread(id, _)] => Some(*id),
+            _ => None,
+        };
+        let card = measured_height(&last) - measured_height(&with("before\nafter"));
+        let top = measured_height(&with("before")) - super::action_height(RowSizes::new(SIZE));
+        assert_eq!(opened(top + card / 2.0), Some(quoted.id));
     }
 
     #[test]

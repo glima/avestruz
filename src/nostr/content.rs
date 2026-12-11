@@ -5,11 +5,12 @@
 //! quotes, and the web page it is shown a preview of.
 //!
 //! What stands in the text for an image, a video or a quoted note is an
-//! address, and each is shown for what it is. An image and a video stand
-//! where they were linked, between the text before them and the text
-//! after ([`Segment::Picture`], [`Segment::Video`]): what a note says is
-//! shown in the order it was written. A quoted note is set aside from the
-//! text, and shown under it.
+//! address, and each is shown for what it is, where it was linked or
+//! named, between the text before it and the text after
+//! ([`Segment::Picture`], [`Segment::Video`], [`Segment::Quote`]): what
+//! a note says is shown in the order it was written. So is the preview
+//! of a page it links to, under the line that links to it
+//! ([`Segment::Preview`]).
 //!
 //! What a link is is told by how its address ends, and by what the note
 //! says of it in a NIP-92 `imeta` tag (see [`Attachment`]): a link the note
@@ -137,6 +138,16 @@ pub enum Segment {
     /// An app (NIP-89), where it was named, likewise: which of
     /// [`Content::apps`] it is. It shows there as its card.
     App(usize),
+    /// A note that is quoted, where it was named, likewise: which of
+    /// [`Content::quotes`] it is. It shows there as its card, or as the
+    /// link it is if it is not at hand.
+    Quote(usize),
+    /// An article (NIP-23), where it was named, likewise: which of
+    /// [`Content::articles`] it is.
+    Article(usize),
+    /// A website kept on Nostr (NIP-5A), where it was named, likewise:
+    /// which of [`Content::sites`] it is.
+    Site(usize),
     /// The preview of a web page, under the line that links to the page:
     /// which of [`Content::previews`] it is. The link itself stays in
     /// that line.
@@ -151,7 +162,17 @@ impl Segment {
     /// Whether this stands apart from the text, between what is before
     /// it and what is after, rather than in a line of it.
     pub fn stands_apart(&self) -> bool {
-        matches!(self, Self::Block(_) | Self::Picture(_) | Self::Video(_) | Self::App(_) | Self::Preview(_))
+        matches!(
+            self,
+            Self::Block(_)
+                | Self::Picture(_)
+                | Self::Video(_)
+                | Self::App(_)
+                | Self::Quote(_)
+                | Self::Article(_)
+                | Self::Site(_)
+                | Self::Preview(_)
+        )
     }
 
     /// What this piece says as plain words, `named` saying who a mention
@@ -164,7 +185,14 @@ impl Segment {
             Self::Hashtag(tag) => format!("#{tag}"),
             Self::Emoji(emoji) => emoji.written(),
             Self::Block(Block::Code(code)) => format!(" {code} "),
-            Self::Block(Block::Rule) | Self::Picture(_) | Self::Video(_) | Self::App(_) | Self::Preview(_) => " ".to_string(),
+            Self::Block(Block::Rule)
+            | Self::Picture(_)
+            | Self::Video(_)
+            | Self::App(_)
+            | Self::Quote(_)
+            | Self::Article(_)
+            | Self::Site(_)
+            | Self::Preview(_) => " ".to_string(),
             Self::Block(Block::Table(table)) => {
                 let cells =
                     table.rows.iter().flatten().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
@@ -186,8 +214,8 @@ pub fn inline(segments: &[Segment]) -> impl Iterator<Item = &Segment> {
 }
 
 /// Another note a note quotes: one it names by its address in the text
-/// (`nostr:note1…`, `nevent1…`). Shown under the text, as the note it is
-/// when that is at hand, and as a link to it when it isn't.
+/// (`nostr:note1…`, `nevent1…`). Shown where it was named, as the note it
+/// is when that is at hand, and as a link to it when it isn't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Quote {
     /// Which note.
@@ -425,13 +453,17 @@ pub struct Content {
     /// [`videos_under`](Self::videos_under)).
     pub videos: Vec<NoteVideo>,
     /// The notes it quotes, in the order they were named, each once. Their
-    /// addresses are not in `segments` either.
+    /// addresses are not in `segments` either: each of those a row shows
+    /// stands there as a [`Segment::Quote`], where it was first named,
+    /// but for those named past where the text is cut and those in a
+    /// table, which show under the text
+    /// ([`quote_is_under`](Self::quote_is_under)).
     pub quotes: Vec<Quote>,
     /// The articles it names by their addresses (`nostr:naddr1…`),
-    /// likewise.
+    /// likewise ([`Segment::Article`]).
     pub articles: Vec<ArticleLink>,
     /// The websites kept on Nostr (NIP-5A) it names by their addresses,
-    /// likewise.
+    /// likewise ([`Segment::Site`]).
     pub sites: Vec<SiteLink>,
     /// The apps (NIP-89) it names by their addresses, each once, and no
     /// more than [`MAX_NOTE_QUOTES`] of them: those its row shows. Each
@@ -585,13 +617,13 @@ fn quote(id: EventId, author: Option<PublicKey>, relay: Option<RelayUrl>) -> Quo
 enum Named {
     /// Something that shows in the text, where it was written.
     Inline(Segment),
-    /// Another note, which shows under the text.
+    /// Another note, which shows as its card where it was named.
     Quote(Quote),
-    /// An article, which shows under the text as well.
+    /// An article, likewise.
     Article(ArticleLink),
     /// A website kept on Nostr, likewise.
     Site(SiteLink),
-    /// An app, which shows under the text and is named in it too.
+    /// An app, likewise.
     App(AppLink),
 }
 
@@ -740,11 +772,22 @@ impl<'a> Builder<'a> {
         });
     }
 
-    /// Set a quoted note aside, unless it is already. Like images, quotes
-    /// take none of the room text does.
+    /// Keep a quoted note, unless it is kept already, and stand it where
+    /// it was named (see [`Self::place`]). Like images, quotes take none
+    /// of the room text does.
     fn quote(&mut self, quote: Quote) {
         if !self.content.quotes.iter().any(|known| known.id == quote.id) {
             self.content.quotes.push(quote);
+            self.place_shown(self.content.quotes.len() - 1, Segment::Quote);
+        }
+    }
+
+    /// Stand the `which`th of the notes, the articles or the websites
+    /// the note names where it was named (see [`Self::place`]), if it is
+    /// one of those a row shows.
+    fn place_shown(&mut self, which: usize, named: fn(usize) -> Segment) {
+        if which < MAX_NOTE_QUOTES {
+            self.place(named(which));
         }
     }
 
@@ -753,6 +796,7 @@ impl<'a> Builder<'a> {
         let same = |known: &ArticleLink| known.author == article.author && known.identifier == article.identifier;
         if !self.content.articles.iter().any(same) {
             self.content.articles.push(article);
+            self.place_shown(self.content.articles.len() - 1, Segment::Article);
         }
     }
 
@@ -761,6 +805,7 @@ impl<'a> Builder<'a> {
         let same = |known: &SiteLink| known.author == site.author && known.identifier == site.identifier;
         if !self.content.sites.iter().any(same) {
             self.content.sites.push(site);
+            self.place_shown(self.content.sites.len() - 1, Segment::Site);
         }
     }
 
@@ -1433,6 +1478,25 @@ impl Content {
         self.apps.iter().enumerate().filter(move |(which, _)| !placed.contains(which))
     }
 
+    /// Whether the `which`th of the [notes it quotes](Self::quotes)
+    /// shows under the text, as [a picture may](Self::images_under), and
+    /// not where it was named.
+    pub fn quote_is_under(&self, which: usize, in_full: bool) -> bool {
+        !self.text(in_full).0.iter().any(|segment| matches!(segment, Segment::Quote(placed) if *placed == which))
+    }
+
+    /// Whether the `which`th of the [articles it names](Self::articles)
+    /// shows under the text, likewise.
+    pub fn article_is_under(&self, which: usize, in_full: bool) -> bool {
+        !self.text(in_full).0.iter().any(|segment| matches!(segment, Segment::Article(placed) if *placed == which))
+    }
+
+    /// Whether the `which`th of the [websites it names](Self::sites)
+    /// shows under the text, likewise.
+    pub fn site_is_under(&self, which: usize, in_full: bool) -> bool {
+        !self.text(in_full).0.iter().any(|segment| matches!(segment, Segment::Site(placed) if *placed == which))
+    }
+
     /// The previews that show under the text, as
     /// [the pictures that do](Self::images_under), each with which of
     /// the [pages previewed](Self::previews) it is of.
@@ -1725,8 +1789,10 @@ mod tests {
         let label = format!("{}…", &note[..12]);
         let content = parse(&format!("look at this\n\nnostr:{note}"), 10_000);
         assert_eq!(content.quotes, [Quote { id, author: None, relay: None, label: label.clone() }]);
-        // Set aside: its address is not in the text, and leaves no gap.
-        assert_eq!((content.segments, content.line_chars), (vec![text("look at this")], vec![12]));
+        // Its address is not in the text, and leaves no gap: the note
+        // stands where it was named, as its card.
+        assert!(!content.quote_is_under(0, false));
+        assert_eq!((content.segments, content.line_chars), (vec![text("look at this"), Segment::Quote(0)], vec![12]));
 
         // The longer address is the same note, with who wrote it and where
         // it is.
@@ -1744,6 +1810,10 @@ mod tests {
         assert_eq!(content.segments, [text("word word word word…")]);
         assert_eq!(content.quotes.iter().map(|quote| quote.id).collect::<Vec<_>>(), [id, other]);
         assert_eq!(content.quotes[0], quoted);
+        // Those show under the text, until all of it is shown: then
+        // where they were named.
+        assert!(content.quote_is_under(0, false) && content.quote_is_under(1, false));
+        assert!(matches!(content.text(true).0, [Segment::Text(_), Segment::Quote(0), Segment::Quote(1)]));
     }
 
     #[test]
@@ -1840,12 +1910,11 @@ mod tests {
         ] {
             assert_eq!(between(written), apart, "{written:?}");
         }
-        // What is set aside, as a quoted note is, still leaves its place
-        // in the text closed.
+        // A quoted note stands where it was named, likewise.
         let note = EventId::from_byte_array([7; 32]).to_bech32().unwrap();
         assert_eq!(
             between(&format!("see nostr:{note} and https://example.com/a.png then")),
-            [text("see and"), Segment::Picture(0), text("then")]
+            [text("see"), Segment::Quote(0), text("and"), Segment::Picture(0), text("then")]
         );
 
         // A picture first stands over the text, with no blank line
@@ -2489,13 +2558,14 @@ mod tests {
         };
         let article = naddr(Kind::LongFormTextNote, vec![relay.clone()]);
         let content = parse(&format!("read this nostr:{article} and again nostr:{article}"), 10_000);
-        // Once, with where its address says it is; and its place in the
-        // text is closed.
+        // Once, with where its address says it is, and where it was
+        // first named: its card stands there, between what is said
+        // before it and after.
         assert_eq!(content.articles.len(), 1);
         let named = &content.articles[0];
         assert_eq!((named.author, named.identifier.as_str(), named.relay.as_ref()), (author, "on-birds", Some(&relay)));
         assert!(named.label.starts_with("naddr1") && named.label.ends_with('\u{2026}'));
-        assert_eq!(content.segments, [Segment::Text("read this and again".to_string())]);
+        assert_eq!(content.segments, [text("read this"), Segment::Article(0), text("and again")]);
 
         // A website kept on Nostr is set aside the same way, the one
         // that has a name and the one that has none.
@@ -2506,7 +2576,7 @@ mod tests {
             content.sites.iter().map(|site| (site.author, site.identifier.as_deref(), site.relay.as_ref())).collect();
         assert_eq!(named, [(author, Some("on-birds"), Some(&relay)), (author, None, None)]);
         assert!(content.articles.is_empty());
-        assert_eq!(content.segments, [Segment::Text("my paper and , and my page".to_string())]);
+        assert_eq!(content.segments, [text("my paper"), Segment::Site(0), text("and , and my page"), Segment::Site(1)]);
 
         // What is no article stands in the text, as the short form of
         // its address.

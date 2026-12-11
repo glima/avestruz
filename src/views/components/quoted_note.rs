@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! A note another note quotes, shown under what that one says: a card with
+//! A note another note quotes, shown where that one names it: a card with
 //! who wrote the quoted note and when, and what it says, as a row would
 //! show it: its text, its images, the preview of the page it links to. A
 //! click opens its thread.

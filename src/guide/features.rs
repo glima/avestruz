@@ -252,9 +252,9 @@
 //! list is scrolled back to it, so that what is left to see is the note.
 //! From the keyboard, the arrow to the right shows the rest of the marked
 //! note and the one to the left cuts it again.
-//! Quoted notes are under the text either way, and so are the pictures
-//! and videos linked past where it is cut, which stand where they were
-//! linked once all of it is shown. Which
+//! The notes quoted, the pictures and the videos named past where it is
+//! cut are under the text until then, and stand where they were named
+//! once all of it is shown. Which
 //! notes show in full is each list's own, and kept while the list is. A
 //! note quoted in another stays cut: its own thread has the rest.
 //!
@@ -981,8 +981,11 @@
 //! # Quoted notes
 //!
 //! a note another note names (NIP-18, NIP-21) shows
-//! under it as a card: who wrote it and when, what it says, its images and
+//! as a card where it was named, between what is said before it and
+//! after: who wrote it and when, what it says, its images and
 //! the preview of its link. A click on the card opens that note's thread.
+//! An article and a website a note names stand where they were named
+//! the same way.
 //! The first three notes a note quotes are shown so. A page of notes comes
 //! with the notes it quotes, from the event store or else from the relays,
 //! so that a card is there when its row is first shown and doesn't turn up
