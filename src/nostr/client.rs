@@ -100,6 +100,7 @@ use crate::nostr::sightings::Sightings;
 use crate::nostr::site::{NAMED_SITE_KIND, ROOT_SITE_KIND, SNAPSHOT_KIND, Site, SiteLink};
 use crate::nostr::sweep;
 use crate::nostr::trust::{self, Asking, Provider, Ranks, Unranked};
+use crate::nostr::video_event::VIDEO_KINDS;
 
 /// How many notes one page of a feed asks for.
 pub const FEED_PAGE: usize = 50;
@@ -444,9 +445,10 @@ const AUTHORS_PER_FILTER: usize = 250;
 /// (NIP-22), which are replies to what is not a text note; highlights
 /// (NIP-84), each a passage somebody marked in something they read;
 /// articles (NIP-23) and classified listings (NIP-99), each of which a
-/// row shows the card of; and websites kept on Nostr (NIP-5A) and
-/// snapshots of them, likewise.
-const NOTE_KINDS: [Kind; 8] = [
+/// row shows the card of; websites kept on Nostr (NIP-5A) and snapshots
+/// of them, likewise; and video events (NIP-71), each a video posted as
+/// a thing of its own.
+const NOTE_KINDS: [Kind; 12] = [
     Kind::TextNote,
     Kind::Comment,
     Kind::Highlight,
@@ -455,6 +457,10 @@ const NOTE_KINDS: [Kind; 8] = [
     ROOT_SITE_KIND,
     NAMED_SITE_KIND,
     SNAPSHOT_KIND,
+    VIDEO_KINDS[0],
+    VIDEO_KINDS[1],
+    VIDEO_KINDS[2],
+    VIDEO_KINDS[3],
 ];
 
 /// Whether events of `kind` are something a row here shows, or a page:
@@ -472,7 +478,7 @@ const REPLY_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
 /// The kinds of event a list of what people posted is asked for: what a
 /// row shows as a note, and the reposts of such (NIP-18), each of which
 /// lists the note it passes on.
-const LISTED_KINDS: [Kind; 10] = [
+const LISTED_KINDS: [Kind; 14] = [
     Kind::TextNote,
     Kind::Comment,
     Kind::Highlight,
@@ -481,9 +487,22 @@ const LISTED_KINDS: [Kind; 10] = [
     ROOT_SITE_KIND,
     NAMED_SITE_KIND,
     SNAPSHOT_KIND,
+    VIDEO_KINDS[0],
+    VIDEO_KINDS[1],
+    VIDEO_KINDS[2],
+    VIDEO_KINDS[3],
     Kind::Repost,
     Kind::GenericRepost,
 ];
+
+/// What a list of what people posted is made of, as numbers in order:
+/// what the stretches the store is said to have all of are stretches of
+/// (see [`Coverage::load`]).
+fn listed_kinds() -> Vec<u16> {
+    let mut kinds: Vec<u16> = LISTED_KINDS.iter().map(|kind| kind.as_u16()).collect();
+    kinds.sort_unstable();
+    kinds
+}
 
 /// The filters that ask for one page of the notes of `authors`: text notes
 /// and comments, the `limit` newest written at or before `until`. One filter for every
@@ -742,7 +761,7 @@ impl NostrService {
         let private = PrivateRelay::over(client.database().clone());
 
         let coverage_path = Coverage::path_in(&store_path);
-        let coverage = Coverage::load(&coverage_path).await;
+        let coverage = Coverage::load(&coverage_path, &listed_kinds()).await;
         let unranked_path = Unranked::path_in(&store_path);
         let unranked = Unranked::load(&unranked_path, Timestamp::now().as_secs()).await;
 
@@ -2102,11 +2121,10 @@ impl NostrService {
         }
         // What answers an article names it by its address, which stays
         // when the article is changed: the id it had when it was
-        // answered may be of a version that is gone.
-        let address = found
-            .get(&focused)
-            .filter(|note| note.kind == ARTICLE_KIND || note.kind == CLASSIFIED_KIND)
-            .and_then(Event::coordinate);
+        // answered may be of a version that is gone. And so with a
+        // classified listing, and a video that is known by an address.
+        let by_address = |kind: Kind| kind == ARTICLE_KIND || kind == CLASSIFIED_KIND || VIDEO_KINDS.contains(&kind);
+        let address = found.get(&focused).filter(|note| by_address(note.kind)).and_then(Event::coordinate);
         if let Some(address) = &address {
             filters.push(Filter::new().kinds(REPLY_KINDS).coordinate(address).limit(THREAD_LIMIT));
         }
@@ -4780,6 +4798,67 @@ mod tests {
     }
 
     #[test]
+    fn a_video_event_is_listed_among_what_its_author_posted_and_opened_with_its_comments() {
+        with_relays("video-events", 1, 0, async |service, relays, _urls| {
+            use crate::nostr::compose;
+            use crate::nostr::content::Segment;
+
+            let (maker, watcher) = (Keys::generate(), Keys::generate());
+            let video = |kind: u16, name: &str, title: &str, at: u64| {
+                EventBuilder::new(Kind::Custom(kind), "")
+                    .tags([
+                        Tag::identifier(name),
+                        Tag::custom("title", [title]),
+                        Tag::custom("imeta", ["url https://example.com/clip.mp4", "image https://example.com/clip.jpg"]),
+                    ])
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(&maker)
+                    .unwrap()
+            };
+            // One that can be changed, as it first was and as it is now;
+            // a short one that can't; and a note between them.
+            let (first, now) = (video(34235, "clip", "As it first was", 100), video(34235, "clip", "Finished piece", 300));
+            let short = video(22, "", "A short one", 200);
+            let said = note_by(&maker, "and a note", 250, vec![]);
+            // What was said of the first version, by its address, and of
+            // the one there is now.
+            let comment = |text: &str, about: &Event, at: u64| {
+                compose::build(text, Some(about), watcher.public_key())
+                    .custom_created_at(Timestamp::from_secs(at))
+                    .finalize(&watcher)
+                    .unwrap()
+            };
+            let (early, late) = (comment("nice start", &first, 150), comment("looks amazing", &now, 350));
+            assert_eq!((early.kind, late.kind), (Kind::Comment, Kind::Comment));
+            for event in [first, now.clone(), short.clone(), said.clone(), early.clone(), late.clone()] {
+                relays[0].add_event(event).await.unwrap();
+            }
+
+            // Listed with the notes, newest first: the version there is.
+            let page = service.fetch_feed(Listing::Notes, &[maker.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&page), [now.id, said.id, short.id]);
+            assert_eq!(page[0].content.videos.len(), 1);
+            assert!(matches!(&page[0].content.segments[0], Segment::Styled { text, .. } if text == "Finished piece"));
+            assert!(!page[0].is_reply());
+            // And from the store, which has what the relay sent.
+            let stored = service.cached_feed(Listing::Notes, &[maker.public_key()], 50).await.unwrap();
+            assert_eq!(ids(&stored), [now.id, said.id, short.id]);
+
+            // Opened, it has what answers it under it: what named the
+            // version that is gone as well, by its address.
+            let thread = service.thread(Source::Relays, now.id, &Whereabouts::default()).await.unwrap();
+            let mut in_thread = ids(&thread);
+            in_thread.sort_unstable();
+            let mut expected = vec![now.id, early.id, late.id];
+            expected.sort_unstable();
+            assert_eq!(in_thread, expected);
+            for answer in thread.iter().filter(|note| note.id != now.id) {
+                assert_eq!(answer.reply_to.map(|reply| reply.parent), Some(now.id), "it answers the video as it is now");
+            }
+        });
+    }
+
+    #[test]
     fn a_classified_listing_is_listed_named_and_opened_as_an_article_is() {
         with_relays("classifieds", 2, 20, async |service, relays, urls| {
             let (me, seller, buyer) = (Keys::generate(), Keys::generate(), Keys::generate());
@@ -5616,12 +5695,16 @@ mod tests {
                 Kind::TextNote,
                 Kind::Repost,
                 Kind::GenericRepost,
+                Kind::Custom(21),
+                Kind::Custom(22),
                 Kind::Comment,
                 Kind::Custom(5128),
                 Kind::Highlight,
                 Kind::Custom(15128),
                 ARTICLE_KIND,
                 Kind::Custom(30402),
+                Kind::Custom(34235),
+                Kind::Custom(34236),
                 Kind::Custom(35128),
             ])
         );

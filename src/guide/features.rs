@@ -843,6 +843,42 @@
 //! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article),
 //! [`crate::nostr::content::parse_article`].
 //!
+//! # Video events
+//!
+//! A video can be posted as a thing of its own (NIP-71), and not as a
+//! link in a note: an event that says what the video is called, what it
+//! is about, and where it is, in however many sizes. Clients made for
+//! video write these, and so do those that cut a clip out of a live
+//! stream. One shows where a note would: in the feed and on a profile,
+//! among **Notes**, and quoted in a note that names it. Its row has
+//! what it is called, in bold, over what it says of itself, read as a
+//! note is, and under that the video, which plays there as any video
+//! does (see **Videos**), over the picture the event gives for it.
+//!
+//! Of several copies of the video the one played is a file this client
+//! plays, the smallest that is as wide as a row: a playlist for
+//! streaming, or sound alone, is passed over. With none it plays, the
+//! first is a link. One written the way these events first were, with
+//! the address in a tag of its own, is read too.
+//!
+//! It is answered with a comment (NIP-22), reposted, quoted, reacted to
+//! and zapped as a note is. Opened, it has the comments under it: those
+//! that name the version on show, and for one that can be changed after
+//! it is out (kinds 34235 and 34236), those that named it by its
+//! address when it was another version.
+//!
+//! Nothing is made of the tracks of sound and of text an event may list
+//! beside the video, of its chapters, of a warning about what is in it,
+//! or of how long it says it is. None is written here.
+//!
+//! A list the relays were asked for before video events were listed
+//! does not have them: what was noted of which stretches the store has
+//! all of is let go of whenever lists come to be made of other kinds
+//! (see [`Coverage::load`](crate::nostr::coverage::Coverage::load)),
+//! and the relays are asked again as the list is scrolled back.
+//!
+//! Where: [`crate::nostr::video_event`], [`crate::nostr::content::parse_video`].
+//!
 //! # Classified listings
 //!
 //! A classified listing (NIP-99, kind 30402) is something offered: for

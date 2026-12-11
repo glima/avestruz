@@ -50,6 +50,7 @@
 //! | 3 | A contact list: who an account follows | Yes | Yes | [`crate::nostr::contacts`] |
 //! | 6, 16 | A repost of a note, of anything else | Listed where the people followed made it, as the note it passes on; counted; and told of when it is of the account's note | Yes | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
 //! | 7 | A reaction | Counted, and told of when it is to the account's note | Yes: a like, or an emoji | [`crate::nostr::engagement`], [`crate::nostr::notifications`] |
+//! | 21, 22, 34235, 34236 | A video event (NIP-71): a video and a short one, and the same of each that can be changed after it is out | Yes: listed where the people followed posted it, as its title over what it says and the video, which plays in its row | No | [`crate::nostr::video_event`] |
 //! | 1111 | A comment | Yes | Yes | [`crate::nostr::compose`] |
 //! | 9802 | A highlight: a passage marked in something read | Yes | Yes: of a passage pasted from a page on the web, with what is written as its comment | [`parse_highlight`](crate::nostr::content::parse_highlight), [`highlight`](crate::nostr::compose::highlight) |
 //! | 9734 | A zap request | No | Signed, and sent to no relay | [`crate::nostr::zap`] |
@@ -69,9 +70,9 @@
 //! | 30382 | A trust provider's card about one person (NIP-85) | Its rank, from the provider the account named | No | [`crate::nostr::trust`] |
 //! | 31234 | A draft wrap | Yes | Yes, to the relay it runs itself alone | [`crate::nostr::kept_drafts`] |
 //!
-//! A feed shows kinds 1 and 1111. Anything else that a note quotes or a
-//! thread is about (a picture, an article) shows as what it says, as
-//! plain text, with a comment under it being a comment.
+//! A feed shows what the table says is listed. Anything else that a note
+//! quotes or a thread is about (a picture, say) shows as what it says,
+//! as plain text, with a comment under it being a comment.
 //!
 //! # The NIPs
 //!
@@ -103,6 +104,7 @@
 //! | 70 | Protected events | A note whose author asked that it go nowhere they didn't send it is reposted without being carried whole | [`crate::nostr::engagement`] |
 //! | 99 | Classified listings | Read: listed, named in notes as cards, and opened in full with what answers them, as articles are; with the price, the place, whether it is sold, and all its pictures. Drafts (kind 30403) are not read. Not written | [`crate::nostr::article`] |
 //! | 5A | Static websites | Read: sites and snapshots are cards, which open the site in the browser on a host that serves it under the name the NIP gives it. No file of a site is fetched here. Not written | [`crate::nostr::site`], [`crate::handlers::site`] |
+//! | 71 | Video events | Read: listed in the feed and on profiles, named in notes, and opened with what answers them, which is comments. Of the copies of a video the one played is a file, no larger than a row needs; tracks of sound and text, chapters and warnings are not read. Not written | [`crate::nostr::video_event`] |
 //! | 84 | Highlights | Shown in the feed, on profiles and wherever a note is. Not written | [`crate::nostr::content`] |
 //! | 85 | Trusted assertions | The account's provider of ranks is read from its list, and asked for its cards about those who answer in a thread or write to the account: a note from somebody it does not rank starts folded | [`crate::nostr::trust`], [`crate::nostr::thread`], [`crate::nostr::notifications`] |
 //! | 89 | Recommended application handlers | The `client` tag on what is written, if asked for, and what the client a note names says of itself, looked up when asked. An app a note names by the address of its handler event shows as a card. The apps somebody recommends (kind 31989) are listed on their profile. What Avestruz says of itself is a handler event, published by `just handler` | [`crate::nostr::compose`], [`crate::handlers::via`], [`crate::nostr::app`] |

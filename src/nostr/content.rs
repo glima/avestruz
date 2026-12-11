@@ -1089,6 +1089,73 @@ pub fn parse_article(body: &str, tagged: &Tagged) -> Content {
     builder.finish()
 }
 
+/// How wide a copy of a video is wanted, in pixels, of one that has
+/// copies in several sizes: as wide as a row is at its widest, and no
+/// more than is drawn.
+const VIDEO_WIDTH_WANTED: u32 = 640;
+
+/// Of the copies of one video that `attached` says there are, the one to
+/// play: a file this client plays, the smallest that is as wide as a
+/// row, or the largest there is if none is that wide; the first, if none
+/// says how large it is. `None` if none of them is played here.
+fn copy_to_play(attached: &[Attachment]) -> Option<&Attachment> {
+    let played: Vec<&Attachment> =
+        attached.iter().filter(|copy| Url::parse(&copy.url).is_ok_and(|url| is_video(&url, Some(copy)))).collect();
+    let width = |copy: &&Attachment| copy.size.map(|(width, _)| width);
+    let wide_enough = played.iter().filter(|copy| width(copy).is_some_and(|width| width >= VIDEO_WIDTH_WANTED));
+    wide_enough
+        .min_by_key(|copy| width(copy))
+        .or_else(|| played.iter().filter(|copy| width(copy).is_some()).max_by_key(|copy| width(copy)))
+        .or_else(|| played.first())
+        .copied()
+}
+
+/// What a video event (NIP-71) shows: what it is called, `title`, in
+/// bold and on a line of its own; under it what it says of itself,
+/// `summary`, read as a note is and cut at `max_chars`; and under that
+/// the video, which is the copy to play of those `tagged` says there
+/// are (see [`copy_to_play`]). With no copy that is played here, the
+/// first of them is a link, as it would be in a note.
+///
+/// No page is previewed under it: what it links to is the video.
+pub fn parse_video(title: &str, summary: &str, max_chars: usize, tagged: &Tagged) -> Content {
+    let summary = summary.trim();
+    let copy = copy_to_play(&tagged.attached).or_else(|| tagged.attached.first()).map(|copy| copy.url.as_str());
+    let said = match copy {
+        Some(url) if !summary.contains(url) => format!("{summary}\n\n{url}"),
+        _ => summary.to_string(),
+    };
+    let mut content = parse_tagged(said.trim(), max_chars, tagged);
+    content.preview = None;
+
+    let title = title.trim();
+    if title.is_empty() {
+        return content;
+    }
+    // Over what is said: on its own line where words follow it, and
+    // with nothing between where what follows stands apart, as a video
+    // does.
+    let head = |segments: &mut Vec<Segment>, line_chars: &mut Vec<usize>| {
+        let alone = segments.first().is_none_or(Segment::stands_apart);
+        match segments.first_mut() {
+            Some(Segment::Text(first)) => first.insert(0, '\n'),
+            _ if !alone => segments.insert(0, Segment::Text("\n".to_string())),
+            _ => {}
+        }
+        segments.insert(0, Segment::Styled { text: title.to_string(), style: Style { bold: true, ..Style::default() } });
+        // A line that had nothing on it is the title's.
+        if line_chars.first() == Some(&0) {
+            line_chars.remove(0);
+        }
+        line_chars.insert(0, title.chars().count());
+    };
+    head(&mut content.segments, &mut content.line_chars);
+    if let Some(whole) = &mut content.whole {
+        head(&mut whole.segments, &mut whole.line_chars);
+    }
+    content
+}
+
 /// What a highlight (NIP-84) shows: `passage` is what it marks, and
 /// `tags` say the rest. What its author said of the passage (its
 /// `comment`) is read as a note is, cut at `max_chars`; the passage is

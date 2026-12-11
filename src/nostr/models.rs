@@ -17,6 +17,7 @@ use crate::nostr::content::{
     self, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label,
 };
 use crate::nostr::site::{Site, SiteLink};
+use crate::nostr::video_event;
 
 /// How much of what someone says about themselves is kept. It is theirs to
 /// write, at any length.
@@ -258,6 +259,9 @@ impl Note {
             // title and what sums it up, and none of what it says. And
             // so does a classified listing.
             kind if kind == ARTICLE_KIND || kind == CLASSIFIED_KIND => Content::default(),
+            // A video posted as a thing of its own: what it is called,
+            // what it says of itself, and the video (NIP-71).
+            kind if video_event::is_video(kind) => video_event::shown(event, max_chars),
             _ => content::parse_tagged(&event.content, max_chars, &tagged),
         };
         Self {

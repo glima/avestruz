@@ -78,6 +78,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed.
 - **YouTube videos** — played in the same player, through yt-dlp.
+- **Video events** — videos posted as a thing of their own (NIP-71) by people you follow, and those a note quotes, shown where a note would be: the title, what is said of it, and the video, which plays in its row; opened, with the comments under it.
 - **Sound** — audio files linked in a note play in its row, with the same controls as a video.
 - **A picture of the popup** — Ctrl+Shift+S saves one to the pictures folder.
 

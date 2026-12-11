@@ -522,10 +522,10 @@ announce-nostr:
 
 # The kinds of event Avestruz says it handles, which are those it shows
 # as something to read: profiles, notes, reposts of either sort, comments,
-# highlights, articles, classified listings, and websites kept on Nostr
-# and snapshots of them. Not what it only counts (reactions, zaps) or
-# keeps for the account (its lists).
-handler-kinds := '0 1 6 16 1111 5128 9802 15128 30023 30402 35128'
+# highlights, articles, classified listings, websites kept on Nostr and
+# snapshots of them, and video events. Not what it only counts (reactions,
+# zaps) or keeps for the account (its lists).
+handler-kinds := '0 1 6 16 21 22 1111 5128 9802 15128 30023 30402 34235 34236 35128'
 
 # What Avestruz says it is, for where apps are found by what they are: a
 # client for reading and writing notes, that plays what they link to and
@@ -536,7 +536,7 @@ handler-topics := 'social media zaps linux cosmic'
 # with (src/guide/protocol.rs), but for the ones it only reads a corner
 # of or leaves alone on purpose: 04 (old lists are read, nothing is
 # written so), 17 (only the list of relays), 42 (it does not authenticate).
-handler-nips := '01 02 05 10 11 18 19 21 22 23 25 27 30 37 44 46 50 51 57 65 70 84 85 89 92 99 5A'
+handler-nips := '01 02 05 10 11 18 19 21 22 23 25 27 30 37 44 46 50 51 57 65 70 71 84 85 89 92 99 5A'
 
 # Publish what Avestruz says of itself (NIP-89, kind 31990): its name, icon and website, from resources/handler.json, the kinds it handles, what it is, the NIPs it implements, where its source is on Nostr and what opens something in it, to where the signer writes and to RELAYS (requires nak and a signer in NOSTR_SECRET_KEY)
 handler *relays:

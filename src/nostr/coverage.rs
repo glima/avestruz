@@ -93,6 +93,11 @@ impl Covered {
 pub struct Coverage {
     /// By list: see [`list_of`].
     lists: HashMap<String, Covered>,
+    /// The kinds of event the lists were made of when the stretches were
+    /// kept: what the relays were asked for, and so what the store has
+    /// all of. Nothing, in what was kept before this was.
+    #[serde(default)]
+    made_of: Vec<u16>,
 }
 
 /// The name of the list made of the notes of `authors`, in whatever
@@ -147,10 +152,16 @@ impl Coverage {
         store.join(FILE)
     }
 
-    /// What `path` says, or nothing if it says nothing that can be read:
-    /// the relays are then asked, as they would be without it.
-    pub async fn load(path: &Path) -> Self {
-        beside_store::load(path).await
+    /// What `path` says of lists made of events of the kinds `made_of`,
+    /// or nothing if it says nothing that can be read: the relays are
+    /// then asked, as they would be without it.
+    ///
+    /// Nothing either if what it says is of lists made of other kinds:
+    /// a stretch the relays were asked for without a kind is not one the
+    /// store has all of, now that lists are made of that kind too.
+    pub async fn load(path: &Path, made_of: &[u16]) -> Self {
+        let kept: Self = beside_store::load(path).await;
+        if kept.made_of == made_of { kept } else { Self { lists: HashMap::new(), made_of: made_of.to_vec() } }
     }
 
     /// Write this to `path`, whole or not at all.
@@ -254,14 +265,24 @@ mod tests {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
             // Nothing there: nothing is known.
-            assert_eq!(Coverage::load(&path).await, Coverage::default());
-            let mut coverage = Coverage::default();
+            let nothing = Coverage::load(&path, &[1, 6]).await;
+            assert_eq!(nothing.back_from(&authors, 150), None);
+            let mut coverage = nothing;
             coverage.add(&authors, 100, 200, 7);
             coverage.save(&path).await.unwrap();
-            assert_eq!(Coverage::load(&path).await, coverage);
+            assert_eq!(Coverage::load(&path, &[1, 6]).await, coverage);
+            // Lists are made of something more than when that was kept:
+            // the relays were never asked for it, and are asked again.
+            let of_more = Coverage::load(&path, &[1, 6, 21]).await;
+            assert_eq!(of_more.back_from(&authors, 150), None);
+            assert_ne!(of_more, coverage);
+            // And so with what was kept before it said what of.
+            tokio::fs::write(&path, br#"{"lists":{"ab":{"spans":[[100,200]],"used":7}}}"#).await.unwrap();
+            let nothing_kept = Coverage { lists: std::collections::HashMap::new(), made_of: vec![1, 6] };
+            assert_eq!(Coverage::load(&path, &[1, 6]).await, nothing_kept);
             // What can't be read is as good as nothing.
             tokio::fs::write(&path, b"{ not json").await.unwrap();
-            assert_eq!(Coverage::load(&path).await, Coverage::default());
+            assert_eq!(Coverage::load(&path, &[1, 6]).await.back_from(&authors, 150), None);
         });
         let _ = std::fs::remove_dir_all(&directory);
     }

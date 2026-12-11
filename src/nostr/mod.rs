@@ -29,6 +29,7 @@
 //!         thread
 //!         feed
 //!         engagement
+//!         video_event
 //!         search
 //!     end
 //!     subgraph write["Events made: unsigned, for the signer"]
@@ -84,4 +85,5 @@ pub mod site;
 pub mod sweep;
 pub mod thread;
 pub mod trust;
+pub mod video_event;
 pub mod zap;

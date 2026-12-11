@@ -167,7 +167,7 @@ fn kind_named(kind: u16) -> String {
         7 => fl!("app-kind-reactions"),
         4 | 14 => fl!("app-kind-messages"),
         20 => fl!("app-kind-pictures"),
-        21 | 22 => fl!("app-kind-videos"),
+        21 | 22 | 34235 | 34236 => fl!("app-kind-videos"),
         1111 => fl!("app-kind-comments"),
         5128 => fl!("app-kind-snapshots"),
         9735 => fl!("app-kind-zaps"),

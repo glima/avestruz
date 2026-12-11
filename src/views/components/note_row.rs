@@ -2438,6 +2438,40 @@ mod tests {
     }
 
     #[test]
+    fn a_video_event_is_a_row_with_its_title_over_the_video_which_plays_there() {
+        // As Shosho writes a clip: a title, nothing said, and where the
+        // video is with the picture that stands for it (NIP-71).
+        let url = "https://example.com/clip.mp4?time=13921s&duration=21s";
+        let tags = [
+            Tag::identifier("mxij0oc4leqm"),
+            Tag::custom("title", ["Finished piece looks amazing"]),
+            Tag::custom("imeta", [format!("url {url}"), "image https://example.com/thumbnail.jpg".to_string()]),
+        ];
+        let event = EventBuilder::new(Kind::Custom(34235), "").tags(tags).finalize(&Keys::generate()).unwrap();
+        let clip = Note::from(event);
+        assert_eq!(clip.content.videos.len(), 1);
+
+        // As tall as it is said it will be, near enough, at every size.
+        for (size, width) in [(10, 394.0), (13, 394.0), (24, 394.0), (13, 614.0), (24, 614.0)] {
+            let estimated = estimated_note_height(&clip, RowSizes::new(size), width, false);
+            let measured = measured_height_with(&clip, &no_images(), size, width);
+            assert!(
+                (estimated - measured).abs() <= measured * 0.3,
+                "estimated {estimated}, measured {measured} at {size}, {width}"
+            );
+        }
+        // Taller than what a note that says only the title is: the video
+        // has its room.
+        assert!(measured_height(&clip) > measured_height(&note("Finished piece looks amazing")) + 100.0);
+
+        // A press on the video plays it, and anywhere else on the row
+        // opens it, as with a note that links to one.
+        let told = clicked_down_with(&clip, &no_previews(), &Videos::default(), WIDTH / 2.0);
+        assert!(told.iter().any(|told| told == "play"), "{told:?}");
+        assert_eq!(told.first().map(String::as_str), Some("thread"));
+    }
+
+    #[test]
     fn a_click_on_a_video_plays_it_and_its_bar_does_what_it_says() {
         let url = "https://example.com/clip.mp4";
         let mut with_video = note(&format!("watch this\n{url}"));
