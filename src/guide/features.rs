@@ -1274,7 +1274,25 @@
 //! failed), until it is asked again: when the popup next opens or Refresh
 //! is pressed, as a picture that could not be fetched is.
 //!
-//! Where: [`crate::previews`], [`crate::views::components::link_preview`](mod@crate::views::components::link_preview).
+//! A link to a post on X (`x.com`, or `twitter.com` as it was) is asked
+//! for another way. X's page for a post says little of it, and what a
+//! browser shows of one is X's own program in a frame, for which there
+//! is no web engine here. That program is sent the post as JSON, from an
+//! address that takes the post's number; so that is asked, and the card
+//! says who wrote the post and how it starts, beside its first picture.
+//! It is the card of any page, as tall, so nothing moves when X answers.
+//! Pressed, it gives way to all of the post, drawn as a quoted note is:
+//! who wrote it and how long ago, who it answers, what it says, its
+//! pictures as wide as the row, its video in the player a note's video
+//! has, and the post it quotes in a card of its own; under those,
+//! **Open in the browser** and **Show less**. The row grows only then,
+//! at its reader's asking, in the list it was asked in. X documents none
+//! of this: if it stops answering, a post is a page again, shown by what
+//! its page says. Of a long post X sends the first 280 characters or so;
+//! links in what a post says are text, and polls, and the pages a post
+//! shows a card for, are not drawn.
+//!
+//! Where: [`crate::previews`], [`crate::x_post`], [`crate::views::components::link_preview`](mod@crate::views::components::link_preview).
 //!
 //! # Videos
 //!

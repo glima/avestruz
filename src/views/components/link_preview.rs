@@ -12,20 +12,31 @@
 //! A link that answered as a video is no page: its card offers to play it,
 //! and pressed, gives way to the video (see
 //! [`video_box`](mod@crate::views::components::video_box)).
+//!
+//! A link to a post on X is one too (see [`crate::x_post`]): its card
+//! says who wrote the post, and how it starts. Pressed, it gives way to
+//! all of the post, drawn as a quoted note is: who wrote it and when,
+//! what it says, its pictures, its video, and the post it quotes. That
+//! card is as tall as the post is, which is why it is there only once it
+//! is asked for: a row grows at its reader's asking, and not otherwise.
 
 use std::borrow::Cow;
 
 use cosmic::Element;
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Color, ContentFit, Length, mouse};
+use cosmic::iced::{Alignment, Color, ContentFit, Length, mouse};
 use cosmic::widget::{self, container, text};
+use nostr_sdk::prelude::EventId;
 
 use crate::fl;
+use crate::helpers::relative_time;
 use crate::images::{ImageShape, ImageState, THUMBNAIL_ASPECT};
 use crate::messages::Message;
 use crate::previews::PreviewState;
-use crate::views::components::note_row::{RowContext, RowSizes, line_height};
+use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image};
+use crate::views::components::video_box::video_box;
 use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, card_style};
+use crate::x_post::Post;
 
 /// The room between the card's edge and what it says, and between the
 /// lines it says it in.
@@ -37,6 +48,14 @@ const PREVIEW_DESCRIPTION_LINES: f32 = 2.0;
 
 /// How much dimmer than the text the site and the description are.
 pub(super) const PREVIEW_DIM: f32 = 0.7;
+
+/// How wide the picture of whoever wrote a post on X is, on the card that
+/// shows all of the post, and the gap between it and their name.
+const POST_FACE_SIZE: f32 = 20.0;
+const POST_FACE_GAP: u16 = 8;
+
+/// The site a post on X is on, as its card says it.
+const POST_SITE: &str = "x.com";
 
 /// How tall the preview of a link is in a row set in `sizes`, whatever the
 /// page says: the site, the title and the lines of description, and the
@@ -137,16 +156,101 @@ fn video_offer<'a>(url: &'a str, context: &RowContext<'a>) -> Element<'a, Messag
     widget::mouse_area(card).on_press(Message::VideoPress(url.to_string())).interaction(mouse::Interaction::Pointer).into()
 }
 
-/// The preview of the page at `url`, for under the note that links to it:
-/// the card, once the page has said what it is; the room the card will
-/// take, until then; and nothing, if the page has nothing to say.
-pub fn link_preview<'a>(url: &'a str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+/// What a post on X says and shows, for a card: who wrote it and how
+/// long ago, who it answers, what it says, its pictures and its video.
+fn post_said<'a>(post: &'a Post, context: &RowContext<'a>) -> widget::Column<'a, Message, cosmic::Theme> {
+    let RowContext { images, now, sizes, .. } = *context;
+    let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
+
+    // Their picture, round; and the room for it, until it is here or if
+    // it can't be had.
+    let face: Element<'a, Message> = match post.face.as_deref().map(|face| images.get(face, ImageShape::Circle)) {
+        Some(ImageState::Ready(loaded)) => {
+            widget::image(loaded.handle.clone()).width(Length::Fixed(POST_FACE_SIZE)).height(Length::Fixed(POST_FACE_SIZE)).into()
+        }
+        _ => container(MediaPlaceholder::new(None, POST_FACE_SIZE).radius(POST_FACE_SIZE / 2.0))
+            .width(Length::Fixed(POST_FACE_SIZE))
+            .into(),
+    };
+    let who = widget::Row::new()
+        .push(text(post.name.as_str()).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None))
+        .push(text(format!("@{}", post.handle)).size(sizes.time()).class(dim).wrapping(Wrapping::None))
+        .spacing(POST_FACE_GAP)
+        .align_y(Alignment::Center);
+    let when = post.created_at.map(|at| text(relative_time(now, at)).size(sizes.time()).wrapping(Wrapping::None));
+    let header =
+        widget::Row::new().push(face).push(cut_line(who)).push_maybe(when).spacing(POST_FACE_GAP).align_y(Alignment::Center);
+
+    let answers = post.answers.as_deref().map(|answered| {
+        let whom = format!("@{answered}");
+        text(fl!("post-answers", name = whom.as_str())).size(sizes.time()).class(dim).wrapping(Wrapping::WordOrGlyph)
+    });
+    let says = (!post.text.is_empty())
+        .then(|| text(post.text.as_str()).size(sizes.text()).wrapping(Wrapping::WordOrGlyph).width(Length::Fill));
+    let mut column =
+        widget::Column::new().push(header).push_maybe(answers).push_maybe(says).spacing(NOTE_SPACING).width(Length::Fill);
+    for picture in &post.pictures {
+        column = column.push(note_image(picture, context));
+    }
+    column.push_maybe(post.video.as_ref().map(|video| video_box(&video.url, POST_SITE, video.size, &video.posters, context)))
+}
+
+/// All of the post on X at `url`, which the note `note` links to: what
+/// it says and shows, the post it quotes in a card of its own, and
+/// under those the way to it in the browser and the way back to the
+/// card that says how it starts.
+fn post_card<'a>(post: &'a Post, url: &'a str, note: EventId, context: &RowContext<'a>) -> Element<'a, Message> {
+    let RowContext { accent, sizes, .. } = *context;
+    let inset = CARD_BORDER + PREVIEW_PADDING;
+    let quoted = post
+        .quoted
+        .as_deref()
+        .map(|quoted| container(post_said(quoted, context)).padding(inset).width(Length::Fill).class(card_style()));
+    let way = |says: String, message: Message| -> Element<'a, Message> {
+        let says = text(says).size(sizes.time()).class(cosmic::theme::Text::Color(accent)).wrapping(Wrapping::None);
+        widget::mouse_area(says).on_press(message).interaction(mouse::Interaction::Pointer).into()
+    };
+    let foot = widget::Row::new()
+        .push(way(fl!("video-open"), Message::OpenUrl(url.to_string())))
+        .push(widget::Space::new().width(Length::Fill))
+        .push(way(fl!("note-show-less"), Message::TogglePostCard(note)))
+        .align_y(Alignment::Center);
+    container(post_said(post, context).push_maybe(quoted).push(foot))
+        .padding(inset)
+        .width(Length::Fill)
+        .class(card_style())
+        .into()
+}
+
+/// The preview of the page at `url`, which the note `note` links to, for
+/// under that note: the card, once the page has said what it is; the room
+/// the card will take, until then; and nothing, if the page has nothing
+/// to say.
+pub fn link_preview<'a>(note: EventId, url: &'a str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
     let RowContext { previews, sizes, .. } = *context;
     let height = link_preview_height(sizes);
     let preview = match previews.get(url) {
         PreviewState::Ready(preview) => preview,
         PreviewState::Loading => return Some(MediaPlaceholder::new(None, height).radius(CARD_RADIUS).into()),
         PreviewState::Video => return Some(video_offer(url, context)),
+        PreviewState::Post(post) if context.expanded.has_post(&note) => return Some(post_card(post, url, note, context)),
+        PreviewState::Post(post) => {
+            // As tall as the card of any page, until it is asked for
+            // all of the post.
+            let card = page_card(
+                Page {
+                    over: format!("@{} \u{b7} {POST_SITE}", post.handle).into(),
+                    title: post.name.as_str().into(),
+                    description: Some(post.gist.as_str()).filter(|gist| !gist.is_empty()),
+                    image: post.picture(),
+                },
+                context,
+            );
+            return Some(
+                widget::mouse_area(card).on_press(Message::TogglePostCard(note)).interaction(mouse::Interaction::Pointer).into(),
+            );
+        }
         PreviewState::Nothing => return None,
     };
 

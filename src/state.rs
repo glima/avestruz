@@ -1223,6 +1223,8 @@ pub struct Expanded {
     /// The cards of apps that show all the app says: which app of which
     /// note each is of.
     apps: HashSet<(EventId, usize)>,
+    /// The notes whose linked post on X shows all of itself.
+    posts: HashSet<EventId>,
 }
 
 impl Expanded {
@@ -1254,6 +1256,20 @@ impl Expanded {
     pub fn toggle_app(&mut self, note: EventId, which: usize) {
         if !self.apps.remove(&(note, which)) {
             self.apps.insert((note, which));
+        }
+    }
+
+    /// Whether the post on X the note `note` links to shows all of
+    /// itself on its card.
+    pub fn has_post(&self, note: &EventId) -> bool {
+        self.posts.contains(note)
+    }
+
+    /// Show all of the post on X the note `note` links to on its card
+    /// from now on; or, if it shows that, as much as a card first does.
+    pub fn toggle_post(&mut self, note: EventId) {
+        if !self.posts.remove(&note) {
+            self.posts.insert(note);
         }
     }
 

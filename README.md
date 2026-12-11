@@ -76,6 +76,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Custom emoji** — the emoji a note, a reaction or a profile brings with it (NIP-30) show as their pictures, in the line, moving if they move: in notes, names and bios. Read only.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to.
+- **Posts on X** — a link to one is a card with who wrote it and how it starts; pressed, it shows all of the post where it is: what it says, its pictures, its video and the post it quotes.
 - **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed.
 - **YouTube videos** — played in the same player, through yt-dlp.
 - **Video events** — videos posted as a thing of their own (NIP-71) by people you follow, and those a note quotes, shown where a note would be: the title, what is said of it, and the video, which plays in its row; opened, with the comments under it.
@@ -280,7 +281,7 @@ src/
 ├── views/          # UI views
 │   ├── components/ # Reusable components: VirtualList (what the lists scroll in), the scroller and its place, note row, notification row, quoted note, link preview, video box, picture, table, the reaction menu, menus, the mark of the row the keyboard is at, avatar, badge, card, chip, QR code, media placeholder, status line, icons
 │   └── *.rs        # Popup, login, feed, thread, profile, notifications, bookmarks, search, compose, zap, relays, media servers, settings, what the keys do
-└── *.rs            # App model, the button in the panel (and the line between it and the window), state, messages, config, drafts, http, media (a file to attach: its kind, and a picture without what it says beside the picture), images (fetching and keeping pictures), previews (what linked pages say of themselves), video (playing the videos notes link to), youtube (which links are YouTube videos, and asking yt-dlp for one), emoji (which there are, and which are used), fonts (the applet's own), requests (what views ask to be fetched), screen (how tall it is), links, logging, helpers, i18n
+└── *.rs            # App model, the button in the panel (and the line between it and the window), state, messages, config, drafts, http, media (a file to attach: its kind, and a picture without what it says beside the picture), images (fetching and keeping pictures), previews (what linked pages say of themselves), video (playing the videos notes link to), youtube (which links are YouTube videos, and asking yt-dlp for one), x_post (which links are posts on X, and reading what X says of one), emoji (which there are, and which are used), fonts (the applet's own), requests (what views ask to be fetched), screen (how tall it is), links, logging, helpers, i18n
 build.rs            # Writes the list of tests the docs show
 i18n/               # What the interface says, by language (Fluent)
 resources/          # The icon, the desktop entry, the metainfo, the screenshot

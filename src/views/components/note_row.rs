@@ -539,7 +539,7 @@ pub fn said_copied<'a>(picture: Element<'a, Message>, size: u16) -> Element<'a, 
 
 /// One of a note's images: the picture, once it is here; the room it will
 /// take, until then; and if it can't be had, the link it came as.
-fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> Element<'a, Message> {
+pub(super) fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { images, accent, sizes, .. } = *context;
     match images.get(&image.url, ImageShape::Original) {
         ImageState::Ready(loaded) => {
@@ -1447,7 +1447,7 @@ pub(super) fn said<'a>(
             let label = reqwest::Url::parse(page).map_or_else(|_| page.clone(), |url| link_label(&url));
             Some(video_box(page, label, None, &[], context))
         } else {
-            link_preview(page, context)
+            link_preview(note.id, page, context)
         });
     }
     // What an opened article is about, under all of it.
@@ -2174,6 +2174,7 @@ mod tests {
                     Message::ExpandNote(_) => "show more",
                     Message::CollapseNote(_) => "show less",
                     Message::VideoPress(_) => "play",
+                    Message::TogglePostCard(_) => "post",
                     Message::VideoWhole(_) => "whole",
                     Message::VideoMute => "mute",
                     Message::VideoSpeedMenu => "speeds",
@@ -2407,8 +2408,13 @@ mod tests {
     /// What comes of clicks down the row of `note`, `x` across, with
     /// `videos` and `previews` as the model has them.
     fn clicked_down_with(note: &Note, previews: &PreviewStore, videos: &Videos, x: f32) -> Vec<String> {
+        clicked_down_among(note, previews, videos, &Expanded::default(), x)
+    }
+
+    /// As [`clicked_down_with`], in a list that shows what `expanded`
+    /// says in full.
+    fn clicked_down_among(note: &Note, previews: &PreviewStore, videos: &Videos, expanded: &Expanded, x: f32) -> Vec<String> {
         let (profiles, images, engagement, seen_on) = (HashMap::new(), no_images(), HashMap::new(), HashMap::new());
-        let expanded = Expanded::default();
         let context = RowContext {
             profiles: &profiles,
             images: &images,
@@ -2425,7 +2431,7 @@ mod tests {
             via: None,
             seen: None,
             reacting: Reacting::NONE,
-            expanded: &expanded,
+            expanded,
             marked: None,
             share_copied: None,
             site_opening: None,
@@ -2607,6 +2613,48 @@ mod tests {
         // Another link is no video for that.
         let other = videos_having(None, &["https://example.com/another"]);
         assert_eq!(height(&found, &other), waiting);
+    }
+
+    #[test]
+    fn a_link_to_a_post_on_x_is_a_card_that_gives_way_to_all_of_the_post_when_it_is_pressed() {
+        let url = "https://x.com/somebody/status/20";
+        let linking = note(&format!("look at this\n{url}"));
+        let post = crate::x_post::read(
+            br#"{"__typename": "Tweet", "created_at": "2021-11-15T19:00:00.000Z",
+                "text": "First line of the post.\n\nAnd another, further down, which says a little more than the card has room for.",
+                "user": {"name": "Somebody", "screen_name": "somebody"},
+                "quoted_tweet": {"text": "What it quotes", "user": {"name": "Other", "screen_name": "other"}}}"#,
+        )
+        .expect("a post");
+        let mut found = no_previews();
+        assert!(found.begin(&url.to_string()));
+        found.finish(url.to_string(), Ok(Linked::Post(post)));
+        let height = |previews: &PreviewStore, expanded: &Expanded| {
+            measured_height_among(&linking, &no_images(), previews, &Videos::default(), expanded, SIZE, WIDTH)
+        };
+
+        // The card is the one a page would have had: the row is as tall
+        // when X has answered as while it is asked. A click on it asks
+        // for all of the post.
+        let (nothing, mut all) = (Expanded::default(), Expanded::default());
+        let waiting = height(&no_previews(), &nothing);
+        assert_eq!(height(&found, &nothing), waiting);
+        assert_eq!(clicked_down_with(&linking, &found, &Videos::default(), WIDTH / 2.0), ["thread", "post", "thread", ""]);
+
+        // Asked for, all of the post is there, and the post it quotes:
+        // taller than the card by more than the lines it says. Under it
+        // are the way to it in the browser, and the way back.
+        all.toggle_post(linking.id);
+        assert!(all.has_post(&linking.id));
+        let grown = height(&found, &all) - waiting;
+        assert!(grown > 4.0 * super::line_height(SIZE), "{grown}");
+        let pressed = |x: f32| clicked_down_among(&linking, &found, &Videos::default(), &all, x);
+        assert!(pressed(40.0).contains(&"page".to_string()), "{:?}", pressed(40.0));
+        assert!(pressed(WIDTH - 40.0).contains(&"post".to_string()), "{:?}", pressed(WIDTH - 40.0));
+        assert!(!pressed(WIDTH / 2.0).contains(&"post".to_string()), "{:?}", pressed(WIDTH / 2.0));
+        // In another list it is the card again.
+        all.toggle_post(linking.id);
+        assert_eq!(height(&found, &all), waiting);
     }
 
     /// What comes of pressing `button` at each of a column of points `x`

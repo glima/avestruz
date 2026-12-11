@@ -811,6 +811,10 @@ impl AppModel {
                 self.handle_toggle_app_card(note, which);
                 Task::none()
             }
+            Message::TogglePostCard(note) => {
+                self.handle_toggle_post_card(note);
+                Task::none()
+            }
 
             Message::OpenUrl(url) => {
                 self.handle_open_url(&url);

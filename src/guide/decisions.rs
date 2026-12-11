@@ -294,6 +294,7 @@
 //! | Anything fetched from the web | Only `https`, redirects included. A time limit. No more read than is kept | [`crate::http`] |
 //! | A picture | A cap on the download and another on how large it may decode | [`crate::images`] |
 //! | A linked page | Only its head, read with a tokenizer. Nothing is run | [`crate::previews`] |
+//! | A link to a post on X | Nothing of it reaches X but the post's number, once that is known to be figures. What X answers is read as JSON, and nothing of it is run; of the addresses in it only `https` ones are fetched | [`crate::x_post`] |
 //! | A YouTube link | Nothing of it reaches yt-dlp's command line but the video's id, once that is known to be eleven letters, figures, `-` or `_`. What yt-dlp finds is played only if it is `https` | [`VideoId`](crate::youtube::VideoId) |
 //! | A video | Only `https`, and only when its reader plays it. GStreamer fetches and decodes it: the one thing not fetched by [`crate::http`], and not held to its limits | [`crate::video`] |
 //! | A link that is opened | Only web links are handed to the desktop | [`crate::links`] |

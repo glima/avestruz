@@ -85,4 +85,5 @@ pub mod state;
 pub mod update_check;
 pub mod video;
 pub mod views;
+pub mod x_post;
 pub mod youtube;

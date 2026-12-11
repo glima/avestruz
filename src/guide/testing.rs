@@ -168,7 +168,7 @@
 //! | Target | What it reads | Whose it is |
 //! |---|---|---|
 //! | `note_content` | A note's text, the Markdown in it included, an `imeta` tag and an emoji of its own; and the same as a highlight, its passage and the tags that say where it is from ([`parse_tagged`](crate::nostr::content::parse_tagged), [`runs`](crate::nostr::markdown::runs), [`imeta`](crate::nostr::content::imeta), [`parse_highlight`](crate::nostr::content::parse_highlight)) | Anyone's who writes a note |
-//! | `link_preview` | The head of a linked page ([`previews::parse`](crate::previews::parse)) | Whatever server a note links to |
+//! | `link_preview` | The head of a linked page ([`previews::parse`](crate::previews::parse)); and a link that may be to a post on X, and what X says of one ([`post_at`](crate::x_post::post_at), [`read`](crate::x_post::read)) | Whatever server a note links to, a note's author, and X |
 //! | `relay_info` | The document a relay says what it is in ([`relay_info::parse`](crate::nostr::relay_info::parse)) | Any relay's |
 //! | `attached_file` | A file to attach, taken apart to leave out what it says beside the picture ([`media::prepare`](crate::media::prepare)) | Whoever made the file |
 //! | `youtube_link` | A link that may be to a YouTube video, and what a video is called ([`video_at`](crate::youtube::video_at), [`title`](crate::youtube::title)) | A note's author, and YouTube |

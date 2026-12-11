@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use cosmic_applet_avestruz::previews;
+use cosmic_applet_avestruz::{previews, x_post};
 
 fuzz_target!(|data: &str| {
     // The head of a page a note links to: fetched from wherever the note
@@ -12,4 +12,13 @@ fuzz_target!(|data: &str| {
         return;
     };
     let _ = previews::parse(data, &url);
+
+    // A link that may be to a post on X, as a note's author wrote it; and
+    // what X answers about one, which is JSON nobody here wrote. Telling
+    // the one and reading the other, the token asked with included, must
+    // never panic.
+    if let Some(post) = x_post::post_at(data) {
+        let _ = post.about();
+    }
+    let _ = x_post::read(data.as_bytes());
 });

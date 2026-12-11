@@ -613,6 +613,8 @@ pub enum Message {
     CollapseNote(EventId),
     /// Show all that an app says of itself on its card, or as much as a card first does: which app of which note
     ToggleAppCard(EventId, usize),
+    /// Show all of the post on X this note links to on its card, or as much as a card first does
+    TogglePostCard(EventId),
 
     // Links
     /// A link in a note was clicked: open it in the browser

@@ -792,6 +792,16 @@ impl AppModel {
         heights.measure_anew(note);
     }
 
+    /// Show all of the post on X the note `note` links to on its card,
+    /// in the list on show; or as much as a card first does, if it shows
+    /// all. Nothing is scrolled, and the row is measured anew, as for an
+    /// app's card (see [`Self::handle_toggle_app_card`]).
+    pub fn handle_toggle_post_card(&mut self, note: EventId) {
+        let (expanded, heights, _) = self.rows_on_show();
+        expanded.toggle_post(note);
+        heights.measure_anew(note);
+    }
+
     /// Show the note `id` cut again, in the row that showed all of it.
     ///
     /// A row that shrinks leaves what is in view further down the list,
