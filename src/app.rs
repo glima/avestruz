@@ -65,7 +65,7 @@ use crate::video::Videos;
 pub use crate::messages::Message;
 use crate::nostr::notifications::Tab;
 pub use crate::state::{AppModel, BookmarkState, FeedState, LoginProgress, MediaState, RelaysState, ViewState};
-use crate::state::{NotificationsState, PopupKeyboard, REACTIONS_OFFERED, Step, Trust};
+use crate::state::{NotificationsState, PopupKeyboard, REACTIONS_OFFERED, Spelling, Step, Trust};
 
 /// The name the panel, the settings and the keyring know Avestruz by.
 pub const APP_ID: &str = "io.github.cosmic-applet-avestruz";
@@ -276,6 +276,7 @@ impl cosmic::Application for AppModel {
             trust: Trust::default(),
             available_update: None,
             update_check_started: false,
+            spelling: Spelling::Reading,
         };
 
         let draft_task = Task::perform(drafts::load(draft_path), |text| cosmic::Action::App(Message::DraftLoaded(text)));
@@ -296,7 +297,10 @@ impl cosmic::Application for AppModel {
             })
             .discard()
         };
-        (app, Task::batch([keeper, open_task, restore_task, draft_task, measured, update, swept]))
+        // The dictionary what is written is checked against, if the
+        // system has one.
+        let dictionary = Self::read_dictionary();
+        (app, Task::batch([keeper, open_task, restore_task, draft_task, measured, update, swept, dictionary]))
     }
 
     /// Escape, pressed where nothing in the popup had a use for it of its
@@ -493,6 +497,9 @@ impl cosmic::Application for AppModel {
             self.relays_answered();
         }
         let task = self.handle(message);
+        // Whatever the message did to what is being written, the words of
+        // it the dictionary does not have are marked.
+        self.spell_what_is_written();
         // Whatever the message did, a picture shown enlarged is over the
         // profile it is on, and nowhere else.
         self.enlarged_stays_on_its_profile();
@@ -665,6 +672,11 @@ impl AppModel {
                 self.handle_hint_close();
                 Task::none()
             }
+            Message::DictionaryRead(read) => {
+                self.handle_dictionary_read(read);
+                Task::none()
+            }
+            Message::SpellSuggest(at) => self.handle_spell_suggest(at),
             Message::DropHighlight => self.handle_drop_highlight(),
             Message::MediaUploaded { id, result } => self.handle_media_uploaded(id, result),
             Message::CancelUpload(id) => {

@@ -27,6 +27,10 @@
 //! Never both at once: what is typed is after a colon or after an at
 //! sign.
 //!
+//! The words offered for one the dictionary does not have are a third
+//! list under the text, with the same keys, though it is asked for and
+//! not typed towards (see [`crate::handlers::spelling`]).
+//!
 //! ```mermaid
 //! flowchart TD
 //!     edit["Something is done to the text"] --> closed{"A colon was typed that closes a short code?"}
@@ -48,6 +52,7 @@ use cosmic::widget::text_editor::{Action, Content, Edit};
 use nostr_sdk::prelude::PublicKey;
 
 use crate::emoji::{self, COMPLETED_FROM, COMPLETED_MAX, Used};
+use crate::handlers::spelling::corrected;
 use crate::messages::Message;
 use crate::nostr::mentions::{self, Mentioned};
 use crate::state::{AppModel, EmojiHint, MentionHint, Step};
@@ -164,6 +169,8 @@ impl AppModel {
             hint.at = stepped(hint.at, hint.found.len(), step);
         } else if let Some(hint) = composer.mention.as_mut() {
             hint.at = stepped(hint.at, hint.found.len(), step);
+        } else if let Some(hint) = composer.spell.as_mut() {
+            hint.at = stepped(hint.at, hint.found.len(), step);
         }
     }
 
@@ -204,6 +211,15 @@ impl AppModel {
             self.choose_mention(&hint, which);
             return focus(COMPOSE_EDITOR_ID.clone());
         }
+        // Or one of the words offered for one the dictionary does not
+        // have (see `handlers::spelling`).
+        if let Some(hint) = composer.spell.take() {
+            let taken = hint.found.get(which.unwrap_or(hint.at));
+            if taken.is_some_and(|taken| corrected(&mut composer.content, &hint, taken)) {
+                composer.error = None;
+            }
+            return focus(COMPOSE_EDITOR_ID.clone());
+        }
         let Some(hint) = composer.emoji.take() else {
             return Task::none();
         };
@@ -222,6 +238,7 @@ impl AppModel {
         if let Some(composer) = self.composer.as_mut() {
             composer.emoji = None;
             composer.mention = None;
+            composer.spell = None;
         }
     }
 }

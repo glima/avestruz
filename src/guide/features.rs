@@ -164,6 +164,7 @@
 //! | Ctrl+E | In the composer: to the end of the line |
 //! | `:` | In the composer, with two letters or more of an emoji's short code after it: offers the emoji; the arrows up and down mark one, Enter or Tab takes it, Esc puts them away |
 //! | `@` | In the composer, with the start of a name after it: offers who it may be, those you follow first; the same keys take one |
+//! | Ctrl+. | In the composer, with the cursor in a word marked as misspelt or at its end: offers what it may have been meant to be; the same keys take one |
 //! | Ctrl+Shift+S | Save a picture of the popup, as it shows, to your pictures folder (`avestruz-<date>_<time>.png`) |
 //!
 //! The note the keyboard is at has a short bar beside it, in the accent
@@ -634,6 +635,27 @@
 //! from the list is somebody: `@name` typed out by hand is the text it
 //! is, since a name is nobody's alone; and an at sign after a letter, as
 //! in an address, starts nothing ([`crate::nostr::mentions`]).
+//!
+//! The spelling of what is written is checked, against the Hunspell
+//! dictionary the system has for the language it is set to (`LC_ALL`,
+//! `LC_MESSAGES` or `LANG`, the first that says one): none comes with
+//! Avestruz, and no other language is asked about. A word the dictionary
+//! does not have shows in the colour of what is wrong; a colour is all
+//! the editor can be told, so there is no line under it. Ctrl+. with the
+//! cursor in such a word or at its end, or a right click on it, offers
+//! what it may have been meant to be in a list under the text, six at
+//! most, and the same keys take one, which then stands in its place.
+//! Only words are asked about: not links, addresses, hashtags, names
+//! after an at sign, the short codes of emoji, code, anything with a
+//! digit, a dot or an underscore in it, names in capitals or with a
+//! capital inside (`NIP`, `GitHub`), or words in letters the dictionary
+//! has no word in, which are another language. `Nostr`, `npub`, `nsec`,
+//! `sats` and `zap` are words to any dictionary. With no dictionary for
+//! the system's language nothing is checked, and Settings says so; one
+//! of the same language for another place is taken if that is all there
+//! is (`pt_PT` for `pt_BR`). There is nothing to set, and no list of
+//! words of your own yet ([`crate::spelling`],
+//! [`crate::handlers::spelling`]).
 //!
 //! What is named by its address is named for whoever reads the note,
 //! too. An address pasted as it is copied elsewhere (`naddr1…`,

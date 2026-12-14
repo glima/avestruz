@@ -43,6 +43,7 @@ pub mod search;
 pub mod settings;
 pub mod share;
 pub mod site;
+pub mod spelling;
 pub mod store;
 pub mod thread;
 pub mod via;

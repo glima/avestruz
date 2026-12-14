@@ -26,9 +26,10 @@ use cosmic::Element;
 use cosmic::iced::keyboard::Key;
 use cosmic::iced::keyboard::key::Named;
 use cosmic::iced::widget::text::{Shaping, Wrapping};
+use cosmic::iced::widget::text_editor;
 use cosmic::iced::{Alignment, Border, Color, Length, Point};
 use cosmic::widget::popover::{Position, popover};
-use cosmic::widget::text_editor::{Binding, Catalog, KeyPress, Motion, Status, Style, text_editor};
+use cosmic::widget::text_editor::{Binding, Catalog, KeyPress, Motion, Status, Style};
 use cosmic::widget::{self, button, container, text};
 use nostr_sdk::prelude::PublicKey;
 
@@ -39,8 +40,9 @@ use crate::messages::Message;
 use crate::nostr::compose::{Highlighted, Target};
 use crate::nostr::models::{Note, Profile, display_name, short_npub};
 use crate::nostr::nip05;
-use crate::state::{AppModel, Composer, EmojiHint, MentionHint, PasteAs, Pasting, Preview, Step, Upload};
+use crate::state::{AppModel, Composer, EmojiHint, MentionHint, PasteAs, Pasting, Preview, SpellHint, Step, Upload};
 use crate::views::components::emoji_text::{self, Set};
+use crate::views::components::spelled_editor::{Marker, misspelt_format, spelled_editor};
 use crate::views::components::{LIST_SCROLL_ID, MENU_GAP, avatar, choices, menu_of, note_being_written};
 
 /// The editor the text is written in.
@@ -49,6 +51,8 @@ pub static COMPOSE_EDITOR_ID: LazyLock<widget::Id> = LazyLock::new(widget::Id::u
 /// How tall the editor is with little in it, and how tall it grows before
 /// the text scrolls inside it.
 const EDITOR_MIN_HEIGHT: f32 = 120.0;
+/// How far in from the editor's edges its text is.
+const EDITOR_PADDING: f32 = 8.0;
 const EDITOR_MAX_HEIGHT: f32 = 300.0;
 
 /// How wide each of the two choices above the text is at least: writing
@@ -115,7 +119,9 @@ struct Editing {
     /// Nothing is in it: not a blank line or a space, which are
     /// something to rub out.
     empty: bool,
-    /// Emoji are offered for what is typed after a colon.
+    /// Something is offered under the text: emoji for what is typed
+    /// after a colon, people for what is typed after an at sign, or
+    /// words for one the dictionary does not have.
     offered: bool,
     /// The cursor is at the start of its line, or at its end.
     line_start: bool,
@@ -188,6 +194,16 @@ fn key_binding(press: KeyPress, editing: Editing) -> Option<Binding<Message>> {
         if let Some(theirs) = theirs {
             return Some(Binding::Custom(theirs));
         }
+    }
+    // Ctrl+. asks what the word the cursor is at may have been meant to
+    // be (see `handlers::spelling`).
+    if press.modifiers.control()
+        && !press.modifiers.alt()
+        && !press.modifiers.shift()
+        && matches!(press.key.as_ref(), Key::Character("."))
+        && matches!(press.status, Status::Focused { .. })
+    {
+        return Some(Binding::Custom(Message::SpellSuggest(None)));
     }
     // Ctrl+P is the composer's, wherever the keyboard is: nothing of the
     // text's.
@@ -309,6 +325,29 @@ fn view_mention_hint<'a>(
         (shown, Message::HintChoose(Some(place)))
     });
     menu_of(rows, Some(hint.at), MENTION_HINT_WIDTH)
+}
+
+/// How wide the list of the words offered for one the dictionary does
+/// not have is.
+const SPELL_HINT_WIDTH: f32 = 260.0;
+
+/// The words offered for one the dictionary does not have, `hint`: the
+/// likeliest first, and the one Enter takes marked. A click on one takes
+/// that one. If the dictionary has nothing like the word, the list says
+/// so, and a click on that puts it away.
+fn view_spell_hint(hint: &SpellHint) -> Element<'_, Message> {
+    let line = |shown: String| -> Vec<Element<'_, Message>> {
+        vec![container(text(shown).size(13).wrapping(Wrapping::None)).width(Length::Fill).clip(true).into()]
+    };
+    if hint.found.is_empty() {
+        return menu_of(
+            [(line(fl!("compose-spelling-none", word = hint.word.as_str())), Message::HintClose)],
+            None,
+            SPELL_HINT_WIDTH,
+        );
+    }
+    let rows = hint.found.iter().enumerate().map(|(place, word)| (line(word.clone()), Message::HintChoose(Some(place))));
+    menu_of(rows, Some(hint.at), SPELL_HINT_WIDTH)
 }
 
 /// How much of the address of a page text was copied from the question
@@ -504,7 +543,8 @@ impl AppModel {
         let written_to = !asked && composer.preview.is_none();
         let hint = composer.emoji.as_ref().filter(|_| written_to);
         let naming = composer.mention.as_ref().filter(|_| written_to);
-        let offered = hint.is_some() || naming.is_some();
+        let spelling = composer.spell.as_ref().filter(|_| written_to);
+        let offered = hint.is_some() || naming.is_some() || spelling.is_some();
         // Where the cursor is on its line, for the keys that rub out up
         // to an end of it.
         let at = composer.content.cursor().position;
@@ -516,13 +556,18 @@ impl AppModel {
             .key_binding(move |press| key_binding(press, editing))
             .style(editor_style)
             .size(14)
-            .padding(8)
+            .padding(EDITOR_PADDING)
             .wrapping(Wrapping::WordOrGlyph)
             .min_height(EDITOR_MIN_HEIGHT)
-            .max_height(EDITOR_MAX_HEIGHT)
-            // The menu would be a popup of its own, over a popup.
-            .context_menu(false);
+            .max_height(EDITOR_MAX_HEIGHT);
         let editor = if asked { editor } else { editor.on_action(Message::ComposeEdited) };
+        // The words the dictionary does not have are marked, and a right
+        // click on one asks what it may have been meant to be. The
+        // editor's own menu would be a popup of its own, over a popup.
+        let marks = composer.spelt.as_ref().map(|spelt| spelt.marks.clone()).unwrap_or_default();
+        let editor = editor.highlight_with::<Marker>(marks, misspelt_format);
+        let asks = |at| Message::SpellSuggest(Some(at));
+        let editor = spelled_editor(editor, EDITOR_PADDING, (!asked).then_some(asks));
         // In its place, how it would show, while that is looked at.
         let editor: Element<'_, Message> = match &composer.preview {
             Some(preview) => self.view_preview(preview),
@@ -532,12 +577,13 @@ impl AppModel {
         // over what is under it: they take no room, so nothing under
         // the text moves as they come and go.
         let under = popover(widget::Space::new().width(Length::Fill)).position(Position::Point(Point::new(0.0, MENU_GAP)));
-        let under = match (hint, naming) {
-            (Some(hint), _) => under.popup(view_emoji_hint(hint)),
-            (None, Some(naming)) => {
+        let under = match (hint, naming, spelling) {
+            (Some(hint), _, _) => under.popup(view_emoji_hint(hint)),
+            (None, Some(naming), _) => {
                 under.popup(view_mention_hint(naming, &self.profiles, self.follows.as_deref().unwrap_or_default(), &self.images))
             }
-            (None, None) => under,
+            (None, None, Some(spelling)) => under.popup(view_spell_hint(spelling)),
+            (None, None, None) => under,
         };
         let editor: Element<'_, Message> = widget::Column::new().push(editor).push(under).into();
 
@@ -800,6 +846,22 @@ mod tests {
         // The other keys go on writing.
         assert!(pressed(Named::ArrowLeft, true).is_none());
         assert!(pressed(Named::Backspace, true).is_none());
+    }
+
+    #[test]
+    fn ctrl_and_a_full_stop_ask_what_the_word_at_the_cursor_may_have_been_meant_to_be() {
+        use crate::messages::Message;
+        use cosmic::iced::keyboard::{Key, Modifiers};
+
+        let stop = || Key::Character(".".into());
+        for offered in [false, true] {
+            assert!(matches!(bound(stop(), Modifiers::CTRL, offered), Some(Message::SpellSuggest(None))));
+        }
+        // A full stop alone is one, and with anything more held it is
+        // nothing of this.
+        assert!(bound(stop(), Modifiers::empty(), false).is_none());
+        assert!(bound(stop(), Modifiers::CTRL | Modifiers::SHIFT, false).is_none());
+        assert!(bound(stop(), Modifiers::CTRL | Modifiers::ALT, false).is_none());
     }
 
     use super::{EDITOR_MIN_HEIGHT, framed, plain_text};

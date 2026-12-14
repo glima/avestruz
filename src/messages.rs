@@ -30,6 +30,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use cosmic::iced::Size;
@@ -65,6 +66,7 @@ use crate::nostr::trust::{Provider, Ranks};
 use crate::nostr::zap::{Invoice, ZapError};
 use crate::previews::Linked;
 use crate::screen::Screen;
+use crate::spelling::{Missing, Speller};
 use crate::state::{PasteAs, Sharing, Step};
 use crate::update_check::AvailableUpdate;
 use crate::video::Speed;
@@ -382,6 +384,10 @@ pub enum Message {
     HintChoose(Option<usize>),
     /// Escape was pressed while they are offered: put them away
     HintClose,
+    /// The dictionary of the system's language was read, or there is none, for this reason
+    DictionaryRead(Result<Arc<Speller>, Missing>),
+    /// What a word in the composer may have been meant to be was asked for: of the one the cursor is at, or the one at this point of the text, where a right click was
+    SpellSuggest(Option<cosmic::iced::Point>),
     /// The passage a new note is about was taken out: it is a note of its own again
     DropHighlight,
     /// The file so numbered is on a media server, or isn't

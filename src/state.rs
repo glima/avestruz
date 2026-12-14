@@ -38,6 +38,7 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -75,6 +76,7 @@ use crate::nostr::zap::Invoice;
 use crate::previews::PreviewStore;
 use crate::requests::Inbox;
 use crate::screen::Screen;
+use crate::spelling::{Marks, Missing, Speller};
 use crate::update_check::AvailableUpdate;
 use crate::video::Videos;
 use crate::views::components::{Held, RowHeights};
@@ -908,10 +910,56 @@ pub struct Composer {
     /// those offered: what goes out names them by key (see
     /// [`crate::nostr::mentions`]).
     pub mentions: Vec<Mentioned>,
+    /// The words of the text the dictionary does not have, as they were
+    /// when it was last checked: not yet, if it was not (see
+    /// [`crate::handlers::spelling`]).
+    pub spelt: Option<Spelt>,
+    /// What is offered for one of those words, if that was asked for:
+    /// never while emoji or people are.
+    pub spell: Option<SpellHint>,
     /// The passage a new note is about, and the page it is from, if it
     /// is to go out as a highlight of that page (NIP-84): what is
     /// written is then what is said of the passage.
     pub highlight: Option<Highlighted>,
+}
+
+/// What is being written, as it was when its spelling was last checked,
+/// and the words of it the dictionary does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spelt {
+    /// The text that was checked.
+    pub text: String,
+    /// Where those words are in it.
+    pub marks: Marks,
+}
+
+/// The words offered for one in the composer that the dictionary does
+/// not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpellHint {
+    /// The word, as it is written.
+    pub word: String,
+    /// The line of the text it is on, and from which byte of the line
+    /// to which.
+    pub line: usize,
+    pub bytes: Range<usize>,
+    /// What it may have been meant to be, the likeliest first: nothing,
+    /// if the dictionary has nothing like it.
+    pub found: Vec<String>,
+    /// Which of them is marked: the one Enter takes.
+    pub at: usize,
+}
+
+/// The dictionary that what is written is checked against (see
+/// [`crate::spelling`]).
+#[derive(Debug, Clone)]
+pub enum Spelling {
+    /// It is being read: the app has just started.
+    Reading,
+    /// It was read.
+    Ready(Arc<Speller>),
+    /// There is none, for this reason: nothing is checked.
+    Missing(Missing),
 }
 
 /// The people offered for a name that is being typed in the composer.
@@ -1541,6 +1589,9 @@ pub struct AppModel {
     /// A release newer than the one running, to say so over what the
     /// popup shows until it is dismissed.
     pub available_update: Option<AvailableUpdate>,
+    /// The dictionary what is written is checked against, if the system
+    /// has one for its language.
+    pub spelling: Spelling,
     /// Whether a newer release was asked about already, since this
     /// started: it is asked once.
     pub update_check_started: bool,

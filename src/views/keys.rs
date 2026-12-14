@@ -115,6 +115,7 @@ impl AppModel {
                 (&["Ctrl+P"], fl!("keys-preview")),
                 (&[":"], fl!("keys-emoji")),
                 (&["@"], fl!("keys-mention")),
+                (&["Ctrl+."], fl!("keys-spelling")),
                 (&["Alt+B", "Alt+F"], fl!("keys-word-move")),
                 (&["Alt+Backspace", "Alt+D"], fl!("keys-word-delete")),
                 (&["Ctrl+U", "Ctrl+K"], fl!("keys-line-delete")),
@@ -124,6 +125,7 @@ impl AppModel {
                 (&[right_click.as_str()], fl!("keys-copy-picture")),
                 (&[right_click.as_str()], fl!("keys-who")),
                 (&[right_click.as_str()], fl!("keys-open-share")),
+                (&[right_click.as_str()], fl!("keys-spelling-click")),
             ],
         );
         let body = widget::Column::new()

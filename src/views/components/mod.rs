@@ -47,6 +47,7 @@ pub mod quoted_note;
 pub mod reaction_menu;
 pub mod scroll_position;
 pub mod site_card;
+pub mod spelled_editor;
 pub mod status_line;
 pub mod table_grid;
 pub mod video_box;

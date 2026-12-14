@@ -89,6 +89,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # own defaults: no fonts and no pictures inside a drawing are asked of it.
 resvg = { version = "0.45", default-features = false }
 
+# Spell checking what is written, against the Hunspell dictionary the system
+# has for its language (see src/spelling.rs).
+spellbook = "0.4"
+
 # Every emoji there is, with what each is called and the group it is in:
 # what a reaction is picked from, and what tells an emoji from other text.
 emojis = "0.9"

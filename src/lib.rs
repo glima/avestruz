@@ -82,6 +82,7 @@ pub mod playing;
 pub mod previews;
 pub mod requests;
 pub mod screen;
+pub mod spelling;
 pub mod state;
 pub mod update_check;
 pub mod vector;

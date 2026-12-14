@@ -253,6 +253,8 @@ impl AppModel {
             emoji: None,
             mention: None,
             mentions: named,
+            spelt: None,
+            spell: None,
             highlight: self.drafts.highlighted(target).cloned(),
         });
         self.compose_tabs.activate_position(WRITE_TAB);
@@ -398,6 +400,8 @@ impl AppModel {
             // A colon that was typed may close an emoji's short code: see
             // `handlers::completing`.
             let closed = matches!(action, Action::Edit(Edit::Insert(':')));
+            // What was offered for a word is of the text as it was.
+            composer.spell = None;
             composer.content.perform(action);
             self.complete_what_is_typed(closed);
         }
@@ -792,6 +796,8 @@ mod tests {
             emoji: None,
             mention: None,
             mentions: Vec::new(),
+            spelt: None,
+            spell: None,
             highlight: None,
         }
     }

@@ -16,7 +16,8 @@ use crate::messages::Message;
 use crate::nostr::account::Account;
 use crate::nostr::models::{display_name, short_npub};
 use crate::nostr::trust::MIN_RANK;
-use crate::state::AppModel;
+use crate::spelling::Missing;
+use crate::state::{AppModel, Spelling};
 use crate::views::components::{app_icon, avatar, page_scroller};
 
 /// How wide the account's picture is in the settings: as in a note's row.
@@ -217,6 +218,27 @@ impl AppModel {
             .into()
     }
 
+    /// Whether what is written is checked for spelling, against which
+    /// dictionary, and if it is not, why: there is nothing to set, the
+    /// dictionary being the one the system has for its language (see
+    /// [`crate::spelling`]).
+    fn view_settings_spelling(&self) -> Element<'_, Message> {
+        let said = match &self.spelling {
+            Spelling::Reading => fl!("settings-spelling-reading"),
+            Spelling::Ready(speller) => fl!("settings-spelling-ready", name = speller.name()),
+            Spelling::Missing(Missing::Language) => fl!("settings-spelling-no-language"),
+            Spelling::Missing(Missing::Dictionary(language)) => {
+                fl!("settings-spelling-no-dictionary", language = language.as_str())
+            }
+            Spelling::Missing(Missing::Unreadable(name)) => fl!("settings-spelling-unreadable", name = name.as_str()),
+        };
+        widget::Column::new()
+            .push(text(fl!("settings-spelling")).size(14))
+            .push(text(said).size(11).wrapping(Wrapping::WordOrGlyph))
+            .spacing(8)
+            .into()
+    }
+
     /// Render the settings view.
     pub fn view_settings(&self) -> Element<'_, Message> {
         let mut account = widget::Column::new().push(text(fl!("settings-account")).size(14)).spacing(8);
@@ -230,6 +252,7 @@ impl AppModel {
             .push(self.view_settings_text_size())
             .push(self.view_settings_keep_open())
             .push(self.view_settings_name_client())
+            .push(self.view_settings_spelling())
             .push(self.view_settings_network())
             .push(self.view_settings_keeping())
             .push(self.view_settings_updates())
