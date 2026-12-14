@@ -84,7 +84,10 @@ qrcode = { version = "0.15", default-features = false }
 
 # Decoding those pictures. Only the formats listed are decoded; a note's link
 # to anything else stays a link.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+# Drawings (SVG), read and drawn as pixels (see src/vector.rs). Without its
+# own defaults: no fonts and no pictures inside a drawing are asked of it.
+resvg = { version = "0.45", default-features = false }
 
 # Every emoji there is, with what each is called and the group it is in:
 # what a reaction is picked from, and what tells an emoji from other text.

@@ -2266,6 +2266,7 @@ mod tests {
             title: "A page worth the click, with a title long enough to be cut where the card ends, and then some".into(),
             description: description.map(String::from),
             image: image.map(String::from),
+            icon: None,
             site: "example.com".into(),
         }
     }
@@ -2354,6 +2355,31 @@ mod tests {
         failed.finish(request, Err(Unfetched::for_good("404")));
         assert_eq!(height(&arrived, &previews), waiting);
         assert_eq!(height(&failed, &previews), waiting);
+
+        // A page with no picture has the icon of its site there, small:
+        // as tall while that is on its way, when it is there whatever
+        // size it came, and when it can't be had; and so has one whose
+        // picture can't be had.
+        let icon = "https://example.com/favicon.ico";
+        let with_icon = |image: Option<&str>| {
+            previews_knowing(url, Some(LinkPreview { icon: Some(icon.to_string()), ..page(Some("With an icon."), image) }))
+        };
+        let asked = ImageRequest { url: icon.to_string(), shape: ImageShape::Icon };
+        assert_eq!(height(&no_images(), &with_icon(None)), waiting);
+        for side in [16_u32, 96, 512] {
+            let mut images = no_images();
+            images.begin(&asked);
+            let pixels = vec![0; side as usize * side as usize * 4];
+            images.finish(asked.clone(), Ok(LoadedImage::still(Handle::from_rgba(side, side, pixels), side, side)));
+            assert_eq!(height(&images, &with_icon(None)), waiting, "an icon {side} a side");
+        }
+        let mut neither = no_images();
+        for request in [asked, ImageRequest { url: picture.to_string(), shape: ImageShape::Thumbnail }] {
+            neither.begin(&request);
+            neither.finish(request, Err(Unfetched::for_good("404")));
+        }
+        assert_eq!(height(&neither, &with_icon(None)), waiting);
+        assert_eq!(height(&neither, &with_icon(Some(picture))), waiting);
     }
 
     #[test]

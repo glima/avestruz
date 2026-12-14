@@ -1148,6 +1148,7 @@ dependencies = [
  "open",
  "qrcode",
  "reqwest",
+ "resvg",
  "rust-embed",
  "rustls",
  "serde",

@@ -1174,6 +1174,9 @@
 //! other and are as tall as that makes them, unless they are narrower than
 //! that themselves: a picture is made smaller to fit, never larger. They
 //! keep their room while they load when the note says how large they are.
+//! A drawing (SVG) is a picture as any other: drawn once, at the size it
+//! is shown at, sharp on any screen, and with nothing fetched or opened
+//! for it, whatever it names (see [`crate::vector`]).
 //! A picture is kept at the size it is shown at on the screen, not as it
 //! came: a list of them scrolls at the screen's pace, and they take a
 //! fraction of the memory.
@@ -1279,7 +1282,11 @@
 //! under the line that links to it last; and one linked to in a table,
 //! or past where a long note is cut, has its card under the text. Only the
 //! head of the page is fetched, and read for its Open Graph tags and its
-//! title; nothing of it is run. The card is always the same height, and its
+//! title; nothing of it is run. A page that names no picture to be
+//! shared with has the icon of its site where the picture would be,
+//! small and whole: the one the page names (a drawing before any other,
+//! then the largest), or else the one at `/favicon.ico`, where a site's
+//! icon is by custom. The card is always the same height, and its
 //! room is kept while the page is asked, so nothing moves when the preview
 //! arrives; a page that is gone, or says nothing of itself, gets no card.
 //! Neither does one nobody answered for (no network, a server that

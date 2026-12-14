@@ -78,7 +78,7 @@ const MAX_ARTICLE_IMAGES: usize = 40;
 pub const QUOTE_DEPTH: usize = 2;
 
 /// The file extensions of the pictures that can be decoded and shown.
-const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
+const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"];
 
 /// The file extensions of the videos that are played in their row: files
 /// of pictures and sound, whatever is in them. Whether this machine can
@@ -1954,11 +1954,22 @@ mod tests {
         // Not https: never fetched, so it stays a link.
         assert!(matches!(&segments("http://example.com/cat.png")[..], [Segment::Link { .. }]));
         // Not a format that is decoded.
-        for url in ["https://example.com/drawing.svg", "https://example.com/page"] {
+        for url in ["https://example.com/scan.tiff", "https://example.com/page"] {
             let content = parse(url, 10_000);
             assert!(content.images.is_empty(), "{url}");
             assert!(matches!(&content.segments[..], [Segment::Link { .. }, ..]), "{url}");
         }
+    }
+
+    #[test]
+    fn a_drawing_is_a_picture_as_any_other() {
+        let content = parse("look https://example.com/drawing.SVG?v=2 at it", 10_000);
+        assert_eq!(
+            content.images.iter().map(|image| image.url.as_str()).collect::<Vec<_>>(),
+            ["https://example.com/drawing.SVG?v=2"]
+        );
+        assert_eq!(content.segments, [text("look"), Segment::Picture(0), text("at it")]);
+        assert!(content.previews.is_empty());
     }
 
     #[test]

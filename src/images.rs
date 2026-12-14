@@ -124,6 +124,7 @@ use crate::disk_cache::DiskCache;
 use crate::http::{self, Unfetched};
 use crate::playing::{self, Played};
 use crate::requests::Requests;
+use crate::vector;
 use crate::views::components::{LIST_MAX_WIDTH, POPUP_MAX_WIDTH};
 
 /// How large a picture may be to download.
@@ -195,6 +196,9 @@ pub enum ImageShape {
     /// All of it, small: an emoji a note brings with it (NIP-30), which
     /// stands in a line of text. It moves if it is one that does.
     Emoji,
+    /// All of it, small: the icon of a website, beside the preview of a
+    /// link whose page has no picture to be shared with.
+    Icon,
 }
 
 /// How many times as wide as it is tall a [`ImageShape::Strip`] is: what
@@ -211,6 +215,10 @@ pub const LARGEST_AVATAR: f32 = 64.0;
 /// How wide and how tall an emoji a note brings is shown at the most, in
 /// points: a line of the largest text notes are set in is no taller.
 pub const LARGEST_EMOJI: f32 = 32.0;
+
+/// How wide and how tall the icon of a website is shown at the most, in
+/// points: beside the preview of a link, in a card a few lines tall.
+pub const LARGEST_ICON: f32 = 48.0;
 
 /// How wide the picture beside a link's preview is shown at the most, in
 /// points. It is as wide as its card is tall allows, which goes by the
@@ -233,6 +241,7 @@ impl ImageShape {
             Self::Strip => POPUP_MAX_WIDTH,
             Self::Thumbnail => WIDEST_THUMBNAIL,
             Self::Emoji => LARGEST_EMOJI,
+            Self::Icon => LARGEST_ICON,
         }
     }
 }
@@ -446,7 +455,7 @@ fn kept_size((width, height): (u32, u32), shape: ImageShape, scale: f32) -> (u32
         }
         // Whole, and in a square that large: its longer side is what
         // is made to fit.
-        ImageShape::Emoji => {
+        ImageShape::Emoji | ImageShape::Icon => {
             let (longer, shorter) = (width.max(height), width.min(height));
             if longer <= widest {
                 return (width, height);
@@ -512,6 +521,11 @@ fn sized(mut pixels: image::RgbaImage, shape: ImageShape, scale: f32) -> image::
 /// from the bytes themselves, not from the address or what the server
 /// called it.
 fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -> Result<LoadedImage, String> {
+    // A drawing is drawn at the size it is shown at, and is pixels from
+    // there on.
+    if vector::is_svg(bytes) {
+        return drawn(bytes, shape, max_decoded_bytes, scale);
+    }
     // One that moves, in a note, is its frames, and so is an emoji.
     // Whatever keeps them from being read leaves the picture to be read
     // as one that does not.
@@ -539,7 +553,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     // is softened over one pixel of the picture kept, not of the one that
     // came.
     let pixels = match shape {
-        ImageShape::Original | ImageShape::Emoji => pixels,
+        ImageShape::Original | ImageShape::Emoji | ImageShape::Icon => pixels,
         ImageShape::Circle => middle(&pixels, (1, 1)),
         ImageShape::Strip => middle(&pixels, (STRIP_ASPECT, 1)),
         ImageShape::Thumbnail => middle(&pixels, THUMBNAIL_ASPECT),
@@ -549,7 +563,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     let (cut_width, cut_height) = pixels.dimensions();
     let times = f64::from(width) / f64::from(shrunk_width.max(1));
     let (width, height) = match shape {
-        ImageShape::Original | ImageShape::Emoji => (width, height),
+        ImageShape::Original | ImageShape::Emoji | ImageShape::Icon => (width, height),
         _ if times > 1.0 => ((f64::from(cut_width) * times).round() as u32, (f64::from(cut_height) * times).round() as u32),
         _ => (cut_width, cut_height),
     };
@@ -557,6 +571,50 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     let pixels = if shape == ImageShape::Circle { circle(&pixels) } else { pixels };
     let (across, down) = pixels.dimensions();
     Ok(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width.max(1), height.max(1)))
+}
+
+/// The drawing (SVG) `bytes` are, as pixels in the form `shape`, drawn at
+/// the size they are shown at on a screen of `scale` pixels to the point
+/// (see [`crate::vector`] for what of a drawing is drawn): sharp at that
+/// size, whatever size the drawing says it is.
+///
+/// As a picture in a note it is as large as it says, and no wider than a
+/// row. In every other shape it is as large as that shape is shown at
+/// the most: an icon drawn sixteen across fills the room an icon has.
+fn drawn(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -> Result<LoadedImage, String> {
+    let drawing = vector::read(bytes)?;
+    let (width, height) = drawing.size();
+    let widest = shape.widest();
+    // How many points one of its own measure is shown as.
+    let points = match shape {
+        ImageShape::Original => (widest / width).min(1.0),
+        ImageShape::Emoji | ImageShape::Icon => widest / width.max(height),
+        ImageShape::Circle => widest / width.min(height),
+        ImageShape::Strip => (widest / width).max(widest / STRIP_ASPECT as f32 / height),
+        ImageShape::Thumbnail => (widest / width).max(widest * THUMBNAIL_ASPECT.1 as f32 / THUMBNAIL_ASPECT.0 as f32 / height),
+    };
+    let pixels = |side: f32| (side * points * scale).round().max(1.0);
+    let (across, down) = (pixels(width), pixels(height));
+    if across > vector::LARGEST_SIDE as f32
+        || down > vector::LARGEST_SIDE as f32
+        || across * down * 4.0 > max_decoded_bytes as f32
+    {
+        return Err(format!("a drawing {across} by {down} is larger than is drawn"));
+    }
+    let pixels = drawing.drawn(across as u32, down as u32).ok_or("it could not be drawn")?;
+    let pixels = match shape {
+        ImageShape::Original | ImageShape::Emoji | ImageShape::Icon => pixels,
+        ImageShape::Circle => circle(&middle(&pixels, (1, 1))),
+        ImageShape::Strip => middle(&pixels, (STRIP_ASPECT, 1)),
+        ImageShape::Thumbnail => middle(&pixels, THUMBNAIL_ASPECT),
+    };
+    let (kept_across, kept_down) = pixels.dimensions();
+    // How large it is, in its shape: as a picture in a note, in points.
+    let (width, height) = match shape {
+        ImageShape::Original => ((width * points).round().max(1.0) as u32, (height * points).round().max(1.0) as u32),
+        _ => (kept_across, kept_down),
+    };
+    Ok(LoadedImage::still(Handle::from_rgba(kept_across, kept_down, pixels.into_raw()), width, height))
 }
 
 /// `picture`, as it was decoded, made smaller if it is far larger than
@@ -577,7 +635,7 @@ fn shrunk(picture: image::DynamicImage, shape: ImageShape, scale: f32) -> image:
         ImageShape::Original => width,
         ImageShape::Circle | ImageShape::Strip | ImageShape::Thumbnail => width.min(height),
         // All of one is kept: its longer side is the one made to fit.
-        ImageShape::Emoji => width.max(height),
+        ImageShape::Emoji | ImageShape::Icon => width.max(height),
     };
     if had <= wanted || width == 0 || height == 0 {
         return picture;
@@ -773,7 +831,7 @@ fn kept_as(request: &ImageRequest, scale: f32) -> Option<String> {
     match request.shape {
         ImageShape::Circle => Some(format!("{side} {}", request.url)),
         ImageShape::Emoji => Some(format!("emoji {side} {}", request.url)),
-        ImageShape::Original | ImageShape::Strip | ImageShape::Thumbnail => None,
+        ImageShape::Original | ImageShape::Strip | ImageShape::Thumbnail | ImageShape::Icon => None,
     }
 }
 
@@ -970,6 +1028,17 @@ fn encoded_png(picture: &image::DynamicImage) -> Result<Vec<u8>, String> {
 pub fn as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     use image::ImageDecoder;
     use image::metadata::Orientation;
+
+    // A drawing, as large as it says it is, and no larger than one is
+    // drawn.
+    if vector::is_svg(bytes) {
+        let drawing = vector::read(bytes)?;
+        let (width, height) = drawing.size();
+        let times = (vector::LARGEST_SIDE as f32 / width.max(height)).min(1.0);
+        let pixels = |side: f32| (side * times).round().max(1.0) as u32;
+        let drawn = drawing.drawn(pixels(width), pixels(height)).ok_or("it could not be drawn")?;
+        return encoded_png(&image::DynamicImage::ImageRgba8(drawn));
+    }
 
     let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format();
@@ -1606,6 +1675,98 @@ mod tests {
         // One whose frames would decode too large is refused, as any
         // picture is.
         assert!(decode(&moving, ImageShape::Original, 8 * 8 * 4 - 1, 1.0).is_err());
+    }
+
+    /// A drawing `width` by `height`, by what it says: its left half red
+    /// and its right half blue.
+    fn drawing(width: u32, height: u32) -> Vec<u8> {
+        format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 2 1" preserveAspectRatio="none">
+            <rect width="1" height="1" fill="#ff0000"/><rect x="1" width="1" height="1" fill="#0000ff"/></svg>"##
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_drawing_is_drawn_at_the_size_it_is_shown_at_whatever_size_it_says_it_is() {
+        let kept = |loaded: &LoadedImage| match &loaded.handle {
+            Handle::Rgba { width, height, .. } => (*width, *height),
+            _ => panic!("pixels are kept"),
+        };
+        let read = |width, height, shape, scale| decode(&drawing(width, height), shape, MAX_DECODED_BYTES, scale).unwrap();
+
+        // In a note it is as large as it says, in points, and drawn for
+        // the screen: sharp on one of two pixels to the point.
+        let small = read(100, 50, ImageShape::Original, 2.0);
+        assert_eq!(((small.width, small.height), kept(&small)), ((100, 50), (200, 100)));
+        assert!(small.animation.is_none());
+        assert_eq!((colour(&small.handle), small.bytes()), (RED, 200 * 100 * 4));
+        // And no wider than a row.
+        let wide = read(4_000, 1_000, ImageShape::Original, 1.0);
+        let row = LIST_MAX_WIDTH as u32;
+        let down = (row as f32 / 4.0).round() as u32;
+        assert_eq!(((wide.width, wide.height), kept(&wide)), ((row, down), (row, down)));
+
+        // An icon made sixteen across fills the room an icon has, all of
+        // it, and so does one made a thousand across.
+        for across in [16, 1_000] {
+            let icon = read(across, across / 2, ImageShape::Icon, 2.0);
+            assert_eq!(kept(&icon), (96, 48), "{across}");
+            assert_eq!((icon.width, icon.height), (96, 48));
+        }
+        let emoji = read(10, 10, ImageShape::Emoji, 1.0);
+        assert_eq!(kept(&emoji), (32, 32));
+
+        // What is cut is its middle, as of any picture: an avatar is
+        // round, with nothing at its corners.
+        let avatar = read(300, 100, ImageShape::Circle, 1.0);
+        assert_eq!(kept(&avatar), (64, 64));
+        let Handle::Rgba { pixels, .. } = &avatar.handle else { panic!("pixels are kept") };
+        assert_eq!(pixels[3], 0, "the corner is cut away");
+        let thumbnail = read(100, 100, ImageShape::Thumbnail, 1.0);
+        assert_eq!(kept(&thumbnail), (320, 180));
+        let strip = read(100, 100, ImageShape::Strip, 1.0);
+        assert_eq!(kept(&strip).1, kept(&strip).0 / 3);
+
+        // One that would be drawn too large is refused, and so is one
+        // that is no drawing after all.
+        assert!(decode(&drawing(100, 100), ImageShape::Original, 100 * 100 * 4 - 1, 1.0).is_err());
+        assert!(decode(b"<svg", ImageShape::Original, MAX_DECODED_BYTES, 1.0).is_err());
+        // As a PNG for the clipboard it is as large as it says.
+        let png = as_png(&drawing(100, 50)).unwrap();
+        let copied = image::load_from_memory(&png).unwrap();
+        assert_eq!((copied.width(), copied.height()), (100, 50));
+    }
+
+    #[test]
+    fn the_icon_of_a_site_is_kept_whole_and_small_whatever_it_came_as() {
+        let kept = |loaded: &LoadedImage| match &loaded.handle {
+            Handle::Rgba { width, height, .. } => (*width, *height),
+            _ => panic!("pixels are kept"),
+        };
+        // A large one is made the size an icon is on the screen; a small
+        // one is left as it came.
+        let large = decode(&png(180, 180), ImageShape::Icon, MAX_DECODED_BYTES, 2.0).unwrap();
+        assert_eq!((kept(&large), (large.width, large.height)), ((96, 96), (180, 180)));
+        let small = decode(&png(16, 16), ImageShape::Icon, MAX_DECODED_BYTES, 2.0).unwrap();
+        assert_eq!((kept(&small), (small.width, small.height)), ((16, 16), (16, 16)));
+
+        // An `.ico`, which is what most sites have, is read: the largest
+        // picture in it.
+        let mut ico = Vec::new();
+        {
+            use image::codecs::ico::{IcoEncoder, IcoFrame};
+            let frame = |side: u32| {
+                let pixels = image::RgbaImage::from_pixel(side, side, image::Rgba([0, 255, 0, 255]));
+                IcoFrame::as_png(pixels.as_raw(), side, side, image::ExtendedColorType::Rgba8).unwrap()
+            };
+            IcoEncoder::new(&mut ico).encode_images(&[frame(16), frame(32)]).unwrap();
+        }
+        let read = decode(&ico, ImageShape::Icon, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert_eq!((kept(&read), colour(&read.handle)), ((32, 32), GREEN));
+        // It is not kept on disk.
+        let asked = ImageRequest { url: "https://example.com/favicon.ico".to_string(), shape: ImageShape::Icon };
+        assert_eq!(kept_as(&asked, 1.0), None);
     }
 
     #[test]

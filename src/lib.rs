@@ -84,6 +84,7 @@ pub mod requests;
 pub mod screen;
 pub mod state;
 pub mod update_check;
+pub mod vector;
 pub mod video;
 pub mod views;
 pub mod x_post;

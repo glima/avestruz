@@ -33,7 +33,7 @@ use nostr_sdk::prelude::EventId;
 
 use crate::fl;
 use crate::helpers::relative_time;
-use crate::images::{ImageShape, ImageState, THUMBNAIL_ASPECT};
+use crate::images::{ImageShape, ImageState, LARGEST_ICON, THUMBNAIL_ASPECT};
 use crate::messages::Message;
 use crate::previews::PreviewState;
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image};
@@ -51,6 +51,10 @@ const PREVIEW_DESCRIPTION_LINES: f32 = 2.0;
 
 /// How much dimmer than the text the site and the description are.
 pub(super) const PREVIEW_DIM: f32 = 0.7;
+
+/// How wide and tall an icon is shown at the least, in points, however
+/// small it came: one made for the corner of a tab is sixteen pixels.
+const SMALLEST_ICON: f32 = 24.0;
 
 /// How wide the picture of whoever wrote a post on X is, on the card that
 /// shows all of the post, and the gap between it and their name.
@@ -88,6 +92,9 @@ pub(super) struct Page<'a> {
     pub description: Option<&'a str>,
     /// The picture it is shown with, if it has one.
     pub image: Option<&'a str>,
+    /// The icon of its site, which stands where the picture would if
+    /// there is none, or none that can be had: small, and whole.
+    pub icon: Option<&'a str>,
     /// Whether a press on the card shows more of what it is, where it
     /// is, and does not lead away: the card then says so, at the end of
     /// the line over its title, as a long note does under what it says.
@@ -118,6 +125,29 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
         ImageState::Loading => Some(container(MediaPlaceholder::new(None, inside)).width(Length::Fixed(across)).into()),
         ImageState::Failed => None,
     });
+    // Without one, the icon of its site: all of it, in the middle of a
+    // square as tall as the card, no larger than an icon is shown and
+    // no smaller than can be made out, whatever size it came. The room
+    // is kept while it is on its way, and given to the words if it
+    // can't be had.
+    let icon = || {
+        let side = (inside - 2.0 * PREVIEW_PADDING).clamp(1.0, LARGEST_ICON);
+        let shown: Element<'a, Message> = match images.get(page.icon?, ImageShape::Icon) {
+            ImageState::Ready(loaded) => {
+                let (width, height) = (loaded.width.max(1) as f32, loaded.height.max(1) as f32);
+                let times = (side.min(width.max(height).max(SMALLEST_ICON)) / width.max(height)).max(0.0);
+                widget::image(loaded.handle.clone())
+                    .width(Length::Fixed((width * times).round().max(1.0)))
+                    .height(Length::Fixed((height * times).round().max(1.0)))
+                    .content_fit(ContentFit::Fill)
+                    .into()
+            }
+            ImageState::Loading => widget::Space::new().into(),
+            ImageState::Failed => return None,
+        };
+        Some(container(shown).center_x(Length::Fixed(inside)).center_y(Length::Fixed(inside)).into())
+    };
+    let picture = picture.or_else(icon);
 
     let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
@@ -277,6 +307,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
                     title: post.name.as_str().into(),
                     description: Some(post.gist.as_str()).filter(|gist| !gist.is_empty()),
                     image: post.picture(),
+                    icon: None,
                     more: true,
                 },
                 context,
@@ -297,6 +328,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
             title: preview.title.as_str().into(),
             description: preview.description.as_deref(),
             image: preview.image.as_deref(),
+            icon: preview.icon.as_deref(),
             more: false,
         },
         context,

@@ -91,6 +91,11 @@ pub struct LinkPreview {
     /// The address of the picture it is shared with, if it has one that can
     /// be fetched.
     pub image: Option<String>,
+    /// The address of its site's icon, which stands for a page that has
+    /// no picture: the one the page names, a drawing or the largest
+    /// before any other, or else where a site's icon is by custom
+    /// (`/favicon.ico`). `None` if that can't be fetched.
+    pub icon: Option<String>,
     /// The site it is on: its host, without a leading `www.`.
     pub site: String,
 }
@@ -121,7 +126,17 @@ struct Said {
     title: Option<(u8, String)>,
     description: Option<(u8, String)>,
     image: Option<(u8, String)>,
+    icon: Option<(u8, String)>,
 }
+
+/// How many pixels a side an icon is from, to be taken before one that
+/// does not say how large it is: more than the small ones made for the
+/// corner of a tab.
+const ICON_LARGE: u32 = 48;
+
+/// Where the icon of a site is if its pages name none, from the root of
+/// the site: what every browser asks for.
+const ICON_BY_CUSTOM: &str = "/favicon.ico";
 
 impl Said {
     /// Keep `value` in `slot` if nothing as trusted is there.
@@ -144,6 +159,35 @@ impl Said {
             "twitter:image" | "twitter:image:src" => Self::keep(&mut self.image, 2, content),
             _ => {}
         }
+    }
+
+    /// Take in a `link` tag that says what it links to is (`rel`), where
+    /// that is (`href`), and maybe how large (`sizes`) and of what kind
+    /// (`kind`), if it is an icon of the site: a drawing before any
+    /// other, which is sharp at any size; then one made large, for a
+    /// phone's home screen or by what it says of its size; then any.
+    /// Not one made to be a mask, which is a shape and no picture.
+    fn link(&mut self, rel: &str, href: String, sizes: Option<&str>, kind: Option<&str>) {
+        let is = |what: &str| rel.split_ascii_whitespace().any(|said| said.eq_ignore_ascii_case(what));
+        let touch = is("apple-touch-icon") || is("apple-touch-icon-precomposed");
+        if !(is("icon") || touch) || href.trim().is_empty() {
+            return;
+        }
+        let path = href.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+        let drawing = kind.is_some_and(|kind| kind.trim().eq_ignore_ascii_case("image/svg+xml")) || path.ends_with(".svg");
+        // The largest side it says it has: `sizes="16x16 64x64"`.
+        let side = sizes
+            .into_iter()
+            .flat_map(str::split_ascii_whitespace)
+            .filter_map(|size| size.split_once(['x', 'X'])?.0.parse::<u32>().ok())
+            .max();
+        let rank = match (drawing, touch, side) {
+            (true, _, _) => 0,
+            (_, true, _) => 1,
+            (_, _, Some(side)) if side >= ICON_LARGE => 1,
+            _ => 2,
+        };
+        Self::keep(&mut self.icon, rank, href);
     }
 }
 
@@ -169,6 +213,13 @@ pub fn parse(html: &str, url: &Url) -> Option<LinkPreview> {
                     // pages mix the two up.
                     if let (Some(key), Some(content)) = (value("property").or_else(|| value("name")), value("content")) {
                         said.meta(key.trim().to_ascii_lowercase().as_str(), content);
+                    }
+                }
+                b"link" => {
+                    let value =
+                        |name: &str| tag.attributes.get(name.as_bytes()).map(|value| String::from_utf8_lossy(value).into_owned());
+                    if let (Some(rel), Some(href)) = (value("rel"), value("href")) {
+                        said.link(&rel, href, value("sizes").as_deref(), value("type").as_deref());
                     }
                 }
                 b"title" => title = Some(String::new()),
@@ -204,6 +255,13 @@ pub fn parse(html: &str, url: &Url) -> Option<LinkPreview> {
             .and_then(|(_, image)| url.join(image.trim()).ok())
             .filter(|image| image.scheme() == "https")
             .map(String::from),
+        // The one it names, or where one is by custom: relative to the
+        // page as well.
+        icon: url
+            .join(said.icon.as_ref().map_or(ICON_BY_CUSTOM, |(_, icon)| icon.trim()))
+            .ok()
+            .filter(|icon| icon.scheme() == "https")
+            .map(String::from),
         site: host.strip_prefix("www.").unwrap_or(host).to_string(),
     })
 }
@@ -218,7 +276,13 @@ pub async fn fetch(http: reqwest::Client, url: String) -> Result<Linked, Unfetch
         let answer = http::get_or_why(&http, &video.about(), MAX_ABOUT_BYTES).await?;
         let title = youtube::title(&answer).and_then(|title| one_line(&title, TITLE_MAX_CHARS));
         let title = title.ok_or_else(|| Unfetched::for_good("YouTube does not say what it is called"))?;
-        return Ok(Linked::Page(LinkPreview { title, description: None, image: None, site: "youtube.com".to_string() }));
+        return Ok(Linked::Page(LinkPreview {
+            title,
+            description: None,
+            image: None,
+            icon: None,
+            site: "youtube.com".to_string(),
+        }));
     }
     if let Some(post) = x_post::post_at(&url) {
         // What can't be had this way may yet be had as a page.
@@ -353,9 +417,44 @@ mod tests {
                 title: "Lastbook — Everything you need to survive & rebuild society.".into(),
                 description: Some("Free, open-source survival library. Works offline.".into()),
                 image: Some("https://cdn.example.com/card.png".into()),
+                icon: Some("https://www.example.com/favicon.ico".into()),
                 site: "example.com".into(),
             }
         );
+    }
+
+    #[test]
+    fn the_icon_of_a_site_is_the_drawing_or_the_largest_its_page_names_or_where_one_is_by_custom() {
+        let icon = |head: &str| read(&format!("<head><title>A page</title>{head}</head>")).unwrap().icon;
+        let at = |path: &str| Some(format!("https://www.example.com{path}"));
+        // None named: where every browser looks.
+        assert_eq!(icon(""), at("/favicon.ico"));
+        // The one named, relative to the page as it is written.
+        assert_eq!(icon(r#"<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">"#), at("/a/assets/favicon.svg"));
+        assert_eq!(icon(r#"<link rel="SHORTCUT ICON" href="/fav.ico">"#), at("/fav.ico"));
+        // A drawing before any other, wherever it stands; then one made
+        // large; then the first of the rest.
+        let several = r#"
+            <link rel="icon" href="/16.png" sizes="16x16">
+            <link rel="icon" href="/192.png" sizes="32x32 192x192">
+            <link rel="apple-touch-icon" href="/touch.png">
+            <link rel="icon" type="image/svg+xml" href="/drawn">
+            <link rel="mask-icon" href="/mask.svg" color="black">"#;
+        assert_eq!(icon(several), at("/drawn"));
+        assert_eq!(icon(&several.replace(r#"type="image/svg+xml""#, "")), at("/192.png"));
+        assert_eq!(
+            icon(r#"<link rel="icon" href="/16.png" sizes="16x16"><link rel="apple-touch-icon" href="/touch.png">"#),
+            at("/touch.png")
+        );
+        assert_eq!(icon(r#"<link rel="icon" href="/a.png"><link rel="icon" href="/b.png" sizes="any">"#), at("/a.png"));
+        // What is no icon of the site is none, and neither is one that
+        // would not be fetched: then it is where one is by custom.
+        assert_eq!(
+            icon(r#"<link rel="stylesheet" href="/icon.css"><link rel="mask-icon" href="/mask.svg">"#),
+            at("/favicon.ico")
+        );
+        assert_eq!(icon(r#"<link rel="icon" href="http://plain.example.com/i.png">"#), None);
+        assert_eq!(icon(r#"<link rel="icon" href="data:image/png;base64,AAAA">"#), None);
     }
 
     #[test]
@@ -382,7 +481,13 @@ mod tests {
         let preview = read("<html><head><title>\n  Just a\n  title </title></head></html>").unwrap();
         assert_eq!(
             preview,
-            LinkPreview { title: "Just a title".into(), description: None, image: None, site: "example.com".into() }
+            LinkPreview {
+                title: "Just a title".into(),
+                description: None,
+                image: None,
+                icon: Some("https://www.example.com/favicon.ico".into()),
+                site: "example.com".into(),
+            }
         );
 
         // Pages name what they say with `name` where `property` belongs,
@@ -447,7 +552,8 @@ mod tests {
         assert!(store.begin(&answers));
         assert!(!store.begin(&answers), "on its way");
 
-        let preview = LinkPreview { title: "Answers".into(), description: None, image: None, site: "example.com".into() };
+        let preview =
+            LinkPreview { title: "Answers".into(), description: None, image: None, icon: None, site: "example.com".into() };
         store.finish(answers.clone(), Ok(Linked::Page(preview.clone())));
         assert_eq!(store.get(&answers), PreviewState::Ready(&preview));
 
@@ -490,7 +596,8 @@ mod tests {
         assert_eq!(store.get(&slow), PreviewState::Loading);
         assert_eq!(requests.try_recv().ok().as_ref(), Some(&slow));
         assert!(store.begin(&slow));
-        let preview = LinkPreview { title: "Slow".into(), description: None, image: None, site: "example.com".into() };
+        let preview =
+            LinkPreview { title: "Slow".into(), description: None, image: None, icon: None, site: "example.com".into() };
         store.finish(slow.clone(), Ok(Linked::Page(preview.clone())));
         assert_eq!(store.get(&slow), PreviewState::Ready(&preview));
         assert_eq!(store.try_again(), 0);

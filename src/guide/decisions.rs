@@ -293,6 +293,7 @@
 //! |---|---|---|
 //! | Anything fetched from the web | Only `https`, redirects included. A time limit. No more read than is kept | [`crate::http`] |
 //! | A picture | A cap on the download and another on how large it may decode | [`crate::images`] |
+//! | A drawing (SVG) | Drawn from its own text alone: no picture it names is fetched or opened, no file of this machine is read, it is given no font, and nothing in it is run. One with entities of its own, one that is compressed, and one too long or to be drawn too large are refused | [`crate::vector`] |
 //! | A linked page | Only its head, read with a tokenizer. Nothing is run | [`crate::previews`] |
 //! | A link to a post on X | Nothing of it reaches X but the post's number, once that is known to be figures. What X answers is read as JSON, and nothing of it is run; of the addresses in it only `https` ones are fetched | [`crate::x_post`] |
 //! | A YouTube link | Nothing of it reaches yt-dlp's command line but the video's id, once that is known to be eleven letters, figures, `-` or `_`. What yt-dlp finds is played only if it is `https` | [`VideoId`](crate::youtube::VideoId) |

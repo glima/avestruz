@@ -64,6 +64,7 @@ fn card<'a>(
             title,
             description: site.and_then(|site| site.description.as_deref()),
             image: None,
+            icon: None,
             more: false,
         },
         context,
