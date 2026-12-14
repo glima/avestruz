@@ -1287,7 +1287,9 @@
 //! small and whole: the one the page names (a drawing before any other,
 //! then the largest), or else the one at `/favicon.ico`, where a site's
 //! icon is by custom. The card is always the same height, and its
-//! room is kept while the page is asked, so nothing moves when the preview
+//! room is kept while the page is asked, with a spinner turning in it,
+//! as in the room of its picture or its icon while that is on its way,
+//! so nothing moves when the preview
 //! arrives; a page that is gone, or says nothing of itself, gets no card.
 //! Neither does one nobody answered for (no network, a server that
 //! failed), until it is asked again: when the popup next opens or Refresh

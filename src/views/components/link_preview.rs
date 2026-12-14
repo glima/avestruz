@@ -25,8 +25,8 @@
 use std::borrow::Cow;
 
 use cosmic::Element;
-use cosmic::iced::widget::svg;
 use cosmic::iced::widget::text::Wrapping;
+use cosmic::iced::widget::{Stack, svg};
 use cosmic::iced::{Alignment, Color, ContentFit, Length, mouse};
 use cosmic::widget::{self, container, icon, text};
 use nostr_sdk::prelude::EventId;
@@ -51,6 +51,10 @@ const PREVIEW_DESCRIPTION_LINES: f32 = 2.0;
 
 /// How much dimmer than the text the site and the description are.
 pub(super) const PREVIEW_DIM: f32 = 0.7;
+
+/// How wide and tall the spinner is that turns where a card, or the
+/// picture of one, is on its way.
+const SPINNER_SIZE: f32 = 24.0;
 
 /// How wide and tall an icon is shown at the least, in points, however
 /// small it came: one made for the corner of a tab is sixteen pixels.
@@ -77,6 +81,16 @@ pub fn link_preview_height(sizes: RowSizes) -> f32 {
         + line_height(sizes.preview_title())
         + PREVIEW_DESCRIPTION_LINES * line_height(sizes.preview_description())
         + 2.0 * PREVIEW_SPACING
+}
+
+/// `room`, which is kept for what is on its way, with a spinner turning
+/// in its middle: it is as large with it as without, so nothing moves
+/// for it. The spinner asks to be drawn again for as long as it is in a
+/// row that is built, which is one in view, and takes nothing once what
+/// it waits for is there.
+fn waiting<'a>(room: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    let spinner = container(widget::indeterminate_circular().size(SPINNER_SIZE)).center(Length::Fill);
+    Stack::new().push(room).push(spinner).into()
 }
 
 /// One line of the card, cut where the card ends rather than wrapped.
@@ -122,7 +136,7 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
                 .border_radius(left_corners)
                 .into(),
         ),
-        ImageState::Loading => Some(container(MediaPlaceholder::new(None, inside)).width(Length::Fixed(across)).into()),
+        ImageState::Loading => Some(waiting(container(MediaPlaceholder::new(None, inside)).width(Length::Fixed(across)))),
         ImageState::Failed => None,
     });
     // Without one, the icon of its site: all of it, in the middle of a
@@ -142,7 +156,7 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
                     .content_fit(ContentFit::Fill)
                     .into()
             }
-            ImageState::Loading => widget::Space::new().into(),
+            ImageState::Loading => widget::indeterminate_circular().size(SPINNER_SIZE).into(),
             ImageState::Failed => return None,
         };
         Some(container(shown).center_x(Length::Fixed(inside)).center_y(Length::Fixed(inside)).into())
@@ -293,7 +307,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
     let height = link_preview_height(sizes);
     let preview = match previews.get(url) {
         PreviewState::Ready(preview) => preview,
-        PreviewState::Loading => return Some(MediaPlaceholder::new(None, height).radius(CARD_RADIUS).into()),
+        PreviewState::Loading => return Some(waiting(MediaPlaceholder::new(None, height).radius(CARD_RADIUS))),
         PreviewState::Video => return Some(video_offer(url, context)),
         PreviewState::Post(post) if context.expanded.has_post(&note, which) => {
             return Some(post_card(post, url, Message::TogglePostCard(note, which), context));
