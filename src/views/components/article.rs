@@ -34,7 +34,7 @@ use crate::nostr::models::{Note, display_name};
 use crate::nostr::outbox::Whereabouts;
 use crate::views::components::link_preview::{Page, link_preview_height, page_card};
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height};
-use crate::views::components::{CARD_RADIUS, MediaPlaceholder};
+use crate::views::components::{CARD_RADIUS, MediaPlaceholder, waiting};
 
 /// How many times the size of a note's text an opened article's title is
 /// set in: as its largest heading is.
@@ -215,7 +215,7 @@ pub fn article_head<'a>(note: &'a Note, article: &'a Article, context: &RowConte
                     .into(),
             ),
             ImageState::Loading => {
-                Some(MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), 0.0).radius(CARD_RADIUS).into())
+                Some(waiting(MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), 0.0).radius(CARD_RADIUS)))
             }
             ImageState::Failed => None,
         });

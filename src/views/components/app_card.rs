@@ -51,7 +51,7 @@ use crate::nostr::models::display_name;
 use crate::views::components::avatar::avatar;
 use crate::views::components::link_preview::{PREVIEW_DIM, cut_line};
 use crate::views::components::note_row::{RowContext, RowSizes, line_height};
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture, waiting};
 
 /// The room between the card's edge and what it says under its head,
 /// and between the parts of that.
@@ -450,16 +450,16 @@ fn head<'a>(of: AppShown<'a>, context: &RowContext<'a>, look: Look) -> Element<'
     // that width, the same whether the picture is there, is on its way,
     // or is none. It is a quiet box, which is what shows without one.
     let room = MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), 0.0).radius(BANNER_RADIUS);
-    // And the picture in it, all of it, once it is here.
-    let picture: Option<Element<'a, Message>> =
+    // And the picture in it, all of it, once it is here; a spinner,
+    // while it is on its way.
+    let across: Element<'a, Message> =
         match said.and_then(|said| said.banner.as_deref()).map(|banner| context.images.get(banner, ImageShape::Strip)) {
-            Some(ImageState::Ready(loaded)) => Some(Picture::new(loaded).filling().radius(BANNER_RADIUS).into()),
-            Some(ImageState::Loading | ImageState::Failed) | None => None,
+            Some(ImageState::Ready(loaded)) => {
+                Stack::new().push(room).push(Picture::new(loaded).filling().radius(BANNER_RADIUS)).into()
+            }
+            Some(ImageState::Loading) => waiting(room),
+            Some(ImageState::Failed) | None => room.into(),
         };
-    let across: Element<'a, Message> = match picture {
-        Some(picture) => Stack::new().push(room).push(picture).into(),
-        None => room.into(),
-    };
     let across = widget::Column::new()
         .push(container(across).padding(BANNER_FRAME))
         .push(widget::Space::new().height(Length::Fixed(under_banner_height(sizes))));

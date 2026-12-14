@@ -25,8 +25,8 @@
 use std::borrow::Cow;
 
 use cosmic::Element;
+use cosmic::iced::widget::svg;
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::widget::{Stack, svg};
 use cosmic::iced::{Alignment, Color, ContentFit, Length, mouse};
 use cosmic::widget::{self, container, icon, text};
 use nostr_sdk::prelude::EventId;
@@ -38,7 +38,7 @@ use crate::messages::Message;
 use crate::previews::PreviewState;
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image};
 use crate::views::components::video_box::video_box;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, card_style, fold_icon};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, card_style, fold_icon, spinner, waiting};
 use crate::x_post::Post;
 
 /// The room between the card's edge and what it says, and between the
@@ -51,10 +51,6 @@ const PREVIEW_DESCRIPTION_LINES: f32 = 2.0;
 
 /// How much dimmer than the text the site and the description are.
 pub(super) const PREVIEW_DIM: f32 = 0.7;
-
-/// How wide and tall the spinner is that turns where a card, or the
-/// picture of one, is on its way.
-const SPINNER_SIZE: f32 = 24.0;
 
 /// How wide and tall an icon is shown at the least, in points, however
 /// small it came: one made for the corner of a tab is sixteen pixels.
@@ -81,16 +77,6 @@ pub fn link_preview_height(sizes: RowSizes) -> f32 {
         + line_height(sizes.preview_title())
         + PREVIEW_DESCRIPTION_LINES * line_height(sizes.preview_description())
         + 2.0 * PREVIEW_SPACING
-}
-
-/// `room`, which is kept for what is on its way, with a spinner turning
-/// in its middle: it is as large with it as without, so nothing moves
-/// for it. The spinner asks to be drawn again for as long as it is in a
-/// row that is built, which is one in view, and takes nothing once what
-/// it waits for is there.
-fn waiting<'a>(room: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let spinner = container(widget::indeterminate_circular().size(SPINNER_SIZE)).center(Length::Fill);
-    Stack::new().push(room).push(spinner).into()
 }
 
 /// One line of the card, cut where the card ends rather than wrapped.
@@ -156,7 +142,7 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
                     .content_fit(ContentFit::Fill)
                     .into()
             }
-            ImageState::Loading => widget::indeterminate_circular().size(SPINNER_SIZE).into(),
+            ImageState::Loading => spinner(),
             ImageState::Failed => return None,
         };
         Some(container(shown).center_x(Length::Fixed(inside)).center_y(Length::Fixed(inside)).into())

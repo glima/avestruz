@@ -1174,6 +1174,9 @@
 //! other and are as tall as that makes them, unless they are narrower than
 //! that themselves: a picture is made smaller to fit, never larger. They
 //! keep their room while they load when the note says how large they are.
+//! A spinner turns in that room until the picture is there, as in the
+//! room of any picture that is on its way: the one across a profile or
+//! an app's card, an article's, a profile picture shown large.
 //! A drawing (SVG) is a picture as any other: drawn once, at the size it
 //! is shown at, sharp on any screen, and with nothing fetched or opened
 //! for it, whatever it names (see [`crate::vector`]).

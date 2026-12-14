@@ -31,7 +31,7 @@ use crate::views::components::emoji_text;
 use crate::views::components::note_row::relay_name;
 use crate::views::components::{
     MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, avatar, link_line, list_scroller_holding, note_said,
-    said_copied, zap_icon,
+    said_copied, waiting, zap_icon,
 };
 
 /// How wide the picture on a profile is: the largest an avatar is shown,
@@ -81,9 +81,9 @@ fn enlarged<'a>(images: &'a ImageStore, url: &'a str, copied: bool) -> Element<'
             container(container(picture).max_width(enlarged_width(size, room))).center(Length::Fill).into()
         })
         .into(),
-        ImageState::Loading => {
-            container(MediaPlaceholder::new(None, ENLARGED_WAITING).radius(ENLARGED_RADIUS)).max_width(ENLARGED_WAITING).into()
-        }
+        ImageState::Loading => container(waiting(MediaPlaceholder::new(None, ENLARGED_WAITING).radius(ENLARGED_RADIUS)))
+            .max_width(ENLARGED_WAITING)
+            .into(),
         ImageState::Failed => text(fl!("profile-picture-failed")).size(PROFILE_TEXT_SIZE).into(),
     };
     let dimmed =
@@ -125,11 +125,9 @@ fn banner<'a>(images: &'a ImageStore, url: &str) -> Option<Element<'a, Message>>
                 .into(),
         ),
         // As tall as a strip as wide as this will be, whatever its size.
-        ImageState::Loading => Some(
-            MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), PROFILE_BANNER_MAX_HEIGHT)
-                .radius(PROFILE_BANNER_RADIUS)
-                .into(),
-        ),
+        ImageState::Loading => Some(waiting(
+            MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), PROFILE_BANNER_MAX_HEIGHT).radius(PROFILE_BANNER_RADIUS),
+        )),
         ImageState::Failed => None,
     }
 }

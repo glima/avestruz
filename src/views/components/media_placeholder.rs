@@ -13,12 +13,22 @@
 //! is: one narrower than the room keeps its own size. [`shown_size`] is
 //! that rule, for the placeholder, the picture and the estimate of a row's
 //! height alike.
+//!
+//! While what the room is kept for is on its way, a spinner turns in the
+//! middle of it ([`waiting`]): the toolkit's own. The room is as large
+//! with it as without. It asks to be drawn again at every frame for as
+//! long as it is in a row that is built, which is one in view, and so
+//! the popup is drawn at every frame until what it waits for is there
+//! or can't be had.
 
 use cosmic::iced::core::layout;
 use cosmic::iced::core::mouse;
 use cosmic::iced::core::renderer;
 use cosmic::iced::core::widget::Tree;
 use cosmic::iced::core::{Border, Color, Element, Layout, Length, Rectangle, Size, Widget};
+use cosmic::iced::widget::Stack;
+
+use crate::messages::Message;
 
 /// How large a picture is shown, given its size in pixels and the width
 /// there is for it: scaled down to that width, as tall as that makes it,
@@ -31,6 +41,23 @@ pub fn shown_size(size: (u32, u32), width: f32) -> Size {
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
     let across = width.min(w);
     Size::new(across, h * (across / w))
+}
+
+/// How wide and tall the spinner is that turns where something is on its
+/// way.
+const SPINNER_SIZE: f32 = 24.0;
+
+/// The spinner that turns where something is on its way, by itself.
+pub fn spinner<'a>() -> cosmic::Element<'a, Message> {
+    cosmic::widget::indeterminate_circular().size(SPINNER_SIZE).into()
+}
+
+/// `room`, which is kept for what is on its way, with a [`spinner`]
+/// turning in its middle: as large with it as without, so nothing moves
+/// for it; and none of it outside a room smaller than it is.
+pub fn waiting<'a>(room: impl Into<cosmic::Element<'a, Message>>) -> cosmic::Element<'a, Message> {
+    let turning = cosmic::widget::container(spinner()).center(Length::Fill).clip(true);
+    Stack::new().push(room).push(turning).into()
 }
 
 /// A quiet rounded box where a picture is about to be.

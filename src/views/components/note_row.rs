@@ -56,7 +56,7 @@ use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADD
 use crate::views::components::{
     MENU_GAP, MENU_WIDTH, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon,
     like_icon, link_icon, link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu,
-    relays_icon, reply_icon, repost_icon, shown_size, sound_box, sound_height, video_box, video_height, zap_icon,
+    relays_icon, reply_icon, repost_icon, shown_size, sound_box, sound_height, video_box, video_height, waiting, zap_icon,
 };
 
 /// The sizes a row is set in, all from one: the size of a note's text,
@@ -569,7 +569,7 @@ pub(super) fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> 
             }
             said_copied(picture.into(), sizes.time())
         }
-        ImageState::Loading => MediaPlaceholder::new(image.size, NOTE_IMAGE_FALLBACK_HEIGHT).radius(NOTE_IMAGE_RADIUS).into(),
+        ImageState::Loading => waiting(MediaPlaceholder::new(image.size, NOTE_IMAGE_FALLBACK_HEIGHT).radius(NOTE_IMAGE_RADIUS)),
         ImageState::Failed => link_line(&image.url, &image.label, accent, sizes.text()),
     }
 }
