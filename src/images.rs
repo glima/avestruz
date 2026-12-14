@@ -55,11 +55,15 @@
 //! [`Animation`]), and [`Picture`](crate::views::components::Picture)
 //! shows the one whose turn it is, over and over. Its frames are kept no
 //! larger than they came, whatever the screen, and there may be no more
-//! of them than [`MAX_ANIMATION_BYTES`] hold: of one that has more, every
-//! other frame is left out, and again until they fit, each one kept
-//! shown for as long as those left out after it were. It still moves at
-//! the pace it was made to, in fewer steps. Avatars, the pictures across
-//! profiles and those beside links stay still: their first frame.
+//! of them than [`MAX_ANIMATION_BYTES`] hold. One that has more is kept
+//! as the file it came as, which is small, and its frames are read from
+//! that while it plays, a few ahead of the one that shows (see
+//! [`crate::playing`]): all of them, each for as long as it says. An
+//! emoji that has more, which is small and may stand in every line, has
+//! every other frame left out instead, and again until they fit, each
+//! one kept shown for as long as those left out after it were. Avatars,
+//! the pictures across profiles and those beside links stay still: their
+//! first frame.
 //!
 //! Addresses come from whoever wrote a profile or a note. They are fetched
 //! as everything is (see [`crate::http`]), and both the download and the
@@ -91,7 +95,7 @@
 //! | One download | 16 MiB | [`MAX_DOWNLOAD_BYTES`] |
 //! | Decoding one picture | 256 MiB | [`MAX_DECODED_BYTES`] |
 //! | Pictures over 64 MiB decoded, at once | 1 | [`LARGE_DECODED_BYTES`] |
-//! | The frames of one that moves | 64 MiB | [`MAX_ANIMATION_BYTES`] |
+//! | The frames kept of one that moves | 32 MiB | [`MAX_ANIMATION_BYTES`] |
 //! | The frames read of one | 2000 | [`MAX_FRAMES_READ`] |
 //! | All pictures, as kept | 256 MiB | [`DEFAULT_BUDGET_BYTES`] |
 //! | Fetches at once | 8 | [`MAX_IN_FLIGHT`] |
@@ -118,6 +122,7 @@ use tokio::sync::mpsc;
 
 use crate::disk_cache::DiskCache;
 use crate::http::{self, Unfetched};
+use crate::playing::{self, Played};
 use crate::requests::Requests;
 use crate::views::components::{LIST_MAX_WIDTH, POPUP_MAX_WIDTH};
 
@@ -147,8 +152,11 @@ static ONE_LARGE: Mutex<()> = Mutex::new(());
 /// and not one of tens of millions of pixels.
 const SHRUNK_TIMES: u32 = 2;
 
-/// How many bytes the frames kept of one picture that moves may take.
-const MAX_ANIMATION_BYTES: usize = 64 * 1024 * 1024;
+/// How many bytes the frames kept of one picture that moves may take:
+/// one that has more is played from its file, and those of it that were
+/// read to find that out were read for nothing, which is why this is no
+/// more than it is.
+const MAX_ANIMATION_BYTES: usize = 32 * 1024 * 1024;
 
 /// How many frames of a picture that moves are read at the most: what
 /// comes after is left out, and it starts over from there.
@@ -238,11 +246,15 @@ pub struct ImageRequest {
 }
 
 /// The frames of a picture that moves, in the order they show, over and
-/// over.
+/// over: all of them kept, or read from the file it came as while it
+/// plays (see [`crate::playing`]).
 pub struct Animation {
-    /// Each frame, and when its turn ends, in milliseconds from when the
-    /// first one's starts.
+    /// Each frame kept, and when its turn ends, in milliseconds from when
+    /// the first one's starts. None of one that is played from its file.
     frames: Vec<(Handle, u64)>,
+    /// What plays it from its file, if its frames are not kept, and how
+    /// many bytes that takes: the file, and the few frames read ahead.
+    played: Option<(Played, usize)>,
 }
 
 impl Animation {
@@ -260,9 +272,30 @@ impl Animation {
         self.frames.get(turn).map(|(frame, ends)| (frame, ends.saturating_sub(into).max(1)))
     }
 
-    /// How many frames it has.
+    /// What shows of it `elapsed` milliseconds after it started, and in
+    /// how many more to ask again. No frame, of one that is played and
+    /// has none read yet: its first shows, which the picture has. And no
+    /// asking again, of one that has come to a stop.
+    pub fn frame(&self, elapsed: u64) -> (Option<Handle>, Option<u64>) {
+        let Some((played, _)) = &self.played else {
+            return self.at(elapsed).map_or((None, None), |(frame, more)| (Some(frame.clone()), Some(more)));
+        };
+        match played.frame(elapsed) {
+            Some((frame, u64::MAX)) => (Some(frame), None),
+            Some((frame, more)) => (Some(frame), Some(more)),
+            None => (None, played.is_starting().then_some(playing::SOON_MS)),
+        }
+    }
+
+    /// How many frames are kept of it: none, of one that is played from
+    /// its file.
     pub fn frames(&self) -> usize {
         self.frames.len()
+    }
+
+    /// Whether it is played from its file, and its frames not kept.
+    pub fn is_played(&self) -> bool {
+        self.played.is_some()
     }
 
     /// Its frames in the order they show, each with for how many
@@ -276,9 +309,11 @@ impl Animation {
         })
     }
 
-    /// The bytes its frames take.
+    /// The bytes its frames take; or, of one that is played, its file
+    /// and the frames read ahead.
     fn bytes(&self) -> usize {
-        self.frames.iter().map(|(frame, _)| handle_bytes(frame)).sum()
+        let played = self.played.as_ref().map_or(0, |(_, takes)| *takes);
+        played + self.frames.iter().map(|(frame, _)| handle_bytes(frame)).sum::<usize>()
     }
 }
 
@@ -329,7 +364,15 @@ impl LoadedImage {
             })
             .collect();
         let handle = frames.first()?.0.clone();
-        Some(Self { handle, animation: Some(Arc::new(Animation { frames })), width, height })
+        Some(Self { handle, animation: Some(Arc::new(Animation { frames, played: None })), width, height })
+    }
+
+    /// A picture that moves, `width` by `height`, whose frames are not
+    /// kept: `first` shows until `played` has read one, which takes
+    /// `takes` bytes while it plays.
+    fn played(first: Handle, played: Played, takes: usize, width: u32, height: u32) -> Self {
+        let animation = Animation { frames: Vec::new(), played: Some((played, takes)) };
+        Self { handle: first, animation: Some(Arc::new(animation)), width, height }
     }
 
     /// The bytes the pixels kept take: of all its frames, if it moves.
@@ -551,13 +594,31 @@ fn frame_ms((numerator, denominator): (u32, u32)) -> u64 {
     if said < FRAME_SHORTEST_MS { FRAME_DEFAULT_MS } else { said }
 }
 
-/// The frames `read` gives, each for as long as it says, kept at the size
-/// a picture in a note is on a screen of a pixel to the point, or, of an
-/// emoji (`shape`), at the size one is on a screen of `scale`, in no more
-/// than `max_bytes` (see the [module docs](self) for what is left out of
-/// one that has more). What could not be read of them ends them where
+/// What came of reading the frames of a picture that moves, to keep
+/// them.
+enum Frames {
+    /// All of them, or those that were not left out.
+    Kept(LoadedImage),
+    /// More than are kept: its first, as it is kept, and how large the
+    /// picture is.
+    More { first: image::RgbaImage, size: (u32, u32) },
+}
+
+/// The frame `frame` as it is kept: at the size a picture in a note is on
+/// a screen of a pixel to the point, no larger than it came, whatever
+/// the screen: there are many of them. An emoji (`shape`) is small on
+/// any, and is made for the screen, of `scale`.
+fn frame_kept(frame: image::Frame, shape: ImageShape, scale: f32) -> image::RgbaImage {
+    sized(frame.into_buffer(), shape, if shape == ImageShape::Emoji { scale } else { 1.0 })
+}
+
+/// The frames `read` gives, each for as long as it says and
+/// [as it is kept](frame_kept), in no more than `max_bytes`. Of one that
+/// has more, some are left out if it is to be `thinned` (see the
+/// [module docs](self)), and otherwise reading ends there: it is then
+/// played from its file. What could not be read of them ends them where
 /// they are. `None` if that leaves fewer than two: it does not move.
-fn frames_kept(read: image::Frames<'_>, shape: ImageShape, scale: f32, max_bytes: usize) -> Option<LoadedImage> {
+fn frames_kept(read: image::Frames<'_>, shape: ImageShape, scale: f32, max_bytes: usize, thinned: bool) -> Option<Frames> {
     // Every `stride`th frame read is kept, and the others add how long
     // they show to the one kept before them.
     let mut stride = 1;
@@ -575,13 +636,14 @@ fn frames_kept(read: image::Frames<'_>, shape: ImageShape, scale: f32, max_bytes
             }
             continue;
         }
-        let pixels = frame.into_buffer();
-        size.get_or_insert(pixels.dimensions());
-        // No larger than it came, whatever the screen: there are many of
-        // them. An emoji is small on any, and is made for the screen.
-        let pixels = sized(pixels, shape, if shape == ImageShape::Emoji { scale } else { 1.0 });
+        size.get_or_insert(frame.buffer().dimensions());
+        let pixels = frame_kept(frame, shape, scale);
         bytes += pixels.as_raw().len();
         kept.push((pixels, shows));
+        if bytes > max_bytes && kept.len() > 2 && !thinned {
+            let first = kept.swap_remove(0).0;
+            return Some(Frames::More { first, size: size? });
+        }
         while bytes > max_bytes && kept.len() > 2 {
             stride *= 2;
             let mut thinned: Vec<(image::RgbaImage, u64)> = Vec::with_capacity(kept.len() / 2 + 1);
@@ -606,15 +668,15 @@ fn frames_kept(read: image::Frames<'_>, shape: ImageShape, scale: f32, max_bytes
             (Handle::from_rgba(across, down, pixels.into_raw()), shows)
         })
         .collect();
-    LoadedImage::moving(frames, width, height)
+    LoadedImage::moving(frames, width, height).map(Frames::Kept)
 }
 
-/// The picture `bytes` are, if it is one that moves: a GIF, a WebP or a
-/// PNG with more than one frame, none of them larger decoded than
+/// What `with` makes of the frames of the picture `bytes` are, read in
+/// the order they come, if it is one that moves: a GIF, a WebP or a PNG
+/// with more than one frame, none of them larger decoded than
 /// `max_decoded_bytes`. `None` for anything else, and for one that could
-/// not be read as such: it is then read as a picture that does not move,
-/// which says what is wrong with it.
-fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64, max_bytes: usize) -> Option<LoadedImage> {
+/// not be read as such.
+fn frames_of<T>(bytes: &[u8], max_decoded_bytes: u64, with: impl FnOnce(image::Frames<'_>) -> T) -> Option<T> {
     use image::codecs::gif::GifDecoder;
     use image::codecs::png::PngDecoder;
     use image::codecs::webp::WebPDecoder;
@@ -627,13 +689,12 @@ fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64,
         ImageFormat::Gif => {
             let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
             decoder.set_limits(limits).ok()?;
-            fits(decoder.dimensions()).then(|| frames_kept(decoder.into_frames(), shape, scale, max_bytes))?
+            fits(decoder.dimensions()).then(|| with(decoder.into_frames()))
         }
         ImageFormat::WebP => {
             let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
             decoder.set_limits(limits).ok()?;
-            (decoder.has_animation() && fits(decoder.dimensions()))
-                .then(|| frames_kept(decoder.into_frames(), shape, scale, max_bytes))?
+            (decoder.has_animation() && fits(decoder.dimensions())).then(|| with(decoder.into_frames()))
         }
         ImageFormat::Png => {
             let mut decoder = PngDecoder::new(Cursor::new(bytes)).ok()?;
@@ -641,10 +702,49 @@ fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64,
             if !decoder.is_apng().ok()? || !fits(decoder.dimensions()) {
                 return None;
             }
-            frames_kept(decoder.apng().ok()?.into_frames(), shape, scale, max_bytes)
+            Some(with(decoder.apng().ok()?.into_frames()))
         }
         _ => None,
     }
+}
+
+/// The picture `bytes` are, if it is one that moves (see [`frames_of`]):
+/// its frames, if they take no more than `max_bytes` as they are kept.
+/// One that has more is kept as `bytes`, and its frames are read from
+/// those while it plays (see [`crate::playing`]); but an emoji, which is
+/// small and in every line, has some of its frames left out instead.
+/// `None` for one that does not move, or could not be read as one that
+/// does: it is then read as a picture that does not move, which says
+/// what is wrong with it.
+fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64, max_bytes: usize) -> Option<LoadedImage> {
+    let thinned = shape == ImageShape::Emoji;
+    let (first, (width, height)) =
+        match frames_of(bytes, max_decoded_bytes, |frames| frames_kept(frames, shape, scale, max_bytes, thinned))?? {
+            Frames::Kept(loaded) => return Some(loaded),
+            Frames::More { first, size } => (first, size),
+        };
+
+    // Read over again from the bytes it came as, each time it is played
+    // through: what read them here is let go of.
+    let file: Arc<[u8]> = Arc::from(bytes);
+    let takes = file.len() + Played::kept_at_most() * first.as_raw().len();
+    let read: Arc<playing::Read> = Arc::new(move |take| {
+        frames_of(&file, max_decoded_bytes, |frames| {
+            for frame in frames.take(MAX_FRAMES_READ) {
+                let Ok(frame) = frame else {
+                    break;
+                };
+                let shows = frame_ms(frame.delay().numer_denom_ms());
+                let pixels = frame_kept(frame, shape, scale);
+                let (across, down) = pixels.dimensions();
+                if !take((Handle::from_rgba(across, down, pixels.into_raw()), shows)) {
+                    break;
+                }
+            }
+        });
+    });
+    let (across, down) = first.dimensions();
+    Some(LoadedImage::played(Handle::from_rgba(across, down, first.into_raw()), Played::new(read), takes, width, height))
 }
 
 /// What a file that keeps a picture starts with: what it is, and which
@@ -695,7 +795,8 @@ fn kept_file(loaded: &LoadedImage) -> Option<Vec<u8>> {
             (*width, *height, pixels.to_vec())
         }
         (Some(animation), Handle::Rgba { width, height, .. }) => {
-            if animation.bytes() > KEPT_MOVING_MAX_BYTES {
+            // One that is played from its file has no frames to keep.
+            if animation.is_played() || animation.bytes() > KEPT_MOVING_MAX_BYTES {
                 return None;
             }
             file.extend(KEPT_MOVING_MAGIC);
@@ -1025,6 +1126,7 @@ mod tests {
     };
     use super::{KEPT_LARGEST_SIDE, fetch, from_kept_file, kept_as, kept_file, settled};
     use crate::http::Unfetched;
+    use crate::playing::Played;
     use crate::views::components::LIST_MAX_WIDTH;
     use cosmic::widget::image::Handle;
 
@@ -1507,26 +1609,71 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_of_more_frames_than_are_kept_moves_at_its_pace_in_fewer_steps() {
+    fn an_emoji_of_more_frames_than_are_kept_moves_at_its_pace_in_fewer_steps() {
         // Ten frames of 100 ms, in room for four: every fourth is kept,
         // each for as long as those left out after it showed.
         let colours: Vec<([u8; 3], u32)> = (0..10).map(|nth| ([nth * 20, 0, 0], 100)).collect();
         let frame = 4 * 4 * 4;
-        let thinned =
-            animated(&gif(4, &colours), ImageShape::Original, 1.0, MAX_DECODED_BYTES, 4 * frame).expect("it still moves");
+        let thinned = animated(&gif(4, &colours), ImageShape::Emoji, 1.0, MAX_DECODED_BYTES, 4 * frame).expect("it still moves");
         let animation = thinned.animation.as_ref().unwrap();
-        assert_eq!(animation.frames(), 3);
+        assert_eq!((animation.frames(), animation.is_played()), (3, false));
         assert!(thinned.bytes() <= 4 * frame);
         let at = |elapsed: u64| animation.at(elapsed).map(|(frame, more)| (colour(frame)[0], more)).unwrap();
         assert_eq!([at(0), at(400), at(800)], [(0, 400), (80, 400), (160, 200)]);
         assert_eq!(at(1_000), (0, 400), "as long as it was, once through");
 
         // In room for all of them, all are kept.
-        let whole = animated(&gif(4, &colours), ImageShape::Original, 1.0, MAX_DECODED_BYTES, 10 * frame).unwrap();
+        let whole = animated(&gif(4, &colours), ImageShape::Emoji, 1.0, MAX_DECODED_BYTES, 10 * frame).unwrap();
         assert_eq!(whole.animation.as_ref().unwrap().frames(), 10);
         // And what is no picture that moves is none.
-        assert!(animated(b"not a picture", ImageShape::Original, 1.0, MAX_DECODED_BYTES, 10 * frame).is_none());
+        assert!(animated(b"not a picture", ImageShape::Emoji, 1.0, MAX_DECODED_BYTES, 10 * frame).is_none());
         assert!(LoadedImage::moving(vec![(Handle::from_rgba(1, 1, vec![0; 4]), 100)], 1, 1).is_none());
+    }
+
+    #[test]
+    fn a_picture_of_more_frames_than_are_kept_is_played_from_its_file_every_frame_in_turn() {
+        // Ten frames of 100 ms, in room for four: none is left out, and
+        // none is kept but the first, which shows until one is read.
+        let colours: Vec<([u8; 3], u32)> = (0..10).map(|nth| ([nth * 20, 0, 0], 100)).collect();
+        let (frame, file) = (4 * 4 * 4, gif(4, &colours));
+        let played = animated(&file, ImageShape::Original, 1.0, MAX_DECODED_BYTES, 4 * frame).expect("it moves");
+        let animation = played.animation.as_ref().unwrap();
+        assert_eq!((animation.frames(), animation.is_played()), (0, true));
+        assert_eq!(colour(&played.handle)[0], 0);
+        assert_eq!((played.width, played.height), (4, 4));
+        // What it takes is its file and the few frames read ahead,
+        // however many frames it has.
+        assert_eq!(played.bytes(), file.len() + Played::kept_at_most() * frame);
+        // It is no picture to keep on disk: there are no frames to keep.
+        assert!(kept_file(&played).is_none());
+
+        // Asked at the time each frame is due, from when the first was
+        // shown, it shows each in turn, and the first again after the last.
+        let shows = |elapsed: u64| {
+            let started = std::time::Instant::now();
+            loop {
+                match animation.frame(elapsed) {
+                    (Some(frame), Some(more)) => return (colour(&frame)[0], more),
+                    (_, more) => assert!(more.is_some() && started.elapsed().as_secs() < 5, "it never came"),
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        assert_eq!(shows(5_000), (0, 100));
+        for nth in 1..=10_u8 {
+            let at = 5_000 + 100 * u64::from(nth);
+            let wanted = (nth % 10) * 20;
+            let started = std::time::Instant::now();
+            // The reader is a thread of its own: it has the frame soon.
+            while shows(at).0 != wanted && started.elapsed().as_secs() < 5 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert_eq!(shows(at), (wanted, 100), "the frame at {at}");
+        }
+
+        // In room for all of them, all are kept, as ever.
+        let whole = animated(&file, ImageShape::Original, 1.0, MAX_DECODED_BYTES, 10 * frame).unwrap();
+        assert_eq!((whole.animation.as_ref().unwrap().frames(), whole.animation.as_ref().unwrap().is_played()), (10, false));
     }
 
     /// The pixels kept of `loaded`.

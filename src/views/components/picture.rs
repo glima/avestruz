@@ -26,10 +26,12 @@
 //! one moment for every picture: nothing of it is kept in the model, and
 //! a picture that is built again, as its row is whenever anything
 //! changes, goes on from where it was. The widget is told the time
-//! before every frame the popup draws, notes it, and asks for the next
-//! frame when its own next one is due; while it is out of view it asks
-//! for nothing, and a popup that is closed draws nothing at all. No
-//! message is sent for any of it.
+//! before every frame the popup draws, notes which frame shows then, and
+//! asks for the next frame when its own next one is due; while it is out
+//! of view it asks for nothing, and a popup that is closed draws nothing
+//! at all. No message is sent for any of it. A long one, whose frames
+//! are read from its file as it plays (see [`crate::playing`]), is read
+//! only for being asked, so it is not read either while nobody sees it.
 //!
 //! A click on a picture is a click on its row, and the picture takes none
 //! of them but one: with the right button, if it was told what that does.
@@ -55,11 +57,11 @@ use crate::images::{Animation, LoadedImage};
 /// the first time any of them was asked what time it is.
 static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// How long ago [`STARTED`] was at the last frame the popup drew, in
-/// milliseconds: what says which frame of a picture that moves shows.
-/// Widget state, and no more than what the widget was last told.
+/// The frame of a picture that moves whose turn it was at the last frame
+/// the popup drew, if it has one to show yet. Widget state, and no more
+/// than what the widget was last told.
 #[derive(Default)]
-struct Elapsed(u64);
+struct Showing(Option<Handle>);
 
 /// How far, in pixels, what is kept of a picture may be from the room it
 /// is drawn in and still be drawn pixel for pixel: less than one. A row is
@@ -143,11 +145,11 @@ where
     Renderer: image::Renderer<Handle = Handle>,
 {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Elapsed>()
+        tree::Tag::of::<Showing>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Elapsed::default())
+        tree::State::new(Showing::default())
     }
 
     fn size(&self) -> Size<Length> {
@@ -170,17 +172,19 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        // A frame is about to be drawn: one that moves notes the time,
-        // and asks for another when its next frame is due. Not while none
-        // of it is in view.
+        // A frame is about to be drawn: one that moves notes which of
+        // its own shows at this time, and asks for another when its next
+        // one is due. Not while none of it is in view: one that is
+        // played from its file is then not read either.
         if let (Event::Window(window::Event::RedrawRequested(now)), Some(animation)) = (event, &self.animation)
             && viewport.intersects(&layout.bounds())
         {
             let elapsed = now.saturating_duration_since(*STARTED).as_millis() as u64;
+            let (frame, more) = animation.frame(elapsed);
             if let tree::State::Some(_) = &tree.state {
-                tree.state.downcast_mut::<Elapsed>().0 = elapsed;
+                tree.state.downcast_mut::<Showing>().0 = frame;
             }
-            if let Some((_, more)) = animation.at(elapsed) {
+            if let Some(more) = more {
                 shell.request_redraw_at(*now + Duration::from_millis(more));
             }
         }
@@ -206,9 +210,7 @@ where
         // The frame whose turn it was when the widget was last told the
         // time, of one that moves.
         let moving = match (&self.animation, &tree.state) {
-            (Some(animation), tree::State::Some(_)) => {
-                animation.at(tree.state.downcast_ref::<Elapsed>().0).map(|(frame, _)| frame)
-            }
+            (Some(_), tree::State::Some(_)) => tree.state.downcast_ref::<Showing>().0.as_ref(),
             _ => None,
         };
         let handle = moving.unwrap_or(&self.handle);

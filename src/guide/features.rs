@@ -1178,9 +1178,13 @@
 //! came: a list of them scrolls at the screen's pace, and they take a
 //! fraction of the memory.
 //! A picture that moves (a GIF, an animated WebP or PNG) moves where it
-//! is, over and over, for as long as any of it is in view; one of more
-//! frames than there is room to keep moves at its own pace in fewer
-//! steps. Avatars and the pictures beside links stay still.
+//! is, over and over, for as long as any of it is in view. The frames
+//! of a short one are kept, and shown in turn. One of more frames than
+//! there is room to keep is kept as the file it came as, and its frames
+//! are read from that a few ahead of the one that shows, while it shows:
+//! every frame of it, at its own pace, for the work of reading them. It
+//! starts over when it has been out of view for a while. Avatars and
+//! the pictures beside links stay still.
 //! A click on a picture opens the note, as a click on its text does.
 //! A picture that can't be had shows as the link it came as. Where that
 //! is because nobody answered for it (no network, a server that failed),
@@ -1188,7 +1192,7 @@
 //! pressed; where the answer was no, or what came is no picture, it is
 //! not asked for again.
 //!
-//! Where: [`crate::nostr::content`], [`crate::views::components::note_row`](mod@crate::views::components::note_row), [`crate::views::components::picture`].
+//! Where: [`crate::nostr::content`], [`crate::views::components::note_row`](mod@crate::views::components::note_row), [`crate::views::components::picture`], [`crate::playing`].
 //!
 //! # Custom emoji
 //!
