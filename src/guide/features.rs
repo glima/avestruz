@@ -1364,7 +1364,17 @@
 //! and what a mixer does to it shows there too. Beside the sound is how
 //! fast the video plays, which opens a menu of speeds from 0.5× to 2×; its
 //! sound keeps its pitch. The speed chosen holds for the videos played
-//! after it, until the applet starts again. One video plays at a time,
+//! after it, until the applet starts again. A video that was not played
+//! to its end plays on from where it was left the next time it is
+//! played, whether another was played since or the applet was started
+//! again: it starts, and goes there. Where it is left is kept as it
+//! plays, every ten seconds, and when it is held or let go of; nothing
+//! is kept of one left within five seconds of its start or of its end,
+//! so one that played out, or was taken back to its start, starts over,
+//! and nothing of one that is live. It is kept beside the event store
+//! for as many days as the settings say notes are, counted from when it
+//! was left, by a hash of the video's address and not the address
+//! ([`crate::nostr::watched`]). One video plays at a time,
 //! and only while it is on screen: scrolled out of view, with another view
 //! in the list's place or with the popup closed it is held where it was. Its room in the row is
 //! settled before anything of it is known (the proportions the note says,

@@ -42,6 +42,17 @@
 //! video starts as the last one ended, muted if that was and as loud as
 //! that was, and the mute button and its slider say so.
 //!
+//! A video that was not played to its end plays on from where it was
+//! left, the next time it is played: after another was played in its
+//! place, and after the applet was started again. Where that is is said
+//! as it plays, every few seconds, and when it is held, sent elsewhere
+//! or let go of ([`Videos::take_left`]), and kept beside the event store
+//! for as long as notes are (see [`crate::nostr::watched`]). One that is
+//! started is told where it was left before it has anything to play
+//! ([`Videos::was_left`]), and goes there once it has. Nothing is kept
+//! of one left within a few seconds of its start or of its end
+//! ([`LEFT_MARGIN_SECONDS`]), or of one with no length, which is live.
+//!
 //! A video plays at the speed its reader chose (see [`Speed`]), which
 //! holds for the next one too until the applet is started again. A speed
 //! is a seek: to where the video is, to play on from there at another
@@ -593,6 +604,33 @@ impl Drop for Player {
 pub const SKIP_BACK_SECONDS: f64 = 10.0;
 pub const SKIP_ON_SECONDS: f64 = 30.0;
 
+/// How near its start or its end a video is left with nothing kept of
+/// where: one that was barely begun starts over, and one that was all
+/// but played out has been.
+pub const LEFT_MARGIN_SECONDS: f64 = 5.0;
+
+/// How often it is said where a video that plays has got to, for that to
+/// be kept: what is lost of it if the app is done away with meanwhile.
+const LEFT_EVERY: Duration = Duration::from_secs(10);
+
+/// How much further on or back a video has to be for that to be said
+/// again.
+const LEFT_STEP_SECONDS: f64 = 1.0;
+
+/// What a video is to do about where it was left the last time it was
+/// played.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Resume {
+    /// Where that was has not been asked yet: it has just been started.
+    Unasked,
+    /// It was left this far in, in seconds, and goes there once it has
+    /// something to play.
+    To(f64),
+    /// It went there, or was left nowhere: where it is now is where it
+    /// is left.
+    Settled,
+}
+
 /// The video that plays, or did last, as the model keeps it and its row
 /// shows it.
 pub struct Playback {
@@ -648,6 +686,11 @@ pub struct Playback {
     excuse: Option<String>,
     /// When a row last showed it, and which build of the popup that was.
     seen: Cell<(Instant, u64)>,
+    /// What it is to do about where it was left the last time.
+    resume: Resume,
+    /// What was last said of where it is left, for that to be kept, and
+    /// when: how far in, or that it is left nowhere.
+    told: Option<(Option<f64>, Instant)>,
 }
 
 impl Playback {
@@ -693,7 +736,46 @@ impl Playback {
             error,
             excuse: None,
             seen: Cell::new((Instant::now(), 0)),
+            resume: Resume::Unasked,
+            told: None,
         }
+    }
+
+    /// Where it is left, as far as that is known: how far in, in
+    /// seconds, or `Some(None)` if nowhere, which is at its start, at its
+    /// end, or within [`LEFT_MARGIN_SECONDS`] of either. `None` while
+    /// nothing can be said: it has no length that is known, as one that
+    /// never started or a live one has none, or it has yet to go where it
+    /// was left the last time.
+    fn left(&self) -> Option<Option<f64>> {
+        let all = self.duration?;
+        if self.resume != Resume::Settled {
+            return None;
+        }
+        let at = self.position;
+        let some_way = !self.ended && at >= LEFT_MARGIN_SECONDS && all - at >= LEFT_MARGIN_SECONDS;
+        Some(some_way.then_some(at))
+    }
+
+    /// Where it is left, if that is to be said for it to be kept: it was
+    /// not said yet, or it is somewhere else by now. While it plays it is
+    /// somewhere else all the time, and that is said every
+    /// [`LEFT_EVERY`]; `at_once` says it whatever it does, as when it is
+    /// let go of.
+    fn left_untold(&mut self, at_once: bool) -> Option<Option<f64>> {
+        let left = self.left()?;
+        let news = match (self.told, left) {
+            (None, _) => true,
+            (Some((told, _)), None) => told.is_some(),
+            (Some((None, _)), Some(_)) => true,
+            (Some((Some(told), when)), Some(at)) => {
+                (at - told).abs() >= LEFT_STEP_SECONDS && (at_once || !self.playing || when.elapsed() >= LEFT_EVERY)
+            }
+        };
+        news.then(|| {
+            self.told = Some((left, Instant::now()));
+            left
+        })
     }
 
     /// A playback of the video at `url` with nothing playing it: what the
@@ -941,9 +1023,23 @@ impl Playback {
         if self.duration.is_none() {
             self.duration = player.duration().filter(|all| *all > 0.0);
         }
-        let at = player.position();
+        let mut at = player.position();
         if let Some(at) = at {
             self.position = at;
+        }
+        // Where it was left the last time, once there is something of it
+        // and it is known how long it is: it goes there, if that is still
+        // some way from its end. One that would not go plays from its
+        // start.
+        if let (Resume::To(left), Some(all)) = (self.resume, self.duration)
+            && self.started()
+        {
+            self.resume = Resume::Settled;
+            if all - left >= LEFT_MARGIN_SECONDS && player.seek(left, self.speed) {
+                self.speed_told = self.speed;
+                self.position = left;
+                at = Some(left);
+            }
         }
         // Told how fast to play once there is something of it, which is
         // when it can be told anything; and where it is, so that it plays on from
@@ -1001,6 +1097,10 @@ pub struct Videos {
     speed: Speed,
     /// The menu of speeds is open, on the one that plays.
     speed_menu: bool,
+    /// Where videos were left that has not been taken to be kept yet:
+    /// each by its address, how far in or nowhere (see
+    /// [`Videos::take_left`]).
+    left: Vec<(String, Option<f64>)>,
 }
 
 impl Videos {
@@ -1056,11 +1156,55 @@ impl Videos {
         }
     }
 
-    /// `playback` is what plays from here on, at the speed chosen.
+    /// `playback` is what plays from here on, at the speed chosen, in
+    /// place of what did.
     fn play(&mut self, mut playback: Playback) {
+        self.let_go();
         playback.speed = self.speed;
         playback.seen(self.views.get());
         self.playing = Some(playback);
+    }
+
+    /// Let go of the one that plays, or did last: where it is left is
+    /// said one last time.
+    fn let_go(&mut self) {
+        if let Some(mut playback) = self.playing.take()
+            && let Some(left) = playback.left_untold(true)
+        {
+            self.left.push((playback.url.clone(), left));
+        }
+    }
+
+    /// The address of the one that was just started, if it has not been
+    /// told where it was left the last time it was played: it is told
+    /// with [`Videos::was_left`], before it has anything to play.
+    pub fn asks_where_left(&self) -> Option<&str> {
+        let playback = self.playing.as_ref().filter(|playback| playback.resume == Resume::Unasked)?;
+        Some(&playback.url)
+    }
+
+    /// The one that was just started was left `at` seconds in the last
+    /// time it was played, or nowhere: it goes there once it has
+    /// something to play.
+    pub fn was_left(&mut self, at: Option<f64>) {
+        if let Some(playback) = self.playing.as_mut().filter(|playback| playback.resume == Resume::Unasked) {
+            playback.resume = at.map_or(Resume::Settled, Resume::To);
+        }
+    }
+
+    /// Where videos were left that has not been said yet, for that to be
+    /// kept (see [`crate::nostr::watched`]): each by its address, how far
+    /// in, in seconds, or `None` of one that is left nowhere any more,
+    /// having played out or been taken back to its start. The one that
+    /// plays is among them every few seconds, and at once when it is held
+    /// or sent elsewhere; one that was let go of, as it was.
+    pub fn take_left(&mut self) -> Vec<(String, Option<f64>)> {
+        if let Some(playback) = &mut self.playing
+            && let Some(left) = playback.left_untold(false)
+        {
+            self.left.push((playback.url.clone(), left));
+        }
+        std::mem::take(&mut self.left)
     }
 
     /// What there is to play of the video at `url` was found, or was not,
@@ -1132,7 +1276,7 @@ impl Videos {
     /// Stop the one that plays and forget it: whoever was watching left.
     pub fn stop(&mut self) {
         self.speed_menu = false;
-        self.playing = None;
+        self.let_go();
     }
 
     /// How often the one that plays is to be looked at, while the popup is
@@ -1214,8 +1358,9 @@ impl Videos {
 #[cfg(test)]
 mod tests {
     use super::{
-        DRAWN_AT_ONCE_BYTES, FRAME_MAX_PIXELS, FRAME_MAX_SIDE, Frame, Loudness, Playback, Player, STALLED, Speed, UNSEEN,
-        UNSEEN_VIEWS, Videos, amplitude, box_size, clear_left_over, clock, frame_size, picture_sink, ready, shown_volume,
+        DRAWN_AT_ONCE_BYTES, FRAME_MAX_PIXELS, FRAME_MAX_SIDE, Frame, LEFT_EVERY, LEFT_MARGIN_SECONDS, Loudness, Playback,
+        Player, Resume, STALLED, Speed, UNSEEN, UNSEEN_VIEWS, Videos, amplitude, box_size, clear_left_over, clock, frame_size,
+        picture_sink, ready, shown_volume,
     };
     use cosmic::iced::Size;
     use gstreamer as gst;
@@ -1593,6 +1738,134 @@ mod tests {
         assert!(videos.playing.is_none());
     }
 
+    /// A video two minutes long that is `position` seconds in, held, and
+    /// was left nowhere the last time: where it is is where it is left.
+    fn held_at(url: &str, position: f64) -> Playback {
+        Playback { duration: Some(120.0), position, resume: Resume::Settled, ..Playback::held(url) }
+    }
+
+    #[test]
+    fn a_video_is_left_where_it_is_unless_that_is_near_its_start_or_its_end() {
+        const VIDEO: &str = "https://example.com/a.mp4";
+        let left = |position: f64| held_at(VIDEO, position).left();
+        assert_eq!(left(40.0), Some(Some(40.0)));
+        assert_eq!(left(LEFT_MARGIN_SECONDS), Some(Some(LEFT_MARGIN_SECONDS)));
+        assert_eq!(left(120.0 - LEFT_MARGIN_SECONDS), Some(Some(120.0 - LEFT_MARGIN_SECONDS)));
+        // Barely begun, or all but played out: nowhere.
+        assert_eq!(left(0.0), Some(None));
+        assert_eq!(left(LEFT_MARGIN_SECONDS - 0.1), Some(None));
+        assert_eq!(left(120.0 - LEFT_MARGIN_SECONDS + 0.1), Some(None));
+        assert_eq!(left(120.0), Some(None));
+        // Played out, and not gone back into.
+        assert_eq!(Playback { ended: true, ..held_at(VIDEO, 60.0) }.left(), Some(None));
+        // One shorter than the two margins is never left anywhere.
+        assert_eq!(Playback { duration: Some(8.0), ..held_at(VIDEO, 4.0) }.left(), Some(None));
+        // Nothing is said of one with no length, which never started or
+        // is live; nor of one that has yet to go where it was left, or to
+        // be told where that was: what is kept of it stays.
+        assert_eq!(Playback { duration: None, ..held_at(VIDEO, 40.0) }.left(), None);
+        assert_eq!(Playback { resume: Resume::To(90.0), ..held_at(VIDEO, 0.0) }.left(), None);
+        assert_eq!(Playback { resume: Resume::Unasked, ..held_at(VIDEO, 40.0) }.left(), None);
+    }
+
+    #[test]
+    fn where_a_video_is_left_is_said_once_when_it_is_held_and_every_so_often_while_it_plays() {
+        const VIDEO: &str = "https://example.com/a.mp4";
+        let long_ago = |playback: &mut Playback| {
+            let (told, when) = playback.told.unwrap();
+            playback.told = Some((told, when.checked_sub(LEFT_EVERY).unwrap()));
+        };
+        // Held: said once, and not again while it stays there.
+        let mut playback = held_at(VIDEO, 40.0);
+        assert_eq!(playback.left_untold(false), Some(Some(40.0)));
+        assert_eq!(playback.left_untold(false), None);
+        long_ago(&mut playback);
+        assert_eq!(playback.left_untold(false), None);
+        // Sent elsewhere while held: said at once.
+        playback.seek(70.0);
+        assert_eq!(playback.left_untold(false), Some(Some(70.0)));
+
+        // Playing, it is somewhere else all the time: said every so
+        // often, and at once when it is let go of or held.
+        playback.playing = true;
+        playback.position = 73.0;
+        assert_eq!(playback.left_untold(false), None);
+        assert_eq!(playback.left_untold(true), Some(Some(73.0)));
+        playback.position = 80.0;
+        assert_eq!(playback.left_untold(false), None);
+        long_ago(&mut playback);
+        assert_eq!(playback.left_untold(false), Some(Some(80.0)));
+        playback.position = 84.0;
+        playback.playing = false;
+        assert_eq!(playback.left_untold(false), Some(Some(84.0)));
+        // Not for less than a second's difference.
+        playback.position = 84.5;
+        assert_eq!(playback.left_untold(true), None);
+
+        // Played out, or taken back to its start: that it is left
+        // nowhere is said at once, playing or not, and once.
+        playback.playing = true;
+        playback.position = 118.0;
+        assert_eq!(playback.left_untold(false), Some(None));
+        assert_eq!(playback.left_untold(false), None);
+        playback.seek(50.0);
+        assert_eq!(playback.left_untold(false), Some(Some(50.0)));
+        playback.seek(0.0);
+        assert_eq!(playback.left_untold(false), Some(None));
+        // Of one never left anywhere, too: what was kept of it the last
+        // time is to go.
+        let mut out = Playback { ended: true, ..held_at(VIDEO, 120.0) };
+        assert_eq!(out.left_untold(false), Some(None));
+    }
+
+    #[test]
+    fn a_video_is_asked_where_it_was_left_when_it_starts_and_says_where_it_is_when_let_go() {
+        const FIRST: &str = "http://example.com/a.mp4";
+        const SECOND: &str = "http://example.com/b.mp4";
+        let mut videos = Videos::default();
+        assert_eq!(videos.asks_where_left(), None);
+        assert!(videos.take_left().is_empty());
+
+        // One that is started asks, once. (Neither of these can start:
+        // there is nothing at them.)
+        videos.press(FIRST);
+        assert_eq!(videos.asks_where_left(), Some(FIRST));
+        videos.was_left(Some(90.0));
+        assert_eq!(videos.asks_where_left(), None);
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.resume == Resume::To(90.0)));
+        // Told again, it is where it was told first.
+        videos.was_left(Some(10.0));
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.resume == Resume::To(90.0)));
+        // It never started: nothing is said of it, and what is kept of
+        // it stays, whatever takes its place.
+        videos.press(SECOND);
+        assert!(videos.take_left().is_empty());
+        assert_eq!(videos.asks_where_left(), Some(SECOND));
+        videos.was_left(None);
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.resume == Resume::Settled));
+
+        // One that plays says where it is every so often; let go of for
+        // another, or for good, it says so one last time.
+        videos.playing = Some(Playback { playing: true, ..held_at(FIRST, 40.0) });
+        assert_eq!(videos.take_left(), [(FIRST.to_string(), Some(40.0))]);
+        videos.playing.as_mut().unwrap().position = 47.0;
+        assert!(videos.take_left().is_empty());
+        videos.press_sound(SECOND);
+        assert_eq!(videos.take_left(), [(FIRST.to_string(), Some(47.0))]);
+        assert!(videos.take_left().is_empty());
+        videos.playing = Some(Playback { playing: true, ..held_at(FIRST, 40.0) });
+        videos.playing.as_mut().unwrap().told = Some((Some(40.0), Instant::now()));
+        videos.playing.as_mut().unwrap().position = 118.0;
+        videos.stop();
+        assert_eq!(videos.take_left(), [(FIRST.to_string(), None)]);
+        // The popup closing holds it: where it is held is said.
+        videos.playing = Some(Playback { playing: true, ..held_at(FIRST, 40.0) });
+        videos.playing.as_mut().unwrap().told = Some((Some(40.0), Instant::now()));
+        videos.playing.as_mut().unwrap().position = 44.0;
+        videos.pause();
+        assert_eq!(videos.take_left(), [(FIRST.to_string(), Some(44.0))]);
+    }
+
     /// Whether GStreamer is there, with the elements `needed`: without
     /// them a test of it has nothing to stand on, and passes for nothing.
     fn gstreamer_has(needed: &[&str]) -> bool {
@@ -1903,6 +2176,64 @@ mod tests {
         videos.skip(true);
         videos.skip(false);
         assert_eq!(at(&videos), Some(20.0));
+    }
+
+    #[test]
+    fn a_video_goes_to_where_it_was_left_once_it_has_something_to_play() {
+        if !gstreamer_has(&TO_PLAY) {
+            return;
+        }
+        let path = test_video("left", 40);
+        let url = format!("file://{}", path.display());
+        let started = |from: Option<f64>| {
+            let mut playback = Playback::held(&url);
+            playback.player = Some(Player::start(&playback.url).unwrap());
+            playback.playing = true;
+            playback.toggle_mute();
+            let mut videos = Videos { playing: Some(playback), ..Videos::default() };
+            assert_eq!(videos.asks_where_left(), Some(url.as_str()));
+            videos.was_left(from);
+            videos
+        };
+        // How far in it is at its least and at its most over a second
+        // and a half of being looked at, and all that is said of where
+        // it is left meanwhile.
+        let looked_at = |videos: &mut Videos| {
+            let (mut least, mut most, mut said) = (f64::MAX, f64::MIN, Vec::new());
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_millis(1500) {
+                let playback = videos.playing.as_mut().unwrap();
+                playback.seen(0);
+                playback.tick(0);
+                (least, most) = (least.min(playback.position), most.max(playback.position));
+                said.extend(videos.take_left());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            (least, most, said)
+        };
+
+        // Left twenty seconds in: it plays on from there, and is never
+        // seen anywhere before it, nor said to be left nowhere, once it
+        // has gone there.
+        let mut videos = started(Some(20.0));
+        watch(videos.playing.as_mut().unwrap(), &|playback| playback.resume == Resume::Settled);
+        assert!(videos.playing.as_ref().is_some_and(|playback| playback.position == 20.0 && playback.error.is_none()));
+        let (least, most, said) = looked_at(&mut videos);
+        assert!(least >= 20.0 && most > 20.5 && most < 23.0, "{least} to {most}");
+        assert!(!said.is_empty() && said.iter().all(|(video, at)| *video == url && at.is_some_and(|at| at >= 20.0)), "{said:?}");
+
+        // Left where its end now is, as of one that is shorter than it
+        // was: it plays from its start.
+        let mut videos = started(Some(38.0));
+        watch(videos.playing.as_mut().unwrap(), &|playback| playback.resume == Resume::Settled);
+        let (_, most, _) = looked_at(&mut videos);
+        assert!(most < 5.0, "{most}");
+        // And one left nowhere plays from its start, too.
+        let mut videos = started(None);
+        watch(videos.playing.as_mut().unwrap(), &|playback| playback.duration.is_some() && playback.frame.is_some());
+        let (_, most, said) = looked_at(&mut videos);
+        assert!(most < 5.0 && said.iter().all(|(_, at)| at.is_none()), "{most}, {said:?}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

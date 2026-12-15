@@ -37,6 +37,11 @@
 //!     bookmarked -->|"no"| goes["Goes"]
 //! ```
 //!
+//! With the notes go two things that are kept beside the store and say
+//! something of what was in it: which stretches of a list it had all of
+//! ([`crate::nostr::coverage`]), and where videos were left at or before
+//! that same moment ([`crate::nostr::watched`]).
+//!
 //! When a sweep runs, and what it waits for, is in
 //! [`crate::handlers::store`] and [`crate::guide::flows`].
 

@@ -222,7 +222,7 @@ settings-keep-days = { $days ->
        *[other] For { $days } days
     }
 settings-keep-forever = For good
-settings-keep-description = How long other people's notes, and the reactions, reposts and zaps on them, stay on this machine once they were read. Older ones are asked of the relays again when they are looked at. Your own notes and your bookmarks stay.
+settings-keep-description = How long other people's notes, and the reactions, reposts and zaps on them, stay on this machine once they were read. Older ones are asked of the relays again when they are looked at. Where you left a video is kept as long. Your own notes and your bookmarks stay.
 settings-spelling = Spelling
 settings-spelling-reading = Reading the dictionary…
 settings-spelling-ready = What you write is checked against the system's { $name } dictionary. The words it does not have are marked; Ctrl+. with the cursor on one, or a right click on it, offers what it may have been meant to be.

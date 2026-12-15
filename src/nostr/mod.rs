@@ -86,4 +86,5 @@ pub mod sweep;
 pub mod thread;
 pub mod trust;
 pub mod video_event;
+pub mod watched;
 pub mod zap;

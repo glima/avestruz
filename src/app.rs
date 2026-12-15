@@ -500,6 +500,9 @@ impl cosmic::Application for AppModel {
         // Whatever the message did to what is being written, the words of
         // it the dictionary does not have are marked.
         self.spell_what_is_written();
+        // Whatever the message did to a video, where it is left by now is
+        // kept; and one that it started is told where it was left.
+        let kept = self.keep_where_videos_were_left();
         // Whatever the message did, a picture shown enlarged is over the
         // profile it is on, and nowhere else.
         self.enlarged_stays_on_its_profile();
@@ -516,7 +519,7 @@ impl cosmic::Application for AppModel {
             self.unread_told = unread;
             button::tell_unread(unread);
         }
-        task
+        Task::batch([task, kept])
     }
 
     fn style(&self) -> Option<cosmic::iced::theme::Style> {

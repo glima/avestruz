@@ -101,6 +101,7 @@ use crate::nostr::site::{NAMED_SITE_KIND, ROOT_SITE_KIND, SNAPSHOT_KIND, Site, S
 use crate::nostr::sweep;
 use crate::nostr::trust::{self, Asking, Provider, Ranks, Unranked};
 use crate::nostr::video_event::VIDEO_KINDS;
+use crate::nostr::watched::Watched;
 
 /// How many notes one page of a feed asks for.
 pub const FEED_PAGE: usize = 50;
@@ -716,6 +717,13 @@ pub struct NostrService {
     /// [`trust::Unranked`]).
     unranked: Arc<tokio::sync::Mutex<Unranked>>,
     unranked_path: PathBuf,
+    /// How far in each video was when it was left, and the file that is
+    /// kept in (see [`Watched`]).
+    watched: Arc<Mutex<Watched>>,
+    watched_path: PathBuf,
+    /// Held while that file is written, so that what is written last is
+    /// what was kept last.
+    watching: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl fmt::Debug for NostrService {
@@ -764,6 +772,8 @@ impl NostrService {
         let coverage = Coverage::load(&coverage_path, &listed_kinds()).await;
         let unranked_path = Unranked::path_in(&store_path);
         let unranked = Unranked::load(&unranked_path, Timestamp::now().as_secs()).await;
+        let watched_path = Watched::path_in(&store_path);
+        let watched = Watched::load(&watched_path).await;
 
         Ok(Self {
             client,
@@ -781,6 +791,9 @@ impl NostrService {
             covering: Arc::default(),
             unranked: Arc::new(tokio::sync::Mutex::new(unranked)),
             unranked_path,
+            watched: Arc::new(Mutex::new(watched)),
+            watched_path,
+            watching: Arc::default(),
         })
     }
 
@@ -803,6 +816,42 @@ impl NostrService {
             && let Err(e) = kept.save(&self.coverage_path).await
         {
             tracing::warn!("{} could not be written: {e}", self.coverage_path.display());
+        }
+    }
+
+    /// How far in each video was when it was left.
+    fn watched(&self) -> MutexGuard<'_, Watched> {
+        self.watched.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How far in the video or the sound at `url` was when it was last
+    /// left, in seconds, if it was left some way in (see
+    /// [`crate::nostr::watched`]).
+    pub fn left_at(&self, url: &str) -> Option<f64> {
+        self.watched().left_at(url)
+    }
+
+    /// Each of `left` is the address of a video and how far in it was
+    /// left at `now`, or nothing if it is left nowhere any more: keep
+    /// that, from this moment on. Returns whether anything is other than
+    /// it was, which is when it is to be written down (see
+    /// [`Self::write_watched`]).
+    pub fn note_left(&self, left: &[(String, Option<f64>)], now: u64) -> bool {
+        let mut watched = self.watched();
+        let before = watched.clone();
+        for (url, at) in left {
+            watched.note(url, *at, now);
+        }
+        *watched != before
+    }
+
+    /// Write down where videos were left, as that is kept now. Not being
+    /// able to costs a video starting over the next time.
+    pub async fn write_watched(&self) {
+        let _watching = self.watching.lock().await;
+        let kept = self.watched().clone();
+        if let Err(e) = kept.save(&self.watched_path).await {
+            tracing::warn!("{} could not be written: {e}", self.watched_path.display());
         }
     }
 
@@ -1461,6 +1510,16 @@ impl NostrService {
         // Before anything goes: nothing may be said to be all there that
         // is on its way out.
         self.cover(|coverage| coverage.forget(before.as_secs())).await;
+        // Where videos were left is kept as long as notes are.
+        let forgotten = {
+            let mut watched = self.watched();
+            let before_that = watched.clone();
+            watched.forget(before.as_secs());
+            *watched != before_that
+        };
+        if forgotten {
+            self.write_watched().await;
+        }
         sweep::sweep(self.client.database().as_ref(), account, bookmarked, before).await
     }
 
@@ -3963,6 +4022,43 @@ mod tests {
             assert_eq!(swept, 2);
             assert_eq!(again.covered_back_from(&authors, 450), Some(301));
             assert_eq!(again.covered_back_from(&authors, 300), None);
+        });
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn where_a_video_was_left_is_known_the_next_time_and_goes_with_a_sweep() {
+        let path = std::env::temp_dir().join(format!("avestruz-test-{}-watched", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let (first, second) = ("https://example.com/a.mp4", "https://example.com/b.mp4");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let me = Keys::generate();
+            let service = NostrService::open(path.clone(), Vec::new()).await.unwrap();
+            assert_eq!(service.left_at(first), None);
+            // Kept at once, before it is written down; and saying of one
+            // that is kept nothing of that it is left nowhere is no news.
+            assert!(service.note_left(&[(first.to_string(), Some(72.5)), (second.to_string(), None)], 200));
+            assert_eq!(service.left_at(first), Some(72.5));
+            assert!(!service.note_left(&[(second.to_string(), None)], 210));
+            assert!(service.note_left(&[(second.to_string(), Some(15.0))], 400));
+            service.write_watched().await;
+
+            // It is known the next time.
+            drop(service);
+            let again = NostrService::open(path.clone(), Vec::new()).await.unwrap();
+            assert_eq!((again.left_at(first), again.left_at(second)), (Some(72.5), Some(15.0)));
+            // A sweep takes what was left at or before its limit, as it
+            // takes the notes written then; and that is written down.
+            again.sweep(me.public_key(), &HashSet::new(), Timestamp::from_secs(300)).await.unwrap();
+            assert_eq!((again.left_at(first), again.left_at(second)), (None, Some(15.0)));
+            drop(again);
+            let last = NostrService::open(path.clone(), Vec::new()).await.unwrap();
+            assert_eq!((last.left_at(first), last.left_at(second)), (None, Some(15.0)));
+            // One that played out is kept nothing of.
+            assert!(last.note_left(&[(second.to_string(), None)], 500));
+            assert_eq!(last.left_at(second), None);
         });
         drop(runtime);
         let _ = std::fs::remove_dir_all(&path);

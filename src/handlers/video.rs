@@ -9,6 +9,7 @@
 //! [`crate::youtube`]).
 
 use cosmic::prelude::*;
+use nostr_sdk::prelude::Timestamp;
 
 use crate::fl;
 use crate::messages::Message;
@@ -56,5 +57,28 @@ impl AppModel {
             }
         };
         self.videos.found(url, stream, excuse);
+    }
+
+    /// Whatever was just done to a video: one that was started is told
+    /// where it was left the last time it was played, and where videos
+    /// are left by now is kept for the next (see
+    /// [`crate::nostr::watched`]). Called after every message, since a
+    /// video is started, held, sent elsewhere and let go of from many
+    /// places, and plays on between them.
+    pub(crate) fn keep_where_videos_were_left(&mut self) -> Task<cosmic::Action<Message>> {
+        if let Some(url) = self.videos.asks_where_left() {
+            let at = self.nostr.as_ref().and_then(|service| service.left_at(url));
+            self.videos.was_left(at);
+        }
+        let left = self.videos.take_left();
+        let Some(service) = self.nostr.clone().filter(|_| !left.is_empty()) else {
+            return Task::none();
+        };
+        // Kept at once, for whichever video is started next; written
+        // down when there is time.
+        if !service.note_left(&left, Timestamp::now().as_secs()) {
+            return Task::none();
+        }
+        Task::future(async move { service.write_watched().await }).discard()
     }
 }

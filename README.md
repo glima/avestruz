@@ -78,10 +78,10 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
 - **Link previews** — a card with the picture, the title and a few words of the page a note links to, under the line that links to it; of the last two, if it links to more. A page with no picture to be shared with shows the icon of its site.
 - **Posts on X** — a link to one is a card with who wrote it and how it starts; pressed, it shows all of the post where it is: what it says, its pictures, its video and the post it quotes.
-- **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed.
+- **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed. One that was not played to its end plays on from where it was left the next time, after a restart too; that is kept for as long as notes are.
 - **YouTube videos** — played in the same player, through yt-dlp.
 - **Video events** — videos posted as a thing of their own (NIP-71) by people you follow, and those a note quotes, shown where a note would be: the title, what is said of it, and the video, which plays in its row; opened, with the comments under it.
-- **Sound** — audio files linked in a note play in its row, with the same controls as a video.
+- **Sound** — audio files linked in a note play in its row, with the same controls as a video, and go on from where they were left as a video does.
 - **A picture of the popup** — Ctrl+Shift+S saves one to the pictures folder.
 
 Each feature is described in detail, with its limits, which servers it
@@ -265,6 +265,7 @@ between runs, and changes at once. `RUST_LOG`, when set, has the say instead
 | Events received from relays | `~/.local/share/cosmic-applet-avestruz/events` (LMDB) |
 | Which stretches of a list of notes the event store holds in full, so they are not fetched again | `covered.json`, inside the event store's directory |
 | Who your trust provider had no card for when it was last asked (kept 30 days) | `unranked.json`, inside the event store's directory |
+| How far in each video or sound was when it was left (kept as long as notes are; the addresses are kept as hashes) | `watched.json`, inside the event store's directory |
 | Drafts | The event store, encrypted, as that relay took them |
 | The draft of a new note, when that relay could not be given it | `~/.local/share/cosmic-applet-avestruz/draft.txt` |
 | Fonts of the applet's own, if any were put there | `~/.local/share/cosmic-applet-avestruz/fonts/` |
