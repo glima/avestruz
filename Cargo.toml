@@ -87,7 +87,7 @@ qrcode = { version = "0.15", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 # Drawings (SVG), read and drawn as pixels (see src/vector.rs). Without its
 # own defaults: no fonts and no pictures inside a drawing are asked of it.
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.51", default-features = false }
 
 # Spell checking what is written, against the Hunspell dictionary the system
 # has for its language (see src/spelling.rs).
