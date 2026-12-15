@@ -28,6 +28,9 @@ updates:
       # The date and time crate libcosmic builds with: ours is the same one,
       # so that there is one copy of it, and moves when libcosmic moves it.
       - dependency-name: "jiff"
+      # The SVG renderer libcosmic builds with: the same, for the same
+      # reason. A newer one is a second copy, and reads drawings another way.
+      - dependency-name: "resvg"
 
   # The cargo-fuzz harness is a *separate* workspace, so its lockfile isn't
   # touched by the main `cargo update` and drifts: stale entries then trip
@@ -43,6 +46,7 @@ updates:
       - dependency-name: "libcosmic"
       - dependency-name: "tokio-tungstenite"
       - dependency-name: "jiff"
+      - dependency-name: "resvg"
 
   # What the website is built with (three.js, esbuild, glTF Transform).
   # Never ships in the applet.
