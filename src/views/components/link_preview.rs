@@ -27,7 +27,7 @@ use std::borrow::Cow;
 use cosmic::Element;
 use cosmic::iced::widget::svg;
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Alignment, Color, ContentFit, Length, mouse};
+use cosmic::iced::{Alignment, Color, ContentFit, Length, Size, mouse};
 use cosmic::widget::{self, container, icon, text};
 use nostr_sdk::prelude::EventId;
 
@@ -101,6 +101,19 @@ pub(super) struct Page<'a> {
     pub more: bool,
 }
 
+/// The room the picture of a card set in `sizes` has, at the card's left
+/// end: as tall as the card is inside its border, and as wide as the
+/// proportions a picture is cut to make that, to the nearest point.
+pub(super) fn picture_room(sizes: RowSizes) -> Size {
+    let inside = link_preview_height(sizes) - 2.0 * CARD_BORDER;
+    Size::new((inside * THUMBNAIL_ASPECT.0 as f32 / THUMBNAIL_ASPECT.1 as f32).round(), inside)
+}
+
+/// How round the corners of that room are, the top left one first and
+/// round from there as a clock goes: the two that are against the
+/// card's own, inside its border.
+pub(super) const PICTURE_CORNERS: [f32; 4] = [CARD_RADIUS - CARD_BORDER, 0.0, 0.0, CARD_RADIUS - CARD_BORDER];
+
 /// The card of `page`, as tall as [`link_preview_height`] says whatever
 /// is in it: its picture at the left end, and beside it the line over
 /// its title, its title, and the first lines of what describes it.
@@ -110,20 +123,18 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
     // The picture fills the card's left end, top to bottom, cut to the
     // proportions it is asked for in. A picture that can't be had leaves
     // the card to the words.
-    let inside = height - 2.0 * CARD_BORDER;
-    let across = (inside * THUMBNAIL_ASPECT.0 as f32 / THUMBNAIL_ASPECT.1 as f32).round();
-    let left_corners = [CARD_RADIUS - CARD_BORDER, 0.0, 0.0, CARD_RADIUS - CARD_BORDER];
+    let Size { width: across, height: inside } = picture_room(sizes);
     let picture: Option<Element<'a, Message>> = page.image.and_then(|image| match images.get(image, ImageShape::Thumbnail) {
         // Rounded where it is set against the card's own corners, and
         // nowhere else.
         ImageState::Ready(loaded) => Some(
-            container(Picture::new(loaded).set_in(left_corners))
+            container(Picture::new(loaded).set_in(PICTURE_CORNERS))
                 .width(Length::Fixed(across))
                 .height(Length::Fixed(inside))
                 .into(),
         ),
         ImageState::Loading => {
-            Some(waiting(container(MediaPlaceholder::new(None, inside).corners(left_corners)).width(Length::Fixed(across))))
+            Some(waiting(container(MediaPlaceholder::new(None, inside).corners(PICTURE_CORNERS)).width(Length::Fixed(across))))
         }
         ImageState::Failed => None,
     });

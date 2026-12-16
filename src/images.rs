@@ -418,15 +418,35 @@ fn circle(pixels: &image::RgbaImage) -> image::RgbaImage {
     square
 }
 
+/// What is kept of a picture `width` by `height` pixels, all of one
+/// colour, that a page is shared with, on a screen of `scale` pixels to
+/// the point: what a card's picture is, made as any is.
+#[cfg(test)]
+pub(crate) fn thumbnail_of(width: u32, height: u32, scale: f32) -> LoadedImage {
+    let mut bytes = Vec::new();
+    image::RgbaImage::from_pixel(width, height, image::Rgba([255, 0, 0, 255]))
+        .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .expect("a picture can be written");
+    decode(&bytes, ImageShape::Thumbnail, u64::MAX, scale).expect("and read again")
+}
+
 /// The middle of `pixels`, `across` wide for every `down` tall: the sides
 /// cut off a picture that is wider than that, the top and bottom off one
-/// that is taller.
+/// that is taller. All of its other side is kept, and of the side that
+/// is cut as many pixels as come nearest those proportions: what is
+/// left is off them by half a pixel at most, and fills room of those
+/// proportions with nothing to spare that can be seen.
 fn middle(pixels: &image::RgbaImage, (across, down): (u32, u32)) -> image::RgbaImage {
     let (width, height) = pixels.dimensions();
+    // `side` times `by` over `over`, to the nearest pixel.
+    let nearest = |side: u32, by: u32, over: u32| {
+        let over = u64::from(over.max(1));
+        ((u64::from(side) * u64::from(by) + over / 2) / over).max(1) as u32
+    };
     let (wide, tall) = if u64::from(width) * u64::from(down) >= u64::from(height) * u64::from(across) {
-        ((height / down).max(1) * across, height)
+        (nearest(height, across, down), height)
     } else {
-        (width, (width / across).max(1) * down)
+        (width, nearest(width, down, across))
     };
     let (wide, tall) = (wide.min(width), tall.min(height));
     image::imageops::crop_imm(pixels, (width - wide) / 2, (height - tall) / 2, wide, tall).to_image()
@@ -1552,6 +1572,16 @@ mod tests {
         let thumbnail = |width, height| middle(&image::RgbaImage::new(width, height), THUMBNAIL_ASPECT).dimensions();
         // As pages make the pictures they are shared with: a little wide.
         assert_eq!(thumbnail(1_200, 630), (1_120, 630));
+        // One whose height the proportions don't go into: as near them
+        // as its pixels come, and not short of them by a row's worth.
+        assert_eq!(thumbnail(1_200, 600), (1_067, 600));
+        assert_eq!(thumbnail(600, 1_200), (600, 338));
+        for (width, height) in [(1_200, 600), (1_280, 640), (800, 418), (97, 61), (61, 97), (2_400, 1_256)] {
+            let (wide, tall) = thumbnail(width, height);
+            let off = (f64::from(wide) * 9.0 - f64::from(tall) * 16.0).abs();
+            assert!(off <= 8.0, "{width} by {height} is cut to {wide} by {tall}");
+            assert!(wide == width || tall == height);
+        }
         // Square, and tall: the top and bottom go.
         assert_eq!(thumbnail(400, 400), (400, 225));
         assert_eq!(thumbnail(320, 1_000), (320, 180));

@@ -128,10 +128,22 @@ enum Takes {
 /// it, in points: less than can be seen.
 const AT_CORNER: f32 = 0.5;
 
+/// How much of its room, across or down, a picture set in it may leave
+/// and still be drawn over all of it: a fiftieth, which nobody sees a
+/// picture made wider or taller by.
+const NEARLY_ALL: f32 = 0.98;
+
 /// Where a picture `size` large is drawn in `room`, which it is set in:
-/// as large as fits, in the middle.
+/// as large as fits, in the middle. One that all but fills the room is
+/// drawn over all of it: a picture cut to the room's proportions is off
+/// them by part of a pixel of its own, and the room by part of a point,
+/// and what that would leave beside it is a line of what is behind, and
+/// corners that are not the room's.
 fn set(size: Size, room: Rectangle) -> Rectangle {
     let drawn = filled(size, room.size());
+    if drawn.width >= room.width * NEARLY_ALL && drawn.height >= room.height * NEARLY_ALL {
+        return room;
+    }
     Rectangle::new(Point::new(room.x + (room.width - drawn.width) / 2.0, room.y + (room.height - drawn.height) / 2.0), drawn)
 }
 
@@ -525,6 +537,127 @@ mod tests {
             && let Some(drawn) = corners_drawn(&mut renderer)
         {
             assert_eq!(drawn, [false, true, true, true]);
+        }
+    }
+
+    /// The sizes pages make the pictures they are shared with, and a few
+    /// that are nobody's rule.
+    const SHARED: [(u32, u32); 8] =
+        [(1_200, 600), (1_200, 630), (1_280, 640), (1_200, 675), (800, 418), (500, 500), (640, 1_136), (97, 61)];
+
+    #[test]
+    fn a_picture_that_all_but_fills_its_room_is_drawn_over_all_of_it() {
+        use super::{reached, set};
+        let room = Rectangle::new(Point::new(10.0, 20.0), Size::new(162.0, 91.0));
+        let corners = [5.0, 0.0, 0.0, 5.0];
+        // Off the room's proportions by a row or a column of its own
+        // pixels, either way: all of the room, and its corners.
+        for size in [(1_056, 600), (1_067, 600), (1_080, 600), (16, 9), (320, 183)] {
+            let drawn = set(Size::new(size.0 as f32, size.1 as f32), room);
+            assert_eq!(drawn, room, "{size:?}");
+            assert_eq!(reached(corners, drawn, room), corners, "{size:?}");
+        }
+        // By more than can be passed off: as it is, in the middle, and
+        // clear of the corners.
+        for size in [(1_000, 600), (1_200, 600)] {
+            let drawn = set(Size::new(size.0 as f32, size.1 as f32), room);
+            assert_ne!(drawn, room, "{size:?}");
+            assert_eq!(reached(corners, drawn, room), [0.0; 4], "{size:?}");
+        }
+    }
+
+    #[test]
+    fn the_picture_of_a_card_fills_its_room_and_is_round_at_the_cards_corners_whatever_size_it_came() {
+        use super::{reached, set};
+        use crate::views::components::link_preview::{PICTURE_CORNERS, picture_room};
+        use crate::views::components::note_row::RowSizes;
+        for (width, height) in SHARED {
+            for scale in [1.0, 1.5, 2.0] {
+                let loaded = crate::images::thumbnail_of(width, height, scale);
+                let size = Size::new(loaded.width as f32, loaded.height as f32);
+                // In text of every size there is.
+                for text in 9..=28 {
+                    let room = Rectangle::new(Point::new(31.0, 17.0), picture_room(RowSizes::new(text)));
+                    let drawn = set(size, room);
+                    let told = format!("{width} by {height} at {scale}, kept as {size:?}, in {room:?}");
+                    assert_eq!(drawn, room, "{told}");
+                    assert_eq!(reached(PICTURE_CORNERS, drawn, room), PICTURE_CORNERS, "{told}");
+                }
+            }
+        }
+    }
+
+    /// What `renderer` draws of the picture of a card that came `width`
+    /// by `height`, all red, in the room a card has for it, on black, at
+    /// `scale` pixels to the point: whether the pixel at each of the
+    /// room's four corners is red, the top left one first and round from
+    /// there as a clock goes, and then whether the one in the middle of
+    /// its left edge and the one in the middle of its right edge are.
+    /// `None` if it drew no picture.
+    fn card_drawn(renderer: &mut cosmic::Renderer, (width, height): (u32, u32), scale: f32) -> Option<[bool; 6]> {
+        use crate::views::components::link_preview::{PICTURE_CORNERS, picture_room};
+        use crate::views::components::note_row::RowSizes;
+        use cosmic::iced::core::renderer::{Headless, Style};
+        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+        use cosmic::iced::{Color, Element};
+
+        let room = picture_room(RowSizes::new(14));
+        let pixels_of = Size::new((room.width * scale).round() as u32, (room.height * scale).round() as u32);
+        let loaded = crate::images::thumbnail_of(width, height, scale);
+        // A picture may not be there the first time it is drawn.
+        for _ in 0..3 {
+            let picture: Element<'_, (), cosmic::Theme, cosmic::Renderer> = Picture::new(&loaded).set_in(PICTURE_CORNERS).into();
+            let mut interface = UserInterface::build(picture, room, Cache::default(), renderer);
+            let style = Style { icon_color: Color::WHITE, text_color: Color::WHITE, scale_factor: f64::from(scale) };
+            interface.draw(renderer, &cosmic::theme::active(), &style, mouse::Cursor::Unavailable);
+            let pixels = renderer.screenshot(pixels_of, scale, Color::BLACK);
+            let is_red = |x: u32, y: u32| {
+                let at = ((y * pixels_of.width + x) * 4) as usize;
+                pixels[at] > 200 && pixels[at + 1] < 50 && pixels[at + 2] < 50
+            };
+            let (right, bottom) = (pixels_of.width - 1, pixels_of.height - 1);
+            if is_red(right / 2, bottom / 2) {
+                return Some([
+                    is_red(0, 0),
+                    is_red(right, 0),
+                    is_red(right, bottom),
+                    is_red(0, bottom),
+                    is_red(0, bottom / 2),
+                    is_red(right, bottom / 2),
+                ]);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_picture_of_a_card_is_drawn_to_the_edges_of_its_room_and_cut_at_its_left_corners() {
+        use cosmic::iced::core::renderer::Headless;
+
+        // Cut at the two left corners, whole at the two right ones, and
+        // there at both edges: no strip of the card shows beside it.
+        let as_meant = [false, true, true, false, true, true];
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let made = <cosmic::Renderer as Headless>::new(cosmic::iced::Font::default(), 14.0.into(), Some("wgpu"));
+        let mut gpu = runtime.block_on(made);
+        let mut cpu = crate::views::components::testing::renderer();
+        // As a page shares one, one that is square, and one smaller than
+        // its room.
+        for (size, small) in [((1_200, 600), false), ((500, 500), false), ((97, 61), true)] {
+            for scale in [1.0, 2.0] {
+                let drawn = card_drawn(&mut cpu, size, scale).expect("the CPU renderer draws at once");
+                // The CPU renderer cuts the corners of the picture's own
+                // pixels before it makes them as large as the room, and
+                // of a picture smaller than its room leaves the pixel at
+                // the very corner: that is its own to put right. The
+                // rest holds of it as well.
+                let meant = if small { [drawn[0], true, true, drawn[3], true, true] } else { as_meant };
+                assert_eq!(drawn, meant, "the CPU renderer, {size:?} at {scale}");
+                // The GPU one, where there is one to be had.
+                if let Some(drawn) = gpu.as_mut().and_then(|gpu| card_drawn(gpu, size, scale)) {
+                    assert_eq!(drawn, as_meant, "the GPU renderer, {size:?} at {scale}");
+                }
+            }
         }
     }
 
