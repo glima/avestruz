@@ -794,8 +794,13 @@ mod tests {
             assert!((node.size().height - line()).abs() < 0.5, "{:?}", node.size());
             // The text, and over it their picture, or what stands for it.
             assert_eq!(node.children().len(), 2);
-            // Nowhere near as wide as their key is long.
-            assert!(node.size().width < 200.0, "{:?}", node.size());
+            // Nowhere near as wide as the line with their key written
+            // out, whatever the letters are drawn in.
+            let mut written: cosmic::Element<'_, ()> =
+                cosmic::widget::text(said.clone()).size(SIZE).wrapping(Wrapping::None).into();
+            let mut laid_out = Tree::new(&written);
+            let written = written.as_widget_mut().layout(&mut laid_out, &renderer, &limits);
+            assert!(node.size().width < written.size().width / 2.0, "{:?} of {:?}", node.size(), written.size());
         }
     }
 
