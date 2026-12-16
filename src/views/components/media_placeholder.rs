@@ -66,7 +66,9 @@ pub struct MediaPlaceholder {
     size: Option<(u32, u32)>,
     /// How tall to be when the size isn't known.
     fallback_height: f32,
-    radius: f32,
+    /// How round its corners are: the top left one, the top right one,
+    /// the bottom right one and the bottom left one.
+    radius: [f32; 4],
 }
 
 impl MediaPlaceholder {
@@ -74,11 +76,19 @@ impl MediaPlaceholder {
     /// the picture will be shown. As wide as the room there is and
     /// `fallback_height` tall otherwise.
     pub fn new(size: Option<(u32, u32)>, fallback_height: f32) -> Self {
-        Self { size, fallback_height, radius: 0.0 }
+        Self { size, fallback_height, radius: [0.0; 4] }
     }
 
     /// Round the corners, as the picture's will be.
     pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = [radius; 4];
+        self
+    }
+
+    /// Round each corner by its own of `radius`, as the picture's will
+    /// be: the top left one, the top right one, the bottom right one and
+    /// the bottom left one, in that order.
+    pub fn corners(mut self, radius: [f32; 4]) -> Self {
         self.radius = radius;
         self
     }

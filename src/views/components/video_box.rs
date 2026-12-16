@@ -46,7 +46,7 @@ use crate::images::{ImageShape, ImageState};
 use crate::messages::Message;
 use crate::video::{Loudness, Playback, SKIP_BACK_SECONDS, SKIP_ON_SECONDS, Speed, box_size, clock};
 use crate::views::components::note_row::RowContext;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, card_style, choice_menu, skip_icon};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, Picture, card_style, choice_menu, skip_icon};
 
 /// How large the arrows that go back and on in a video are drawn: with
 /// the room a button has round its icon, still within the bar.
@@ -202,17 +202,31 @@ fn centred<'a>(shown: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(shown).center(Length::Fill).into()
 }
 
-/// A picture fitted into the room a video has, whole.
-fn fitted<'a>(handle: widget::image::Handle) -> Element<'a, Message> {
-    widget::image(handle).width(Length::Fill).height(Length::Fill).content_fit(ContentFit::Contain).into()
+/// How round the room a video has is at its corners: as the card it is
+/// at the top of is there, inside the line around it, and square where
+/// the bar is under it.
+const SCREEN_CORNERS: [f32; 4] = [CARD_RADIUS - CARD_BORDER, CARD_RADIUS - CARD_BORDER, 0.0, 0.0];
+
+/// The latest picture of a video, `frame`, fitted into the room a video
+/// has, whole, and round where it reaches that room's corners.
+fn fitted<'a>(frame: widget::image::Handle) -> Element<'a, Message> {
+    match &frame {
+        widget::image::Handle::Rgba { width, height, .. } => {
+            let (width, height) = (*width, *height);
+            Picture::of(frame, width, height).set_in(SCREEN_CORNERS).into()
+        }
+        // One that does not say how large it is: the toolkit asks.
+        _ => widget::image(frame).width(Length::Fill).height(Length::Fill).content_fit(ContentFit::Contain).into(),
+    }
 }
 
-/// The picture that stands for a video until it plays: the first of
-/// `posters` that can be had, once it is here. The next is only asked
-/// for when the one before it could not be had.
-fn poster(posters: &[String], context: &RowContext<'_>) -> Option<widget::image::Handle> {
+/// The picture that stands for a video until it plays, fitted into the
+/// room a video has as its own pictures are: the first of `posters` that
+/// can be had, once it is here. The next is only asked for when the one
+/// before it could not be had.
+fn poster<'a>(posters: &[String], context: &RowContext<'a>) -> Option<Element<'a, Message>> {
     let first = posters.iter().find_map(|poster| match context.images.get(poster, ImageShape::Original) {
-        ImageState::Ready(loaded) => Some(Some(loaded.handle.clone())),
+        ImageState::Ready(loaded) => Some(Some(Picture::new(loaded).set_in(SCREEN_CORNERS).into())),
         ImageState::Loading => Some(None),
         ImageState::Failed => None,
     });
@@ -258,7 +272,7 @@ fn screen<'a>(
     let failed = playback.is_some_and(|playback| playback.error.is_some());
     let picture = match playback.and_then(|playback| playback.frame.clone()) {
         _ if failed => None,
-        Some(frame) => Some(frame),
+        Some(frame) => Some(fitted(frame)),
         None => poster(posters, context),
     };
     let said = |said: String| text(said).size(context.sizes.time()).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
@@ -273,17 +287,14 @@ fn screen<'a>(
         _ => Some(play_button()),
     };
 
-    let layers = cosmic::iced::widget::stack(picture.map(fitted).into_iter().chain(over.map(centred)));
+    let layers = cosmic::iced::widget::stack(picture.into_iter().chain(over.map(centred)));
     container(layers)
         .width(Length::Fill)
         .height(Length::Fill)
         .class(cosmic::theme::Container::custom(|_theme| container::Style {
             background: Some(Background::Color(Color::BLACK)),
             text_color: Some(Color::WHITE),
-            border: Border {
-                radius: [CARD_RADIUS - CARD_BORDER, CARD_RADIUS - CARD_BORDER, 0.0, 0.0].into(),
-                ..Border::default()
-            },
+            border: Border { radius: SCREEN_CORNERS.into(), ..Border::default() },
             ..container::Style::default()
         }))
         .into()

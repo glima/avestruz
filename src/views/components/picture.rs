@@ -33,6 +33,21 @@
 //! are read from its file as it plays (see [`crate::playing`]), is read
 //! only for being asked, so it is not read either while nobody sees it.
 //!
+//! A picture set in a card takes the room it is given there, whole, and
+//! is as large as fits, in the middle of it ([`Picture::set_in`]): the
+//! picture at the end of a link's card, the one a video shows. Where it
+//! reaches a corner of that room that is against a rounded corner of the
+//! card, it is rounded as the card is, and nowhere else: not where it
+//! meets what else is in the card, and not where it is narrower or
+//! shorter than its room and stands clear of the corner. The two
+//! renderers don't agree
+//! on which corner is which: told to round the top left one, the GPU
+//! renderer rounds the bottom right one, each corner being taken for
+//! the one across from it, where the CPU renderer rounds the one it was
+//! told. Nothing shows of that while all four are rounded alike, which
+//! is all the toolkit does itself. So the widget asks whichever renderer
+//! draws it how it has to be told ([`RoundsCorners`]).
+//!
 //! A click on a picture is a click on its row, and the picture takes none
 //! of them but one: with the right button, if it was told what that does.
 //! The toolkit's own way of hearing a click, an area around a widget,
@@ -48,7 +63,7 @@ use cosmic::iced::core::mouse;
 use cosmic::iced::core::renderer;
 use cosmic::iced::core::widget::tree::{self, Tree};
 use cosmic::iced::core::window;
-use cosmic::iced::core::{Clipboard, Element, Event, Layout, Length, Radians, Rectangle, Shell, Size, Widget, border};
+use cosmic::iced::core::{Clipboard, Element, Event, Layout, Length, Point, Radians, Rectangle, Shell, Size, Widget, border};
 use cosmic::widget::image::Handle;
 
 use crate::images::{Animation, LoadedImage};
@@ -68,6 +83,71 @@ struct Showing(Option<Handle>);
 /// seldom a whole number of pixels wide, and the picture kept is.
 const SAME_SIZE: f32 = 1.0;
 
+/// A renderer that rounds the corners of the pictures it draws.
+pub trait RoundsCorners {
+    /// What it has to be told for the corners it rounds to be the ones
+    /// `radius` says, which are the top left one, the top right one, the
+    /// bottom right one and the bottom left one, in that order.
+    fn told(&self, radius: [f32; 4]) -> [f32; 4];
+}
+
+/// What the GPU renderer has to be told: it takes each corner for the
+/// one across from it.
+#[cfg_attr(not(feature = "wgpu"), allow(dead_code))]
+fn across([top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> [f32; 4] {
+    [bottom_right, bottom_left, top_left, top_right]
+}
+
+impl RoundsCorners for cosmic::Renderer {
+    fn told(&self, radius: [f32; 4]) -> [f32; 4] {
+        // With the GPU renderer built in, the renderer is one of the two:
+        // that one first, and the CPU one where there is no GPU.
+        #[cfg(feature = "wgpu")]
+        if matches!(self, Self::Primary(_)) {
+            return across(radius);
+        }
+        radius
+    }
+}
+
+/// What a picture takes of the room it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    /// Its width, and no more of it than the picture is wide; and it is
+    /// as tall as that makes it. A picture in a note.
+    Width,
+    /// As much as the picture fills, as large as fits in it in its own
+    /// proportions, whatever its own size: an emoji in a line of text.
+    Fit,
+    /// All of it, with the picture as large as fits, in the middle: one
+    /// set in a card.
+    Room,
+}
+
+/// How far a picture may be from a corner of its room and still be at
+/// it, in points: less than can be seen.
+const AT_CORNER: f32 = 0.5;
+
+/// Where a picture `size` large is drawn in `room`, which it is set in:
+/// as large as fits, in the middle.
+fn set(size: Size, room: Rectangle) -> Rectangle {
+    let drawn = filled(size, room.size());
+    Rectangle::new(Point::new(room.x + (room.width - drawn.width) / 2.0, room.y + (room.height - drawn.height) / 2.0), drawn)
+}
+
+/// How round the corners of a picture drawn at `drawn` are, which is
+/// set in `room`, whose corners are rounded by `radius`: as round as the
+/// room's, where it reaches them, and square where it stands clear.
+fn reached(radius: [f32; 4], drawn: Rectangle, room: Rectangle) -> [f32; 4] {
+    let left = (drawn.x - room.x).abs() < AT_CORNER;
+    let top = (drawn.y - room.y).abs() < AT_CORNER;
+    let right = (drawn.x + drawn.width - room.x - room.width).abs() < AT_CORNER;
+    let bottom = (drawn.y + drawn.height - room.y - room.height).abs() < AT_CORNER;
+    let [top_left, top_right, bottom_right, bottom_left] = radius;
+    let at = |there: bool, radius: f32| if there { radius } else { 0.0 };
+    [at(top && left, top_left), at(top && right, top_right), at(bottom && right, bottom_right), at(bottom && left, bottom_left)]
+}
+
 /// A picture in a note. See the [module docs](self).
 pub struct Picture<Message> {
     handle: Handle,
@@ -75,10 +155,11 @@ pub struct Picture<Message> {
     animation: Option<Arc<Animation>>,
     /// How large the picture itself is: what it is laid out by.
     size: Size,
-    radius: f32,
-    /// It is as large as the room it is given has, whatever its own
-    /// size: an emoji in a line of text.
-    filling: bool,
+    /// How round its corners are: the top left one, the top right one,
+    /// the bottom right one and the bottom left one.
+    radius: [f32; 4],
+    /// What it takes of the room it is given.
+    takes: Takes,
     /// What a click on it with the right button does, if anything.
     on_right_press: Option<Message>,
 }
@@ -90,8 +171,21 @@ impl<Message> Picture<Message> {
             handle: loaded.handle.clone(),
             animation: loaded.animation.clone(),
             size: Size::new(loaded.width.max(1) as f32, loaded.height.max(1) as f32),
-            radius: 0.0,
-            filling: false,
+            radius: [0.0; 4],
+            takes: Takes::Width,
+            on_right_press: None,
+        }
+    }
+
+    /// The picture `handle` is, which is `width` pixels across and
+    /// `height` down, and does not move: the latest of a video.
+    pub fn of(handle: Handle, width: u32, height: u32) -> Self {
+        Self {
+            handle,
+            animation: None,
+            size: Size::new(width.max(1) as f32, height.max(1) as f32),
+            radius: [0.0; 4],
+            takes: Takes::Width,
             on_right_press: None,
         }
     }
@@ -101,13 +195,25 @@ impl<Message> Picture<Message> {
     /// a line of text is, which is as tall as the line whatever it was
     /// drawn at.
     pub fn filling(mut self) -> Self {
-        self.filling = true;
+        self.takes = Takes::Fit;
+        self
+    }
+
+    /// Set in the room it is given, all of which it takes: as large as
+    /// fits, in its own proportions, in the middle of it. The corners of
+    /// that room are rounded by `radius`, the top left one, the top
+    /// right one, the bottom right one and the bottom left one, in that
+    /// order; and so is the picture where it reaches them. For one in a
+    /// card, whose room is against some of the card's corners.
+    pub fn set_in(mut self, radius: [f32; 4]) -> Self {
+        self.takes = Takes::Room;
+        self.radius = radius;
         self
     }
 
     /// Its corners rounded by `radius`.
     pub fn radius(mut self, radius: f32) -> Self {
-        self.radius = radius;
+        self.radius = [radius; 4];
         self
     }
 
@@ -142,7 +248,7 @@ fn filter(kept: Size<u32>, room: Size) -> FilterMethod {
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Picture<Message>
 where
     Message: Clone,
-    Renderer: image::Renderer<Handle = Handle>,
+    Renderer: image::Renderer<Handle = Handle> + RoundsCorners,
 {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Showing>()
@@ -153,12 +259,18 @@ where
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Shrink)
+        Size::new(Length::Fill, if self.takes == Takes::Room { Length::Fill } else { Length::Shrink })
     }
 
     fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         let room = limits.max();
-        layout::Node::new(if self.filling { filled(self.size, room) } else { shown(self.size, room.width) })
+        layout::Node::new(match self.takes {
+            Takes::Width => shown(self.size, room.width),
+            Takes::Fit => filled(self.size, room),
+            // All of it, where there is an end to it.
+            Takes::Room if room.width.is_finite() && room.height.is_finite() => room,
+            Takes::Room => filled(self.size, room),
+        })
     }
 
     fn update(
@@ -205,7 +317,16 @@ where
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        let bounds = layout.bounds();
+        let room = layout.bounds();
+        // Set in its room, it is in the middle of it, and round where it
+        // reaches the room's corners.
+        let (bounds, radius) = match self.takes {
+            Takes::Room => {
+                let drawn = set(self.size, room);
+                (drawn, reached(self.radius, drawn, room))
+            }
+            Takes::Width | Takes::Fit => (room, self.radius),
+        };
         let scale = style.scale_factor as f32;
         // The frame whose turn it was when the widget was last told the
         // time, of one that moves.
@@ -225,7 +346,7 @@ where
                 handle: handle.clone(),
                 filter_method,
                 rotation: Radians(0.0),
-                border_radius: border::Radius::from(self.radius),
+                border_radius: border::Radius::from(renderer.told(radius)),
                 opacity: 1.0,
                 snap: true,
             },
@@ -238,7 +359,7 @@ where
 impl<'a, Message, Theme, Renderer> From<Picture<Message>> for Element<'a, Message, Theme, Renderer>
 where
     Message: Clone + 'a,
-    Renderer: image::Renderer<Handle = Handle> + 'a,
+    Renderer: image::Renderer<Handle = Handle> + RoundsCorners + 'a,
 {
     fn from(picture: Picture<Message>) -> Self {
         Element::new(picture)
@@ -289,6 +410,122 @@ mod tests {
         assert_eq!(pressed(mouse::Button::Right, beside_it), (vec![], false), "beside it, in the room it leaves");
         // The left button is the row's: the picture neither answers nor takes it.
         assert_eq!(pressed(mouse::Button::Left, on_it), (vec![], false));
+    }
+
+    /// A picture `across` by `down`, all of it red.
+    fn red(across: u32, down: u32) -> LoadedImage {
+        let pixels = [255, 0, 0, 255].repeat((across * down) as usize);
+        LoadedImage::still(Handle::from_rgba(across, down, pixels), across, down)
+    }
+
+    #[test]
+    fn a_picture_set_in_a_room_takes_all_of_it_and_stands_in_its_middle() {
+        use super::set;
+        let room = Rectangle::new(Point::new(10.0, 20.0), Size::new(160.0, 90.0));
+        // Of the room's proportions: all of it.
+        assert_eq!(set(Size::new(320.0, 180.0), room), room);
+        // Taller: as tall as the room, and in the middle across.
+        assert_eq!(set(Size::new(90.0, 180.0), room), Rectangle::new(Point::new(67.5, 20.0), Size::new(45.0, 90.0)));
+        // Wider: as wide, and in the middle down.
+        assert_eq!(set(Size::new(320.0, 90.0), room), Rectangle::new(Point::new(10.0, 42.5), Size::new(160.0, 45.0)));
+
+        // The widget is as large as its room whatever the picture is.
+        let renderer = crate::views::components::testing::renderer();
+        let limits = layout::Limits::new(Size::ZERO, Size::new(160.0, 90.0));
+        for loaded in [red(320, 180), red(90, 180), red(320, 90), red(4, 4)] {
+            let mut picture: Picture<&str> = Picture::new(&loaded).set_in([5.0, 0.0, 0.0, 5.0]);
+            let widget: &mut dyn Widget<&str, cosmic::Theme, cosmic::Renderer> = &mut picture;
+            assert_eq!(widget.size(), Size::new(Length::Fill, Length::Fill));
+            assert_eq!(widget.layout(&mut Tree::empty(), &renderer, &limits).size(), Size::new(160.0, 90.0));
+        }
+    }
+
+    #[test]
+    fn a_picture_is_round_where_it_reaches_the_corners_of_its_room_and_square_where_it_stands_clear() {
+        use super::{reached, set};
+        let room = Rectangle::new(Point::new(10.0, 20.0), Size::new(160.0, 90.0));
+        let radius = [5.0, 6.0, 7.0, 8.0];
+        // All of the room: every corner, each as round as the room's.
+        assert_eq!(reached(radius, room, room), radius);
+        // Less than can be seen short of it is at it.
+        let nearly = Rectangle::new(Point::new(10.2, 20.0), Size::new(159.6, 90.0));
+        assert_eq!(reached(radius, nearly, room), radius);
+        // Narrower than its room, it stands clear of every corner; and
+        // so does one that is shorter.
+        assert_eq!(reached(radius, set(Size::new(90.0, 180.0), room), room), [0.0; 4]);
+        assert_eq!(reached(radius, set(Size::new(320.0, 90.0), room), room), [0.0; 4]);
+        // Against one side of it alone: the corners of that side.
+        let at_left = Rectangle::new(room.position(), Size::new(80.0, 90.0));
+        assert_eq!(reached(radius, at_left, room), [5.0, 0.0, 0.0, 8.0]);
+        let at_top = Rectangle::new(room.position(), Size::new(160.0, 40.0));
+        assert_eq!(reached(radius, at_top, room), [5.0, 6.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn each_renderer_is_told_what_it_takes_to_round_the_corner_that_is_meant() {
+        use super::across;
+        // The one across from each, which told twice is the one meant.
+        assert_eq!(across([1.0, 2.0, 3.0, 4.0]), [3.0, 4.0, 1.0, 2.0]);
+        assert_eq!(across(across([1.0, 2.0, 3.0, 4.0])), [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(across([5.0; 4]), [5.0; 4]);
+    }
+
+    /// What `renderer` draws of a red picture set in a room 40 by 20 whose
+    /// top left corner alone is rounded, on black: whether each of the
+    /// four corners of the room is red, the top left one first and round
+    /// from there as a clock goes, or `None` if it drew no picture.
+    fn corners_drawn(renderer: &mut cosmic::Renderer) -> Option<[bool; 4]> {
+        use cosmic::iced::core::renderer::{Headless, Style};
+        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+        use cosmic::iced::{Color, Element};
+
+        const ROOM: Size<u32> = Size::new(40, 20);
+        let loaded = red(ROOM.width, ROOM.height);
+        let is_red = |pixels: &[u8], x: u32, y: u32| {
+            let at = ((y * ROOM.width + x) * 4) as usize;
+            pixels[at] > 200 && pixels[at + 1] < 50 && pixels[at + 2] < 50
+        };
+        // A picture may not be there the first time it is drawn.
+        for _ in 0..3 {
+            let picture: Element<'_, (), cosmic::Theme, cosmic::Renderer> =
+                Picture::new(&loaded).set_in([10.0, 0.0, 0.0, 0.0]).into();
+            let room = Size::new(ROOM.width as f32, ROOM.height as f32);
+            let mut interface = UserInterface::build(picture, room, Cache::default(), renderer);
+            let style = Style { icon_color: Color::WHITE, text_color: Color::WHITE, scale_factor: 1.0 };
+            interface.draw(renderer, &cosmic::theme::active(), &style, mouse::Cursor::Unavailable);
+            let pixels = renderer.screenshot(ROOM, 1.0, Color::BLACK);
+            if is_red(&pixels, ROOM.width / 2, ROOM.height / 2) {
+                let (right, bottom) = (ROOM.width - 1, ROOM.height - 1);
+                return Some([
+                    is_red(&pixels, 0, 0),
+                    is_red(&pixels, right, 0),
+                    is_red(&pixels, right, bottom),
+                    is_red(&pixels, 0, bottom),
+                ]);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_corner_that_is_rounded_is_the_one_that_was_meant_whichever_renderer_draws() {
+        use cosmic::iced::core::renderer::Headless;
+
+        // The CPU renderer, which is always to be had: the top left
+        // corner is cut, and no other.
+        let mut renderer = crate::views::components::testing::renderer();
+        assert_eq!(corners_drawn(&mut renderer), Some([false, true, true, true]));
+
+        // The GPU one, where there is one to be had: without it this
+        // says nothing. If it starts taking the corners as they are
+        // told, which it should, this fails, and `across` is to go.
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let made = <cosmic::Renderer as Headless>::new(cosmic::iced::Font::default(), 14.0.into(), Some("wgpu"));
+        if let Some(mut renderer) = runtime.block_on(made)
+            && let Some(drawn) = corners_drawn(&mut renderer)
+        {
+            assert_eq!(drawn, [false, true, true, true]);
+        }
     }
 
     #[test]

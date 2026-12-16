@@ -1311,7 +1311,10 @@
 //! shared with has the icon of its site where the picture would be,
 //! small and whole: the one the page names (a drawing before any other,
 //! then the largest), or else the one at `/favicon.ico`, where a site's
-//! icon is by custom. The card is always the same height, and its
+//! icon is by custom. The picture is round where it is set against the
+//! card's own corners, at its left end, as the card is, and square
+//! where it meets the words; the picture of a video, at the top of its
+//! card, the same ([`Picture`](crate::views::components::Picture)). The card is always the same height, and its
 //! room is kept while the page is asked, with a spinner turning in it,
 //! as in the room of its picture or its icon while that is on its way,
 //! so nothing moves when the preview

@@ -38,7 +38,7 @@ use crate::messages::Message;
 use crate::previews::PreviewState;
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image};
 use crate::views::components::video_box::video_box;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, card_style, fold_icon, spinner, waiting};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture, card_style, fold_icon, spinner, waiting};
 use crate::x_post::Post;
 
 /// The room between the card's edge and what it says, and between the
@@ -114,15 +114,17 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
     let across = (inside * THUMBNAIL_ASPECT.0 as f32 / THUMBNAIL_ASPECT.1 as f32).round();
     let left_corners = [CARD_RADIUS - CARD_BORDER, 0.0, 0.0, CARD_RADIUS - CARD_BORDER];
     let picture: Option<Element<'a, Message>> = page.image.and_then(|image| match images.get(image, ImageShape::Thumbnail) {
+        // Rounded where it is set against the card's own corners, and
+        // nowhere else.
         ImageState::Ready(loaded) => Some(
-            widget::image(loaded.handle.clone())
+            container(Picture::new(loaded).set_in(left_corners))
                 .width(Length::Fixed(across))
                 .height(Length::Fixed(inside))
-                .content_fit(ContentFit::Fill)
-                .border_radius(left_corners)
                 .into(),
         ),
-        ImageState::Loading => Some(waiting(container(MediaPlaceholder::new(None, inside)).width(Length::Fixed(across)))),
+        ImageState::Loading => {
+            Some(waiting(container(MediaPlaceholder::new(None, inside).corners(left_corners)).width(Length::Fixed(across))))
+        }
         ImageState::Failed => None,
     });
     // Without one, the icon of its site: all of it, in the middle of a
