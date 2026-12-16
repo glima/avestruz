@@ -38,6 +38,7 @@ use crate::helpers::{relative_time, truncate_chars, unix_now};
 use crate::images::ImageStore;
 use crate::messages::Message;
 use crate::nostr::compose::{Highlighted, Target};
+use crate::nostr::mentions;
 use crate::nostr::models::{Note, Profile, display_name, short_npub};
 use crate::nostr::nip05;
 use crate::state::{AppModel, Composer, EmojiHint, MentionHint, PasteAs, Pasting, Preview, SpellHint, Step, Upload};
@@ -75,18 +76,15 @@ const QUOTE_MAX_CHARS: usize = 140;
 const QUOTE_AVATAR_SIZE: f32 = 24.0;
 
 /// What a note says as one line of plain text: links by their label, people
-/// by name, and line breaks as spaces. Of an article, its title.
-fn plain_text(note: &Note, profiles: &HashMap<PublicKey, Profile>) -> String {
+/// by their key as a note names them, which is shown as who they are
+/// (see [`emoji_text::with_names`]), and line breaks as spaces. Of an
+/// article, its title.
+fn plain_text(note: &Note) -> String {
     // An article is stood for by what it is called.
     if let Some(title) = note.title() {
         return title.to_string();
     }
-    let text: String = note
-        .content
-        .segments
-        .iter()
-        .map(|segment| segment.words(&|person| format!("@{}", display_name(profiles, person))))
-        .collect();
+    let text: String = note.content.segments.iter().map(|segment| segment.words(&mentions::by_key)).collect();
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -470,7 +468,7 @@ impl AppModel {
         let name = display_name(&self.profiles, &note.author);
         let picture = self.profiles.get(&note.author).and_then(|profile| profile.picture.as_deref());
         let author_picture = avatar(&self.images, picture, &note.author, &name, QUOTE_AVATAR_SIZE);
-        let said = plain_text(note, &self.profiles);
+        let said = plain_text(note);
 
         let who = widget::Row::new()
             .push(
@@ -484,8 +482,9 @@ impl AppModel {
         let body = widget::Column::new()
             .push(who)
             .push({
-                // With the emoji of the note's own that it names.
-                let said = truncate_chars(&said, QUOTE_MAX_CHARS);
+                // With the emoji of the note's own that it names, and
+                // whoever it names each in a pill.
+                let said = mentions::cut(&said, QUOTE_MAX_CHARS);
                 let set = Set {
                     size: 12,
                     font: cosmic::font::default(),
@@ -493,7 +492,7 @@ impl AppModel {
                     wrapping: Wrapping::WordOrGlyph,
                     width: Length::Shrink,
                 };
-                emoji_text::with_emoji(&said, &note.content.emoji(), &self.images, set)
+                emoji_text::with_names(&said, &note.content.emoji(), &self.profiles, &self.images, set)
                     .unwrap_or_else(|| text(said.into_owned()).size(12).wrapping(Wrapping::WordOrGlyph).into())
             })
             .spacing(2)
@@ -867,11 +866,10 @@ mod tests {
     use super::{EDITOR_MIN_HEIGHT, framed, plain_text};
     use crate::messages::Message;
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
-    use crate::nostr::models::{Note, Profile};
+    use crate::nostr::models::Note;
     use cosmic::iced::core::widget::Tree;
     use cosmic::iced::core::{Length, Size, layout};
     use nostr_sdk::prelude::{EventId, Keys, Kind, ToBech32};
-    use std::collections::HashMap;
 
     #[test]
     fn the_frame_of_what_is_written_is_as_tall_as_what_it_holds_within_its_bounds() {
@@ -898,7 +896,7 @@ mod tests {
     }
 
     #[test]
-    fn a_note_in_brief_is_one_line_with_names_and_labels() {
+    fn a_note_in_brief_is_one_line_with_labels_and_those_it_names_by_key() {
         let friend = Keys::generate().public_key();
         let said = format!("gm nostr:{}\n\nsee https://www.example.com/a/page?x=1  #nostr", friend.to_bech32().unwrap());
         let note = Note {
@@ -916,8 +914,9 @@ mod tests {
             sites: Vec::new(),
             apps: Vec::new(),
         };
-        let profiles = HashMap::from([(friend, Profile { name: Some("fiatjaf".into()), ..Profile::default() })]);
-
-        assert_eq!(plain_text(&note, &profiles), "gm @fiatjaf see example.com/a/page #nostr");
+        // Whoever it names stays named by key: that is what is shown as
+        // their pill, where the line is.
+        let named = format!("nostr:{}", friend.to_bech32().unwrap());
+        assert_eq!(plain_text(&note), format!("gm {named} see example.com/a/page #nostr"));
     }
 }

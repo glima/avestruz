@@ -17,6 +17,8 @@
 //! so that the row is as tall as [`estimated_notification_height`] says
 //! before it is ever laid out.
 
+use std::collections::HashMap;
+
 use cosmic::Element;
 use cosmic::iced::widget::svg;
 use cosmic::iced::widget::text::{Shaping, Wrapping};
@@ -29,7 +31,7 @@ use crate::images::ImageStore;
 use crate::messages::Message;
 use crate::nostr::content::CustomEmoji;
 use crate::nostr::engagement::Reaction;
-use crate::nostr::models::display_name;
+use crate::nostr::models::{Profile, display_name};
 use crate::nostr::notifications::{Notification, What};
 use crate::nostr::outbox::Whereabouts;
 use crate::views::components::emoji_text::{self, Set};
@@ -38,6 +40,7 @@ use crate::views::components::note_row::{
     estimated_note_height, line_height, note_row, opening_profile, opening_thread,
 };
 use crate::views::components::{avatar, folded_reply, folded_reply_height, like_icon, reply_icon, repost_icon, zap_icon};
+use nostr_sdk::prelude::PublicKey;
 
 /// The room above the line that says what a note is to the account.
 const REASON_PADDING_TOP: f32 = 6.0;
@@ -147,16 +150,18 @@ fn one_line<'a>(said: impl Into<String>, size: u16, color: Color) -> Element<'a,
 }
 
 /// As [`one_line`], of what a note says, with the emoji of the note's
-/// `own` that it names each as its picture.
+/// `own` that it names each as its picture, and whoever it names each
+/// in a pill, with what `profiles` knows of them.
 fn one_line_of_a_note<'a>(
     said: &str,
     own: &[CustomEmoji],
+    profiles: &'a HashMap<PublicKey, Profile>,
     images: &'a ImageStore,
     size: u16,
     color: Color,
 ) -> Element<'a, Message> {
     let set = Set { size, font: cosmic::font::default(), color: Some(color), wrapping: Wrapping::None, width: Length::Shrink };
-    match emoji_text::with_emoji(said, own, images, set) {
+    match emoji_text::with_names(said, own, profiles, images, set) {
         Some(with) => in_one_line(with, size),
         None => one_line(said, size, color),
     }
@@ -217,7 +222,7 @@ fn short_row<'a>(notification: &'a Notification, context: &RowContext<'a>) -> El
     let lines = widget::Column::new()
         .push(head)
         .push_maybe(comment.map(|comment| one_line(comment, sizes.text(), text_color)))
-        .push_maybe(preview.map(|preview| one_line_of_a_note(preview, &notification.emoji, images, sizes.time(), dim)))
+        .push_maybe(preview.map(|preview| one_line_of_a_note(preview, &notification.emoji, profiles, images, sizes.time(), dim)))
         .spacing(LINE_GAP)
         .width(Length::Fill);
 

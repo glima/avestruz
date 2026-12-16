@@ -1155,6 +1155,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-script",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -937,7 +937,10 @@ impl AppModel {
         self.profiles.extend(found);
         // And something about themselves that they hadn't said before.
         let said: Vec<_> = people.iter().map(|person| self.read_about(*person)).collect();
-        Task::batch(people.into_iter().map(|person| self.check_nip05(person)).chain(said))
+        // Those of them a search found show by the first line of that,
+        // and whoever it names is to be known, to be named there.
+        let named = self.look_up_people(self.named_by_those_found(&people));
+        Task::batch(people.into_iter().map(|person| self.check_nip05(person)).chain(said).chain([named]))
     }
 
     // =========================================================================

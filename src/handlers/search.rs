@@ -28,6 +28,7 @@ use crate::handlers::feed::fetch_error_text;
 use crate::handlers::navigation::scroll_list_to;
 use crate::messages::Message;
 use crate::nostr::client::FetchError;
+use crate::nostr::mentions;
 use crate::nostr::models::Note;
 use crate::nostr::nip05;
 use crate::nostr::relay_info::{self, RelayInfo};
@@ -46,6 +47,22 @@ fn older_than_known(known: &[Note], page: Vec<Note>) -> Vec<Note> {
 }
 
 impl AppModel {
+    /// Those the people of `arrived` name by key in the first line of
+    /// what they say about themselves, if a search found them: that line
+    /// is what shows of them among the people found, with whoever it
+    /// names by name (see [`crate::views::search`]). Not of anybody
+    /// else: those named are not asked about what they say in turn.
+    pub(crate) fn named_by_those_found(&self, arrived: &[PublicKey]) -> Vec<PublicKey> {
+        let found =
+            |person: &PublicKey| self.pages.iter().any(|page| matches!(page, Page::Search(page) if page.people.contains(person)));
+        arrived
+            .iter()
+            .filter(|person| found(person))
+            .filter_map(|person| self.profiles.get(person)?.about.as_deref()?.lines().next())
+            .flat_map(mentions::people_in)
+            .collect()
+    }
+
     /// The search page `id`, if that page is still open.
     fn search_page_mut(&mut self, id: u64) -> Option<&mut SearchPage> {
         self.pages.iter_mut().find_map(|page| match page {

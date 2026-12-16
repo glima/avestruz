@@ -1187,7 +1187,20 @@
 //! # Note content
 //!
 //! links open in the browser and show as host and path;
-//! people mentioned show by name and open their profile; hashtags are picked
+//! people mentioned show each as a pill in the line, their picture, small
+//! and round, and their name, on a faint ground with a line around it,
+//! which is in the accent colour under the pointer, and a click on it
+//! opens their profile. A pill is never on two lines: it goes to the
+//! next whole, and a name longer than twenty-four letters is cut there,
+//! its last four fading out; one whose name is not known yet shows by
+//! their key, cut short, and the disc that stands for a picture
+//! ([`emoji_text`](mod@crate::views::components::emoji_text)). The same
+//! pill is in the one line that stands for a note: among the
+//! notifications, over the text of an answer or a quote being written,
+//! and in what somebody a search found says about themselves. There a
+//! click is the line's, not the pill's, and the pill stays as it is
+//! under the pointer; a line cut for length is cut between two people,
+//! never through one. Hashtags are picked
 //! out; images and videos show where they were linked, between what is
 //! said before them and what is said after, in the order it was written,
 //! and never under text that came after them. Only one linked in a cell

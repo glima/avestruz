@@ -36,10 +36,12 @@
 //!     key -->|"a draft is opened"| name
 //! ```
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use nostr_sdk::prelude::{FromBech32, Nip19, PublicKey, ToBech32};
 
+use crate::helpers::truncate_chars;
 use crate::nostr::models::Profile;
 
 /// How many people are offered for what is typed after an at sign.
@@ -257,6 +259,97 @@ fn addressed_line(line: &str) -> String {
     out
 }
 
+/// A piece of a line of text: words, or somebody the line names by
+/// their key, as a note does (`nostr:npub1…`, `nostr:nprofile1…`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named<'a> {
+    Words(&'a str),
+    Person(PublicKey),
+}
+
+/// How many letters somebody a line names counts as, where the line is
+/// cut to so many: about what a name takes, and not the seventy their
+/// key does.
+pub const NAMED_COUNTS_AS: usize = 12;
+
+/// `line` taken apart at those it names by key: the words between them,
+/// and each of them, in the order they stand. A line that names nobody
+/// is one piece, and nothing is none. What else has an address, a note
+/// or an article, stays in the words as it is written.
+pub fn named_in(line: &str) -> Vec<Named<'_>> {
+    let mut pieces = Vec::new();
+    // What of the line is not in a piece yet starts here, and is looked
+    // at from there.
+    let (mut kept, mut from) = (0, 0);
+    while let Some(found) = line.get(from..).and_then(|rest| rest.find(SCHEME)) {
+        let at = from + found;
+        let address = line.get(at + SCHEME.len()..).and_then(address_at);
+        let person = address.and_then(|address| match Nip19::from_bech32(address) {
+            Ok(Nip19::Pubkey(person)) => Some((person, address.len())),
+            Ok(Nip19::Profile(profile)) => Some((profile.public_key, address.len())),
+            _ => None,
+        });
+        match person {
+            Some((person, address)) => {
+                if let Some(before) = line.get(kept..at).filter(|before| !before.is_empty()) {
+                    pieces.push(Named::Words(before));
+                }
+                pieces.push(Named::Person(person));
+                from = at + SCHEME.len() + address;
+                kept = from;
+            }
+            None => from = at + SCHEME.len(),
+        }
+    }
+    if let Some(rest) = line.get(kept..).filter(|rest| !rest.is_empty()) {
+        pieces.push(Named::Words(rest));
+    }
+    pieces
+}
+
+/// Those `line` names by key, in the order it names them: who is to be
+/// known for the line to show them by name.
+pub fn people_in(line: &str) -> impl Iterator<Item = PublicKey> {
+    named_in(line).into_iter().filter_map(|piece| match piece {
+        Named::Person(person) => Some(person),
+        Named::Words(_) => None,
+    })
+}
+
+/// At most `max` letters of `line`, with an ellipsis when it was
+/// longer: each of those it names by key counts as [`NAMED_COUNTS_AS`],
+/// whatever their key is long, and none of them is cut in two. One that
+/// would not fit whole is left out.
+pub fn cut(line: &str, max: usize) -> Cow<'_, str> {
+    let pieces = named_in(line);
+    if !pieces.iter().any(|piece| matches!(piece, Named::Person(_))) {
+        return truncate_chars(line, max);
+    }
+    let mut out = String::new();
+    let mut left = max;
+    for piece in pieces {
+        match piece {
+            Named::Words(words) => {
+                let letters = words.chars().count();
+                if letters > left {
+                    out.push_str(&truncate_chars(words, left));
+                    return Cow::Owned(out);
+                }
+                out.push_str(words);
+                left -= letters;
+            }
+            Named::Person(person) => {
+                if NAMED_COUNTS_AS > left {
+                    return Cow::Owned(format!("{}\u{2026}", out.trim_end()));
+                }
+                out.push_str(&by_key(&person));
+                left -= NAMED_COUNTS_AS;
+            }
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// `text` as it goes out: each address in it that stands as a word of
 /// its own, and is the address of a person, a note or anything else that
 /// has one, with `nostr:` before it, which is what makes it that to
@@ -440,5 +533,56 @@ mod tests {
         // A secret key is no address, and nothing is made of it.
         let nsec = keys.secret_key().to_bech32().unwrap();
         assert_eq!(addressed(&nsec), nsec);
+    }
+
+    #[test]
+    fn a_line_is_taken_apart_at_those_it_names_by_key() {
+        use super::{Named, by_key, named_in};
+        use nostr_sdk::prelude::{EventId, Nip19Profile, RelayUrl, ToBech32};
+        let (one, other) = (Keys::generate().public_key(), Keys::generate().public_key());
+        let by_profile = format!("nostr:{}", Nip19Profile::new(other, Vec::<RelayUrl>::new()).to_bech32().unwrap());
+        let line = format!("gm {} and {by_profile}!", by_key(&one));
+        assert_eq!(
+            named_in(&line),
+            [Named::Words("gm "), Named::Person(one), Named::Words(" and "), Named::Person(other), Named::Words("!")]
+        );
+        // Nobody named: one piece; nothing: none.
+        assert_eq!(named_in("gm nostr, and nostr: too"), [Named::Words("gm nostr, and nostr: too")]);
+        assert_eq!(named_in(""), []);
+        assert_eq!(named_in(&by_key(&one)), [Named::Person(one)]);
+        // A note that is named is no person, and what is no address is
+        // none either: both stay in the words, as they are written.
+        let note = EventId::from_byte_array([7; 32]).to_bech32().unwrap();
+        let line = format!("see nostr:{note} or nostr:npub1notakey, {}", by_key(&one));
+        let words = format!("see nostr:{note} or nostr:npub1notakey, ");
+        assert_eq!(named_in(&line), [Named::Words(words.as_str()), Named::Person(one)]);
+        // Letters of more than one byte around them.
+        let line = format!("ol\u{e1} {}\u{2026}", by_key(&one));
+        assert_eq!(named_in(&line), [Named::Words("ol\u{e1} "), Named::Person(one), Named::Words("\u{2026}")]);
+    }
+
+    #[test]
+    fn a_line_is_cut_between_those_it_names_and_never_through_one() {
+        use super::{NAMED_COUNTS_AS, by_key, cut};
+        let (one, other) = (Keys::generate().public_key(), Keys::generate().public_key());
+        // A line that names nobody is cut as any text is.
+        assert_eq!(cut("worth an evening", 100), "worth an evening");
+        assert_eq!(cut("worth an evening", 8), "worth an\u{2026}");
+        // Somebody named counts as a name does, not as their key: a line
+        // with two of them fits where its letters alone would.
+        let line = format!("gm {} and {}", by_key(&one), by_key(&other));
+        let letters = "gm ".len() + " and ".len() + 2 * NAMED_COUNTS_AS;
+        assert_eq!(cut(&line, letters), line);
+        // One that does not fit whole is left out, with what says there
+        // was more; and so are the words after it.
+        assert_eq!(cut(&line, letters - 1), format!("gm {} and\u{2026}", by_key(&one)));
+        assert_eq!(cut(&line, "gm ".len() + NAMED_COUNTS_AS + 2), format!("gm {} a\u{2026}", by_key(&one)));
+        assert_eq!(cut(&line, 5), "gm\u{2026}");
+        assert_eq!(cut(&line, 2), "gm\u{2026}");
+        // Whatever is left is taken apart as it was: nobody is half there.
+        for max in 0..letters + 3 {
+            let shown = cut(&line, max);
+            assert!(!shown.contains("nostr:") || shown.contains(&by_key(&one)), "{shown} at {max}");
+        }
     }
 }

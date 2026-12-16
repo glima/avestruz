@@ -52,6 +52,7 @@ use nostr_sdk::prelude::{Event, EventId, Filter, Kind, PublicKey, Timestamp};
 use crate::helpers::truncate_chars;
 use crate::nostr::content::CustomEmoji;
 use crate::nostr::engagement::{Reaction, zap_request};
+use crate::nostr::mentions;
 use crate::nostr::models::Note;
 use crate::nostr::zap::invoice_millisats;
 
@@ -206,9 +207,11 @@ fn preview(note: &Note) -> String {
     if let Some(title) = note.title() {
         return truncate_chars(title, PREVIEW_MAX_CHARS).into_owned();
     }
-    let said: String = note.content.segments.iter().map(|segment| segment.words(&|_| "@\u{2026}".to_string())).collect();
+    // Whoever it names by their key, as a note does: who that is is
+    // known where the line is shown, and they are named there.
+    let said: String = note.content.segments.iter().map(|segment| segment.words(&mentions::by_key)).collect();
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
-    truncate_chars(&said, PREVIEW_MAX_CHARS).into_owned()
+    mentions::cut(&said, PREVIEW_MAX_CHARS).into_owned()
 }
 
 /// What `event` tells `account` of, if anything, with `at_hand` the notes
@@ -495,6 +498,31 @@ mod tests {
         let mut tags = vec![Tag::public_key(recipient), tag("bolt11", &[invoice]), tag("description", &[&request.as_json()])];
         tags.extend(note.map(Tag::event));
         event(Kind::ZapReceipt, "", tags, wallet, 100)
+    }
+
+    #[test]
+    fn the_line_that_stands_for_a_note_names_people_by_key_and_cuts_none_of_them() {
+        use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
+        use crate::nostr::mentions::{Named, by_key, named_in};
+        let people: Vec<PublicKey> = (0..20).map(|_| Keys::generate().public_key()).collect();
+        let said = |text: &str| {
+            let event = EventBuilder::new(Kind::TextNote, text).finalize(&Keys::generate()).unwrap();
+            let mut note = Note::from(event);
+            note.content = content::parse(text, FEED_NOTE_MAX_CHARS);
+            super::preview(&note)
+        };
+        // Whoever it names is in the line as a note names them: who they
+        // are is known where the line is shown.
+        let line = said(&format!("gm {}\n\nhow are you", by_key(&people[0])));
+        assert_eq!(line, format!("gm {} how are you", by_key(&people[0])));
+        // A line that names many is cut between two of them: each that is
+        // left is whole, and they count as names do, not as keys.
+        let many: Vec<String> = people.iter().map(by_key).collect();
+        let line = said(&many.join(" "));
+        let named = named_in(&line).into_iter().filter(|piece| matches!(piece, Named::Person(_))).count();
+        assert!(named > 5 && named < people.len(), "{named} of {} in {line}", people.len());
+        assert!(line.ends_with('\u{2026}'));
+        assert_eq!(line.matches("nostr:").count(), named, "{line}");
     }
 
     #[test]

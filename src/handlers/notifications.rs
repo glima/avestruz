@@ -44,6 +44,7 @@ use nostr_sdk::prelude::{EventId, PublicKey, ToBech32};
 use crate::helpers::unix_now;
 use crate::messages::Message;
 use crate::nostr::client::{FetchError, Notified, Source};
+use crate::nostr::mentions;
 use crate::nostr::notifications::{Tab, Verdict};
 use crate::nostr::trust::{Provider, Ranks};
 use crate::nostr::zap;
@@ -231,7 +232,13 @@ impl AppModel {
         let people: Vec<PublicKey> = page
             .notifications
             .iter()
-            .flat_map(|told| std::iter::once(told.who).chain(told.note.iter().flat_map(|note| note.people())))
+            .flat_map(|told| {
+                // Who did it, whoever the note names that it is, and
+                // whoever the line names that stands for the note it is
+                // about.
+                let named = told.preview.iter().flat_map(|line| mentions::people_in(line));
+                std::iter::once(told.who).chain(told.note.iter().flat_map(|note| note.people())).chain(named)
+            })
             .collect();
         let notes: Vec<_> = page.notifications.iter().filter_map(|told| told.note.as_ref().map(|note| note.id)).collect();
         let news = state.list.merge(page.notifications);

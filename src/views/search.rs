@@ -12,8 +12,8 @@ use cosmic::widget::{self, button, container, text, text_input};
 use nostr_sdk::prelude::PublicKey;
 
 use crate::fl;
-use crate::helpers::truncate_chars;
 use crate::messages::Message;
+use crate::nostr::mentions;
 use crate::nostr::models::{Note, display_name, short_npub};
 use crate::nostr::relay_lists::NIP_SEARCH;
 use crate::nostr::search::SearchFor;
@@ -105,11 +105,13 @@ impl AppModel {
             .width(Length::Fill);
         if let Some(about) = profile.and_then(|profile| profile.about.as_deref()) {
             let first_line = about.lines().next().unwrap_or_default();
-            let first_line = truncate_chars(first_line, PERSON_ABOUT_CHARS);
+            let first_line = mentions::cut(first_line, PERSON_ABOUT_CHARS);
             let set =
                 Set { size: 11, font: cosmic::font::default(), color: None, wrapping: Wrapping::None, width: Length::Shrink };
             let own = profile.map_or(&[][..], |profile| profile.emoji.as_slice());
-            who = who.push(match emoji_text::with_emoji(&first_line, own, &self.images, set) {
+            // With the emoji of their own, and whoever they name each
+            // in a pill.
+            who = who.push(match emoji_text::with_names(&first_line, own, &self.profiles, &self.images, set) {
                 Some(with) => container(with).clip(true),
                 None => line(first_line.into_owned(), 11),
             });

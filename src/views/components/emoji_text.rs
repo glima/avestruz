@@ -21,6 +21,16 @@
 //! never will is written as it was (that is seen to by whoever makes the
 //! text).
 //!
+//! Somebody a note names stands in its lines as a pill: their picture,
+//! small and round, and their name, on a faint ground with a line
+//! around it. The picture is laid over a blank letter as an emoji is
+//! ([`EmojiText::with`]); the name is text like the rest, so it wraps
+//! with it; and the ground is drawn here, under the text, around the
+//! letters that are the pill's ([`EmojiText::pills`]). A pill is never
+//! on two lines: nothing in it is where a line may break
+//! ([`unbroken`]), so that it goes to the next line whole, and a name
+//! too long for that is cut, its last letters fading out, not broken.
+//!
 //! A note's text is made of its pieces by its row. What is no note is
 //! made here ([`with_emoji`]): a name, what somebody says about
 //! themselves, the one line that stands for a note. Text of those that
@@ -33,18 +43,22 @@ use cosmic::iced::core::text::{self, Paragraph as _, Span};
 use cosmic::iced::core::widget::tree::{self, Tree};
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::ops::Range;
 
 use cosmic::iced::core::{
-    Clipboard, Color, Event, Font, Layout, Length, Pixels, Point, Rectangle, Shell, Size, Widget, alignment,
+    Border, Clipboard, Color, Event, Font, Layout, Length, Pixels, Point, Rectangle, Shell, Size, Widget, alignment,
 };
+use cosmic::iced::font::Weight;
 use cosmic::iced::widget::text::{LineHeight, Shaping, Wrapping};
 use cosmic::iced::widget::{rich_text, span};
 use nostr_sdk::prelude::PublicKey;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::images::{ImageShape, ImageState, ImageStore, LoadedImage};
 use crate::nostr::content::{CustomEmoji, Written};
+use crate::nostr::mentions::{self, Named};
 use crate::nostr::models::{Profile, display_name};
-use crate::views::components::Picture;
+use crate::views::components::{Picture, avatar};
 
 /// What the text is laid out by, as the renderer has it.
 type Paragraph = <cosmic::Renderer as text::Renderer>::Paragraph;
@@ -69,6 +83,132 @@ pub fn place<'a, Link>(size: u16) -> Span<'a, Link> {
         .size(size * TIMES_THE_TEXT)
         .line_height(LineHeight::Absolute(Pixels(LineHeight::default().to_absolute(Pixels(size)).0)))
         .color(Color::TRANSPARENT)
+}
+
+/// How many letters of a name a pill shows at the most: a longer one is
+/// cut there, so that a pill is never wider than a line.
+pub const PILL_NAME_MAX: usize = 24;
+
+/// How much of the colour of the text the last letters of a name that
+/// was cut are set in, each in turn: they fade out, which is what says
+/// that there was more.
+pub const PILL_FADE: [f32; 4] = [0.7, 0.5, 0.3, 0.15];
+
+/// What keeps two letters on one line: nothing shows of it.
+const JOINS: char = '\u{2060}';
+
+/// A space no line breaks at.
+const KEEPS_TOGETHER: &str = "\u{a0}";
+
+/// How far inside the line it is on a pill's ground ends, above and
+/// below: two pills, one over the other, do not touch.
+const PILL_INSET: f32 = 1.0;
+
+/// How far before the picture a pill's ground starts.
+const PILL_LEAD: f32 = 1.0;
+
+/// How far after the name a pill's ground ends, in times the size of
+/// the text: as far as the space that ends the name reaches, which
+/// keeps that room in the line. Where the pill ends its line the space
+/// takes none, and the ground ends as far after the name all the same.
+const PILL_TAIL: f32 = 0.28;
+
+/// How much of the colour of the text the ground of a pill is, and the
+/// line around it.
+const PILL_GROUND_ALPHA: f32 = 0.08;
+const PILL_LINE_ALPHA: f32 = 0.16;
+
+/// Whether `letter`, one of a name, is one of a word in a script whose
+/// letters no line breaks between: joined to the next of its kind by
+/// what they are, and by how they are drawn.
+fn in_a_word(letter: &str) -> bool {
+    letter.chars().next().is_some_and(|first| first.is_alphanumeric() && u32::from(first) < 0x2E80)
+}
+
+/// `name` as it stands in a pill, on one line whatever it is made of:
+/// what it starts with, and after it, if it was cut for being longer
+/// than [`PILL_NAME_MAX`], its last letters there, one by one, to be set
+/// fading out (see [`PILL_FADE`]).
+///
+/// A space in it is one no line breaks at, and wherever else a line
+/// could break, around a hyphen, between two signs or two emoji, there
+/// is what keeps the two together. Not between the letters of a word:
+/// there no line breaks, and they are drawn by how they follow one
+/// another.
+pub fn unbroken(name: &str) -> (String, Vec<String>) {
+    let mut letters = name.graphemes(true);
+    let shown: Vec<&str> = letters.by_ref().take(PILL_NAME_MAX).collect();
+    // Whatever is left of it was cut.
+    let fading = if letters.next().is_some() { PILL_FADE.len() } else { 0 };
+    // Each letter with what keeps it to the one before, where that is
+    // needed.
+    let mut before: Option<&str> = None;
+    let kept: Vec<String> = shown
+        .iter()
+        .map(|letter| {
+            let space = letter.chars().all(char::is_whitespace);
+            let glued = before.is_none_or(|before| !(in_a_word(before) && in_a_word(letter)));
+            before = Some(letter);
+            match (space, glued) {
+                (true, _) => KEEPS_TOGETHER.to_string(),
+                (false, true) => format!("{JOINS}{letter}"),
+                (false, false) => (*letter).to_string(),
+            }
+        })
+        .collect();
+    let (start, end) = kept.split_at(kept.len().saturating_sub(fading));
+    (start.concat(), end.to_vec())
+}
+
+/// The spans a pill is made of, for somebody called `name`, in text of
+/// `size` whose colour is `color`, each set by `set`, which makes a span
+/// of the pill of one: the letter that keeps the place of their picture,
+/// their name in `font`, and the space that ends it.
+pub fn pill<'a, Link>(
+    name: &str,
+    size: u16,
+    font: Font,
+    color: Color,
+    set: impl Fn(Span<'a, Link>) -> Span<'a, Link>,
+) -> Vec<Span<'a, Link>> {
+    let (start, fading) = unbroken(name);
+    let faded = fading
+        .into_iter()
+        .zip(PILL_FADE)
+        .map(|(letter, alpha)| span(letter).font(font).color(Color { a: color.a * alpha, ..color }));
+    std::iter::once(place(size))
+        .chain(std::iter::once(span(start).font(font).color(color)))
+        .chain(faded)
+        .chain(std::iter::once(span(KEEPS_TOGETHER)))
+        .map(set)
+        .collect()
+}
+
+/// Where the ground of a pill is, whose letters are the spans `pill` of
+/// `paragraph`, which is text of `size`: around the picture and the
+/// name, a little before the one and after the other, and a little
+/// inside the line they are on. One for each line they are on, which is
+/// one, unless the room is narrower than the pill.
+fn grounds(paragraph: &Paragraph, pill: Range<usize>, size: Pixels) -> Vec<Rectangle> {
+    let mut grounds: Vec<Rectangle> = Vec::new();
+    // Not the space that ends it: that takes room or none, by where it
+    // falls in its line.
+    let letters = pill.start..pill.end.saturating_sub(1);
+    for letters in letters.flat_map(|span| paragraph.span_bounds(span)) {
+        match grounds.iter_mut().find(|ground| (ground.y - letters.y).abs() < 0.5) {
+            Some(ground) => *ground = ground.union(&letters),
+            None => grounds.push(letters),
+        }
+    }
+    grounds
+        .into_iter()
+        .map(|ground| Rectangle {
+            x: ground.x - PILL_LEAD,
+            y: ground.y + PILL_INSET,
+            width: ground.width + PILL_LEAD + size.0 * PILL_TAIL,
+            height: (ground.height - 2.0 * PILL_INSET).max(0.0),
+        })
+        .collect()
 }
 
 /// The emoji whose picture is at `url`, on its own: what a reaction says
@@ -111,30 +251,80 @@ pub fn with_emoji<'a, Message: Clone + 'a>(
     images: &'a ImageStore,
     set: Set,
 ) -> Option<cosmic::Element<'a, Message>> {
+    set_out(said, own, None, images, set)
+}
+
+/// As [`with_emoji`], of a line that stands for a note or for what
+/// somebody says about themselves: those it names by key, as a note
+/// does (see [`mentions::named_in`]), are each a pill, with what
+/// `profiles` knows of them. `None` if it has neither emoji nor anybody
+/// named in it. Nothing in it leads anywhere: a pill here is not
+/// clicked, and says so by staying as it is under the pointer.
+pub fn with_names<'a, Message: Clone + 'a>(
+    said: &str,
+    own: &[CustomEmoji],
+    profiles: &'a HashMap<PublicKey, Profile>,
+    images: &'a ImageStore,
+    set: Set,
+) -> Option<cosmic::Element<'a, Message>> {
+    set_out(said, own, Some(profiles), images, set)
+}
+
+/// What [`with_emoji`] and [`with_names`] make: `said` with its emoji,
+/// and, where `profiles` are given, with those it names.
+fn set_out<'a, Message: Clone + 'a>(
+    said: &str,
+    own: &[CustomEmoji],
+    profiles: Option<&'a HashMap<PublicKey, Profile>>,
+    images: &'a ImageStore,
+    set: Set,
+) -> Option<cosmic::Element<'a, Message>> {
     let pieces = CustomEmoji::pieces(said, own);
-    if !pieces.iter().any(|piece| matches!(piece, Written::Emoji(_))) {
+    // Whoever it names is looked for only where they would be shown.
+    let profiles = profiles.filter(|_| mentions::named_in(said).iter().any(|piece| matches!(piece, Named::Person(_))));
+    if profiles.is_none() && !pieces.iter().any(|piece| matches!(piece, Written::Emoji(_))) {
         return None;
     }
-    let lettered = |words: String| span(words).font(set.font).color_maybe(set.color);
+    let lettered = |words: &str| span(words.to_string()).font(set.font).color_maybe(set.color);
     let mut spans: Vec<Span<'a, Infallible>> = Vec::with_capacity(pieces.len());
     let mut pictures = Vec::new();
+    let mut faces = Vec::new();
+    let mut pills = Vec::new();
     for piece in pieces {
-        let shown = match piece {
-            Written::Text(words) => lettered(words.to_string()),
-            Written::Emoji(emoji) => match images.get(&emoji.url, ImageShape::Emoji) {
+        match (piece, profiles) {
+            (Written::Text(words), None) => spans.push(lettered(words)),
+            // Words, and among them whoever they name.
+            (Written::Text(words), Some(profiles)) => {
+                let color = set.color.unwrap_or_else(|| cosmic::theme::active().cosmic().on_bg_color().into());
+                let heavier = Font { weight: Weight::Semibold, ..set.font };
+                for named in mentions::named_in(words) {
+                    match named {
+                        Named::Words(words) => spans.push(lettered(words)),
+                        Named::Person(person) => {
+                            let name = display_name(profiles, &person);
+                            let picture = profiles.get(&person).and_then(|profile| profile.picture.as_deref());
+                            let first = spans.len();
+                            faces.push((first, avatar(images, picture, &person, &name, f32::from(set.size))));
+                            spans.extend(pill(&name, set.size, heavier, color, |span| span));
+                            pills.push(first..spans.len());
+                        }
+                    }
+                }
+            }
+            (Written::Emoji(emoji), _) => spans.push(match images.get(&emoji.url, ImageShape::Emoji) {
                 ImageState::Ready(picture) => {
                     pictures.push((spans.len(), picture));
                     place(set.size)
                 }
                 ImageState::Loading => place(set.size),
-                ImageState::Failed => lettered(emoji.written()),
-            },
-        };
-        spans.push(shown);
+                ImageState::Failed => lettered(&emoji.written()),
+            }),
+        }
     }
     // Nothing in it leads anywhere: there is no link to follow.
     let follow = |never: Infallible| match never {};
-    Some(EmojiText::new(spans, set.size, set.width, set.wrapping, follow, pictures).into())
+    let text = EmojiText::new(spans, set.size, set.width, set.wrapping, follow, pictures);
+    Some(faces.into_iter().fold(text, |text, (place, face)| text.with(place, face)).pills(pills).into())
 }
 
 /// The name `person` goes by, on one line that is cut where it does not
@@ -170,10 +360,13 @@ pub struct EmojiText<'a, Link, Message> {
     size: Pixels,
     width: Length,
     wrapping: Wrapping,
-    /// The text, and after it the picture of each emoji that has come.
+    /// The text, and after it the picture of each emoji that has come,
+    /// and whatever else is laid over a letter of it.
     children: Vec<cosmic::Element<'a, Message>>,
-    /// Which span keeps the place of each of those pictures.
+    /// Which span keeps the place of each of those.
     places: Vec<usize>,
+    /// The spans that are the letters of each pill in it.
+    pills: Vec<Range<usize>>,
 }
 
 impl<'a, Link, Message> EmojiText<'a, Link, Message>
@@ -200,7 +393,23 @@ where
             children.push(Picture::new(picture).filling().into());
             places.push(place);
         }
-        Self { spans, size: Pixels(f32::from(size)), width, wrapping, children, places }
+        Self { spans, size: Pixels(f32::from(size)), width, wrapping, children, places, pills: Vec::new() }
+    }
+
+    /// With `over` laid over the letter that is the span `place`, in the
+    /// middle of it and no larger than it: the picture of somebody the
+    /// text names.
+    pub fn with(mut self, place: usize, over: impl Into<cosmic::Element<'a, Message>>) -> Self {
+        self.children.push(over.into());
+        self.places.push(place);
+        self
+    }
+
+    /// With a ground under each of `pills`, which are the spans that
+    /// make one up (see [`pill`]).
+    pub fn pills(mut self, pills: Vec<Range<usize>>) -> Self {
+        self.pills = pills;
+        self
     }
 }
 
@@ -336,6 +545,34 @@ where
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        use cosmic::iced::core::Renderer as _;
+
+        // The ground of each pill, under the text: faint, with a line
+        // around it, which is in the accent colour while the pointer is
+        // over a pill that a click on leads somewhere.
+        if !self.pills.is_empty() && layout.bounds().intersects(viewport) {
+            let places = tree.state.downcast_ref::<Places<Link>>();
+            let from = layout.position() - Point::ORIGIN;
+            let accent: Color = theme.cosmic().accent_color().into();
+            for pill in &self.pills {
+                let grounds: Vec<Rectangle> =
+                    grounds(&places.paragraph, pill.clone(), self.size).into_iter().map(|ground| ground + from).collect();
+                // Only one that leads somewhere says so.
+                let leads = self.spans.get(pill.start).is_some_and(|span| span.link.is_some());
+                let pointed_at = leads && grounds.iter().any(|ground| cursor.is_over(*ground));
+                let line = if pointed_at { accent } else { Color { a: PILL_LINE_ALPHA, ..style.text_color } };
+                for ground in grounds {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: ground,
+                            border: Border { color: line, width: 1.0, radius: (ground.height / 2.0).into() },
+                            ..renderer::Quad::default()
+                        },
+                        Color { a: PILL_GROUND_ALPHA, ..style.text_color },
+                    );
+                }
+            }
+        }
         for ((child, tree), layout) in self.children.iter().zip(&tree.children).zip(layout.children()) {
             child.as_widget().draw(tree, renderer, theme, style, layout, cursor, viewport);
         }
@@ -398,6 +635,168 @@ mod tests {
             .layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, Size::new(WIDTH, 2_000.0)))
             .size()
             .height
+    }
+
+    #[test]
+    fn a_name_in_a_pill_has_nothing_in_it_a_line_breaks_at() {
+        use super::{JOINS, unbroken};
+        let j = JOINS;
+        // A word alone is as it is, but for what keeps it to the picture
+        // before it.
+        assert_eq!(unbroken("fiatjaf"), (format!("{j}fiatjaf"), vec![]));
+        // A space is one no line breaks at; around a hyphen, a stroke
+        // and an apostrophe the letters are kept together, and so are
+        // two signs and two emoji.
+        assert_eq!(unbroken("Jimble's Jumble").0, format!("{j}Jimble{j}'{j}s\u{a0}{j}Jumble"));
+        assert_eq!(unbroken("well-known/one").0, format!("{j}well{j}-{j}known{j}/{j}one"));
+        assert_eq!(unbroken("a  b\tc").0, format!("{j}a\u{a0}\u{a0}{j}b\u{a0}{j}c"));
+        assert_eq!(unbroken("\u{26a1}\u{26a1}").0, format!("{j}\u{26a1}{j}\u{26a1}"));
+        // Letters a line may break between, as those of Chinese and
+        // Japanese: every one kept to the next.
+        assert_eq!(unbroken("\u{5c71}\u{7530}").0, format!("{j}\u{5c71}{j}\u{7530}"));
+        // What is one letter to whoever reads stays one: a letter with a
+        // mark over it written as two, and an emoji made of several.
+        assert_eq!(unbroken("e\u{301}a").0, format!("{j}e\u{301}a"));
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        assert_eq!(unbroken(&format!("{family}x")).0, format!("{j}{family}{j}x"));
+        // Nothing of it is a plain space, or a break of its own.
+        for name in ["Jimble's Jumble", "a - b / c", " lead and trail ", "tab\there\nnewline"] {
+            let (start, _) = unbroken(name);
+            assert!(!start.contains([' ', '\t', '\n']), "{start:?}");
+        }
+        assert_eq!(unbroken(""), (String::new(), vec![]));
+    }
+
+    #[test]
+    fn a_name_too_long_for_a_pill_is_cut_and_its_last_letters_fade_out() {
+        use super::{PILL_FADE, PILL_NAME_MAX, unbroken};
+        // As long as a pill shows, it is whole and nothing fades.
+        let fits = "x".repeat(PILL_NAME_MAX);
+        let (start, fading) = unbroken(&fits);
+        assert_eq!((start.chars().filter(|c| *c == 'x').count(), fading.len()), (PILL_NAME_MAX, 0));
+        // One letter more, and it is cut to as many, the last of which
+        // fade, each less of the text's colour than the one before.
+        let long = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let (start, fading) = unbroken(long);
+        assert_eq!(fading.len(), PILL_FADE.len());
+        let shown: String =
+            start.chars().chain(fading.iter().flat_map(|letter| letter.chars())).filter(|c| *c != super::JOINS).collect();
+        assert_eq!(shown, long[..PILL_NAME_MAX]);
+        assert!(PILL_FADE.windows(2).all(|pair| pair[0] > pair[1]) && PILL_FADE.iter().all(|alpha| (0.0..1.0).contains(alpha)));
+        // Cut between what is one letter to whoever reads, never inside.
+        let flags = "\u{1f1e7}\u{1f1f7}".repeat(PILL_NAME_MAX + 3);
+        let (start, fading) = unbroken(&flags);
+        let shown: String =
+            start.chars().chain(fading.iter().flat_map(|letter| letter.chars())).filter(|c| *c != super::JOINS).collect();
+        assert_eq!(shown, "\u{1f1e7}\u{1f1f7}".repeat(PILL_NAME_MAX));
+
+        // The spans of a pill: the letter that keeps the picture's place,
+        // the name, what fades of it, and the space that ends it.
+        let color = Color::from_rgb(0.9, 0.9, 0.9);
+        let spans: Vec<Span<'_, ()>> = super::pill(long, SIZE, cosmic::font::default(), color, |span| span.link(()));
+        assert_eq!(spans.len(), 1 + 1 + PILL_FADE.len() + 1);
+        assert!(spans.iter().all(|span| span.link == Some(())), "all of it leads to them");
+        assert_eq!(spans[0].color, Some(Color::TRANSPARENT));
+        let faded: Vec<f32> = spans[2..2 + PILL_FADE.len()].iter().map(|span| span.color.unwrap().a).collect();
+        assert_eq!(faded, PILL_FADE);
+        assert_eq!(super::pill::<()>("short", SIZE, cosmic::font::default(), color, |span| span).len(), 3);
+    }
+
+    #[test]
+    fn a_pill_is_never_on_two_lines_and_makes_its_line_no_taller() {
+        use super::{Places, grounds, pill};
+        let names = [
+            "Yojimble",
+            "Jimble's Jumble",
+            "Conduit Market",
+            "well-known/one-two-three",
+            "\u{5c71}\u{7530}\u{592a}\u{90ce}\u{306e}\u{9577}\u{3044}\u{540d}\u{524d}",
+            "A Very Long Name That Just Goes On And On",
+        ];
+        let color = Color::WHITE;
+        // How tall the text is in a room `width` wide, and where the
+        // ground of each pill is, on each line the pill is on.
+        let laid_out = |width: f32| {
+            let mut spans: Vec<Span<'_, ()>> = vec![span("Any shops that deliver here? ")];
+            let mut pills = Vec::new();
+            for name in names {
+                let first = spans.len();
+                spans.extend(pill(name, SIZE, cosmic::font::default(), color, |span| span));
+                pills.push(first..spans.len());
+                spans.push(span(" and "));
+            }
+            let renderer = crate::views::components::testing::renderer();
+            let text = EmojiText::new(spans, SIZE, Length::Fill, Wrapping::WordOrGlyph, |()| (), []).pills(pills.clone());
+            let mut text: cosmic::Element<'_, ()> = text.into();
+            let mut tree = Tree::new(&text);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(width, 2_000.0));
+            let size = text.as_widget_mut().layout(&mut tree, &renderer, &limits).size();
+            let places = tree.state.downcast_ref::<Places<()>>();
+            let grounds: Vec<Vec<Rectangle>> =
+                pills.into_iter().map(|pill| grounds(&places.paragraph, pill, Pixels(f32::from(SIZE)))).collect();
+            (size.height, grounds)
+        };
+        // How wide each is, where there is room for all of them on a line.
+        let (height, whole) = laid_out(4_000.0);
+        assert!((height - line()).abs() < 0.5, "{height}");
+        let across: Vec<f32> = whole.iter().map(|grounds| grounds.iter().map(|ground| ground.width).sum()).collect();
+        let widest = across.iter().copied().fold(0.0, f32::max);
+        // The longest name there is to show makes a pill narrower than
+        // the narrowest row.
+        assert!(widest < 300.0, "{across:?}");
+
+        // In rooms of many widths, so that a line would end at every
+        // place in every pill, were one to be broken: each is on one
+        // line, whole, wherever there is room for it.
+        for width in (widest.ceil() as u32..widest.ceil() as u32 + 180).step_by(3) {
+            let (height, pills) = laid_out(width as f32);
+            // Every line as tall as one of text alone.
+            let lines = height / line();
+            assert!((lines - lines.round()).abs() < 0.01, "{height} at {width}");
+            for ((grounds, name), across) in pills.iter().zip(names).zip(&across) {
+                let [ground] = grounds.as_slice() else { panic!("{name:?} is on {} lines at {width}", grounds.len()) };
+                // Inside its line, and as wide as it is anywhere.
+                assert!(
+                    ground.height < line() && (ground.width - across).abs() < 0.5,
+                    "{name:?}: {ground:?} at {width}, {across} wide alone"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_that_names_somebody_by_key_shows_them_in_a_pill_and_is_no_taller() {
+        use super::{Set, with_names};
+        use crate::nostr::mentions::by_key;
+        use crate::nostr::models::Profile;
+        use nostr_sdk::prelude::Keys;
+        use std::collections::HashMap;
+
+        let friend = Keys::generate().public_key();
+        let profiles = HashMap::from([(friend, Profile { name: Some("fiatjaf".into()), ..Profile::default() })]);
+        let images = crate::images::ImageStore::new(1 << 20).0;
+        let set = Set { size: SIZE, font: cosmic::font::default(), color: None, wrapping: Wrapping::None, width: Length::Shrink };
+        // Nobody named, and no emoji: text like any other, which whoever
+        // asks shows as they always did.
+        assert!(with_names::<()>("gm to all", &[], &profiles, &images, set).is_none());
+        assert!(with_names::<()>("nostr: is how it starts", &[], &profiles, &images, set).is_none());
+
+        // Somebody named: one line, as tall as one of text alone, whether
+        // they are known or not.
+        let stranger = Keys::generate().public_key();
+        for named in [friend, stranger] {
+            let said = format!("gm {} and all", by_key(&named));
+            let mut shown = with_names::<()>(&said, &[], &profiles, &images, set).expect("somebody is named");
+            let renderer = crate::views::components::testing::renderer();
+            let mut tree = Tree::new(&shown);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(2_000.0, 2_000.0));
+            let node = shown.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            assert!((node.size().height - line()).abs() < 0.5, "{:?}", node.size());
+            // The text, and over it their picture, or what stands for it.
+            assert_eq!(node.children().len(), 2);
+            // Nowhere near as wide as their key is long.
+            assert!(node.size().width < 200.0, "{:?}", node.size());
+        }
     }
 
     #[test]

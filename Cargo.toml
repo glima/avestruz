@@ -101,6 +101,9 @@ emojis = "0.9"
 # fonts to fall back to is asked by, which `fonts` puts the emoji fonts
 # at the head of.
 unicode-script = "0.5"
+# Where a name can be cut and where a line could break in it, for the pill
+# a mention is (see src/views/components/emoji_text.rs).
+unicode-segmentation = "1"
 
 # GStreamer: playing the videos notes link to. `playbin` fetches and
 # decodes, and an `appsink` hands the frames over as RGBA for the row to

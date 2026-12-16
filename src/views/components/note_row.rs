@@ -19,6 +19,7 @@
 
 use std::cell::LazyCell;
 use std::collections::HashMap;
+use std::ops::Range;
 
 use cosmic::Element;
 use cosmic::iced::font::{Style as FontStyle, Weight};
@@ -33,7 +34,7 @@ use nostr_sdk::prelude::{EventId, PublicKey, RelayUrl};
 
 use crate::fl;
 use crate::helpers::{compact_count, relative_time, truncate_chars};
-use crate::images::{ImageShape, ImageState, ImageStore};
+use crate::images::{ImageShape, ImageState, ImageStore, LoadedImage};
 use crate::messages::Message;
 use crate::nostr::app::AppLink;
 use crate::nostr::article::ArticleLink;
@@ -641,6 +642,12 @@ impl Faces {
         }
     }
 
+    /// The face somebody's name is set in, in the pill a mention is:
+    /// the text's, a little heavier.
+    fn named(&self) -> Font {
+        Font { weight: Weight::Semibold, ..self.text }
+    }
+
     /// `text` as a span set in `style`, in text of `size`.
     fn styled<'a>(&self, text: &'a str, style: Style, size: u16) -> Span<'a, NoteLink> {
         let mut font = if style.code { self.code } else { self.text };
@@ -671,59 +678,87 @@ fn parts(segments: &[Segment]) -> impl Iterator<Item = &[Segment]> {
     segments.chunk_by(|one, next| !one.stands_apart() && !next.stands_apart())
 }
 
+/// The lines of a note's text as they are made up: the spans they are
+/// said in, and what is in them that is no letter.
+struct Spanned<'a> {
+    spans: Vec<Span<'a, NoteLink>>,
+    /// The emoji of the note's own that have come, each with the span
+    /// that keeps its place.
+    emoji: Vec<(usize, &'a LoadedImage)>,
+    /// The picture of each of those the text names, with the span that
+    /// keeps its place.
+    faces: Vec<(usize, Element<'a, Message>)>,
+    /// The spans that make up the pill each of them is named in.
+    pills: Vec<Range<usize>>,
+}
+
+/// How many times as large as the text the picture in a pill is across.
+const PILL_FACE_TIMES: f32 = 1.0;
+
 /// The pieces `segments` of a note's text, as spans: links and mentions
-/// can be clicked, and they and hashtags are set in `accent`; what the
-/// note marks is set as it marks it. `stressed`, all of it is bold: what
-/// says what the columns of a table are.
-fn spans<'a>(
-    segments: &'a [Segment],
-    context: &RowContext<'a>,
-    faces: &LazyCell<Faces>,
-    stressed: bool,
-) -> Vec<Span<'a, NoteLink>> {
+/// can be clicked, and links and hashtags are set in `accent`; what the
+/// note marks is set as it marks it. Somebody it names is a pill: their
+/// picture and their name (see [`emoji_text::pill`]). `stressed`, all of
+/// it is bold: what says what the columns of a table are.
+fn spanned<'a>(segments: &'a [Segment], context: &RowContext<'a>, faces: &LazyCell<Faces>, stressed: bool) -> Spanned<'a> {
     let RowContext { profiles, images, accent, sizes, .. } = *context;
     let bold = Style { bold: true, ..Style::default() };
-    segments
-        .iter()
-        .map(|segment| {
-            let shown = match segment {
-                Segment::Text(text) if stressed => faces.styled(text, bold, sizes.text()),
-                Segment::Text(text) => span(text.as_str()),
-                Segment::Styled { text, style } => {
-                    faces.styled(text, Style { bold: style.bold || stressed, ..*style }, sizes.text())
-                }
-                Segment::Link { label, .. } => span(label.as_str()).color(accent).underline(true),
-                Segment::Mention(public_key) => span(format!("@{}", display_name(profiles, public_key))).color(accent),
-                Segment::Hashtag(tag) => span(format!("#{tag}")).color(accent),
-                Segment::Reference(reference) => span(reference.as_str()).color(accent),
-                // An emoji of the note's own: its place is kept for its
-                // picture, which is laid over it (see `lines`). One whose
-                // picture can't be had is written as it was.
-                Segment::Emoji(emoji) => match images.get(&emoji.url, ImageShape::Emoji) {
-                    ImageState::Failed => span(emoji.written()),
-                    ImageState::Ready(_) | ImageState::Loading => emoji_text::place(sizes.text()),
-                },
-                // What stands apart is no part of a line of text.
-                Segment::Block(_)
-                | Segment::Picture(_)
-                | Segment::Video(_)
-                | Segment::App(_)
-                | Segment::Quote(_)
-                | Segment::Article(_)
-                | Segment::Site(_)
-                | Segment::Preview(_) => span(""),
-            };
-            match NoteLink::of(segment) {
-                Some(link) => shown.link(link),
-                None => shown,
+    let mut said = Spanned { spans: Vec::with_capacity(segments.len()), emoji: Vec::new(), faces: Vec::new(), pills: Vec::new() };
+    for segment in segments {
+        let link = NoteLink::of(segment);
+        let linked = |shown: Span<'a, NoteLink>| match link.clone() {
+            Some(link) => shown.link(link),
+            None => shown,
+        };
+        let shown = match segment {
+            Segment::Text(text) if stressed => faces.styled(text, bold, sizes.text()),
+            Segment::Text(text) => span(text.as_str()),
+            Segment::Styled { text, style } => faces.styled(text, Style { bold: style.bold || stressed, ..*style }, sizes.text()),
+            Segment::Link { label, .. } => span(label.as_str()).color(accent).underline(true),
+            // Their picture, over the letter that keeps its place, and
+            // their name: all of it leads to them.
+            Segment::Mention(public_key) => {
+                let name = display_name(profiles, public_key);
+                let picture = profiles.get(public_key).and_then(|profile| profile.picture.as_deref());
+                let side = (f32::from(sizes.text()) * PILL_FACE_TIMES).round();
+                let first = said.spans.len();
+                said.faces.push((first, avatar(images, picture, public_key, &name, side)));
+                said.spans.extend(emoji_text::pill(&name, sizes.text(), faces.named(), faces.on_background, linked));
+                said.pills.push(first..said.spans.len());
+                continue;
             }
-        })
-        .collect()
+            Segment::Hashtag(tag) => span(format!("#{tag}")).color(accent),
+            Segment::Reference(reference) => span(reference.as_str()).color(accent),
+            // An emoji of the note's own: its place is kept for its
+            // picture, which is laid over it. One whose picture can't be
+            // had is written as it was.
+            Segment::Emoji(emoji) => match images.get(&emoji.url, ImageShape::Emoji) {
+                ImageState::Failed => span(emoji.written()),
+                ImageState::Ready(picture) => {
+                    said.emoji.push((said.spans.len(), picture));
+                    emoji_text::place(sizes.text())
+                }
+                ImageState::Loading => emoji_text::place(sizes.text()),
+            },
+            // What stands apart is no part of a line of text.
+            Segment::Block(_)
+            | Segment::Picture(_)
+            | Segment::Video(_)
+            | Segment::App(_)
+            | Segment::Quote(_)
+            | Segment::Article(_)
+            | Segment::Site(_)
+            | Segment::Preview(_) => span(""),
+        };
+        said.spans.push(linked(shown));
+    }
+    said
 }
 
 /// The pieces `segments` of a note's text as text of the note's size,
-/// `width` wide (see [`spans`]), with the emoji the note brings each
-/// where it stands, as far as their pictures have come.
+/// `width` wide (see [`spanned`]), with the emoji the note brings each
+/// where it stands, as far as their pictures have come, and those it
+/// names each in a pill.
 fn lines<'a>(
     segments: &'a [Segment],
     context: &RowContext<'a>,
@@ -732,22 +767,13 @@ fn lines<'a>(
     width: Length,
 ) -> Element<'a, Message> {
     let size = context.sizes.text();
-    let spans = spans(segments, context, faces, stressed);
-    let mut emoji = segments.iter().enumerate().filter_map(|(place, segment)| match segment {
-        Segment::Emoji(emoji) => match context.images.get(&emoji.url, ImageShape::Emoji) {
-            ImageState::Ready(picture) => Some((place, picture)),
-            ImageState::Loading | ImageState::Failed => None,
-        },
-        _ => None,
-    });
-    // Text with none in it is text and nothing else.
-    match emoji.next() {
-        Some(first) => {
-            EmojiText::new(spans, size, width, Wrapping::WordOrGlyph, NoteLink::follow, std::iter::once(first).chain(emoji))
-                .into()
-        }
-        None => rich_text(spans).size(size).wrapping(Wrapping::WordOrGlyph).width(width).on_link_click(NoteLink::follow).into(),
+    let Spanned { spans, emoji, faces, pills } = spanned(segments, context, faces, stressed);
+    // Text with nothing in it but letters is text and nothing else.
+    if emoji.is_empty() && faces.is_empty() {
+        return rich_text(spans).size(size).wrapping(Wrapping::WordOrGlyph).width(width).on_link_click(NoteLink::follow).into();
     }
+    let text = EmojiText::new(spans, size, width, Wrapping::WordOrGlyph, NoteLink::follow, emoji);
+    faces.into_iter().fold(text, |text, (place, face)| text.with(place, face)).pills(pills).into()
 }
 
 /// What stands apart from a note's text: lines of code, on what stands
