@@ -299,11 +299,16 @@ mod tests {
 
     #[test]
     fn one_tls_provider_is_compiled_in() {
-        // With no provider installed by name (as `main` does), rustls has to
-        // work one out from its crate features, and panics if it finds two.
-        // That is what a dependency turning on a second provider looks like,
-        // and it would cost a second crypto library in the binary.
-        let _ = rustls::ClientConfig::builder();
-        let _ = super::client();
+        // ring, which is the one named, and not aws-lc-rs beside it: that
+        // is what a dependency turning on a second provider brings, and
+        // it would cost a second crypto library in the binary. What is
+        // built is what the lockfile lists.
+        let lock = include_str!("../Cargo.lock");
+        let listed = |name: &str| lock.contains(&format!("\nname = \"{name}\"\n"));
+        assert!(listed("ring"));
+        assert!(!listed("aws-lc-rs") && !listed("aws-lc-sys"));
+        // And with the one named, there is a client to be had.
+        name_tls_provider();
+        let _ = client();
     }
 }
