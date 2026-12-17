@@ -11,7 +11,7 @@
 //! | Page Down, Page Up | A page further down what is on show, or up: most of what is in view, in any view that scrolls |
 //! | Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
 //! | `y` | Offer the ways to share the marked note, as the chain link under it does: the arrows up and down choose one, Enter takes it |
-//! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; any other link is opened in the browser |
+//! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; a website kept on Nostr is opened, as a click on its card does; any other link is opened in the browser |
 //! | →, ← | Show all of the marked note, if it is a long one, and cut it again: what the button under its text does |
 //! | `h`, Backspace | Back: what the arrow at the top left of the view does |
 //! | Backspace | Out of the composer too, where `h` is a letter: with something written, it asks first whether to keep it as a draft (see [`crate::handlers::compose`]) |
@@ -97,7 +97,9 @@ use nostr_sdk::prelude::{EventId, PublicKey};
 
 use crate::handlers::navigation::{scroll_list_by_a_page, scroll_list_to};
 use crate::messages::Message;
+use crate::nostr::content::Segment;
 use crate::nostr::engagement::Mark;
+use crate::nostr::markdown::Block;
 use crate::nostr::models::Note;
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
@@ -245,14 +247,49 @@ enum Pressed {
     Hear(String),
     /// Open this address in the browser.
     Open(String),
+    /// Look for a host that has the website kept on Nostr that hosts
+    /// know by this (NIP-5A), and open it there in the browser.
+    Site(String),
+}
+
+/// The website kept on Nostr that Space opens, of `note`, as hosts know
+/// it: the one the note is, which its row shows as a card and nothing
+/// else; or the one it names before it links to anything, whose card
+/// comes first in its row. `None` if a link or a video comes first, or
+/// if no host can be asked for the site, whose card takes no click
+/// either.
+fn site_pressed(note: &Note) -> Option<String> {
+    if let Some(site) = &note.site {
+        return site.host_label();
+    }
+    for segment in &note.content.segments {
+        match segment {
+            Segment::Site(which) => return note.content.sites.get(*which)?.host_label(),
+            Segment::Link { .. } | Segment::Video(_) => return None,
+            // A table with a link in it: the link comes first.
+            Segment::Block(Block::Table(table)) => {
+                let links = |piece: &Segment| matches!(piece, Segment::Link { .. } | Segment::Video(_));
+                if table.rows.iter().flatten().flatten().any(links) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// What Space does to `note`. It is for the first thing the note links
 /// to that is not a picture, which is shown where it is and has no use
 /// for a key. A video is played, and so is sound, and a page that
-/// `is_video` says turned out to be a video; anything else is opened in the browser, as a
-/// click on the link does. Nothing, of a note that links to nothing.
+/// `is_video` says turned out to be a video; a website kept on Nostr is
+/// looked for and opened, as a click on its card does (see
+/// [`site_pressed`]); anything else is opened in the browser, as a click
+/// on the link does. Nothing, of a note that links to nothing.
 fn pressed(note: &Note, is_video: impl Fn(&str) -> bool) -> Option<Pressed> {
+    if let Some(label) = site_pressed(note) {
+        return Some(Pressed::Site(label));
+    }
     let first = note.content.first_link.as_ref()?;
     let played = note.content.videos.iter().find(|video| video.url == *first);
     Some(match played {
@@ -621,7 +658,9 @@ impl AppModel {
     /// Space was pressed: it is for the first thing the note the keyboard
     /// is at links to, pictures apart (see [`pressed`]). A video, or
     /// sound, is played, or held if it plays, as a press of its play button does;
-    /// any other link is opened in the browser, as a click on it does.
+    /// a website kept on Nostr is looked for and opened, as a click on
+    /// its card does; any other link is opened in the browser, as a
+    /// click on it does.
     pub fn handle_play_marked(&mut self) -> Task<cosmic::Action<Message>> {
         let note = self.row_at_the_keys().and_then(|row| row.note).and_then(|note| self.note_at_hand(note));
         let pressed = note.as_ref().and_then(|note| {
@@ -637,6 +676,7 @@ impl AppModel {
                 self.handle_open_url(&url);
                 Task::none()
             }
+            Some(Pressed::Site(label)) => self.handle_open_site(label),
             None => Task::none(),
         }
     }
@@ -1010,6 +1050,44 @@ mod tests {
         // Nothing linked to but pictures, or nothing at all: nothing done.
         assert_eq!(pressed(&note(&format!("only words, and {picture}")), |_| true), None);
         assert_eq!(pressed(&note("only words"), |_| true), None);
+    }
+
+    #[test]
+    fn space_opens_a_website_kept_on_nostr_as_a_click_on_its_card_does() {
+        use crate::nostr::site::{NAMED_SITE_KIND, Site, Which, host_label};
+        use nostr_sdk::prelude::{Coordinate, Nip19Coordinate, ToBech32};
+        let author = Keys::generate().public_key();
+        let page = "https://example.com/watch/this";
+        let open = Some(Pressed::Open(page.to_string()));
+        let naming = |name: &str| {
+            let address = Coordinate::new(NAMED_SITE_KIND, author).identifier(name);
+            format!("nostr:{}", Nip19Coordinate::new(address, Vec::new()).to_bech32().unwrap())
+        };
+        let named = naming("decks");
+        let known_as = host_label(&author, &Which::Named("decks".into()));
+        let site = |label: &Option<String>| label.clone().map(Pressed::Site);
+        assert!(known_as.is_some());
+
+        // The note that is the site: its row is the card, and the key
+        // is for that.
+        let is_one =
+            |which: Which| Note { site: Some(Site { author, which, title: None, description: None, files: 52 }), ..note("") };
+        assert_eq!(pressed(&is_one(Which::Named("decks".into())), |_| false), site(&known_as));
+        assert_eq!(pressed(&is_one(Which::Root), |_| false), site(&host_label(&author, &Which::Root)));
+
+        // A note that names one: its card is the first thing there, and
+        // what comes after it waits.
+        assert_eq!(pressed(&note(&format!("my decks {named}")), |_| false), site(&known_as));
+        assert_eq!(pressed(&note(&format!("my decks {named} and {page}")), |_| false), site(&known_as));
+        // A link before it comes first, as it always did: in a table too.
+        assert_eq!(pressed(&note(&format!("read {page} then {named}")), |_| false), open);
+        assert_eq!(pressed(&note(&format!("| a |\n|---|\n| {page} |\n\n{named}")), |_| false), open);
+
+        // One no host can be asked for takes no click, and no key: the
+        // key is for what the note links to besides.
+        let unasked = naming("Not A Host's Name");
+        assert_eq!(pressed(&note(&format!("{unasked} or {page}")), |_| false), open);
+        assert_eq!(pressed(&note(&unasked), |_| false), None);
     }
 
     #[test]

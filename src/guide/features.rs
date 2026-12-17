@@ -138,7 +138,7 @@
 //! | Page Down, Page Up | A page down what is on show, and up: most of what is in view, in any view that scrolls, the settings and the like too |
 //! | Enter | Open the marked note: its thread; a folded answer in a thread, in full |
 //! | `y` | Offer the ways to share the marked note: the arrows up and down choose one, Enter takes it, Esc puts them away |
-//! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser |
+//! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser, a website kept on Nostr as a click on its card opens it |
 //! | → and ← | Show all of the marked note, if it is a long one, and cut it again |
 //! | Shift+→ and Shift+← | Above the feed or a profile's notes: the choice beside the one made, of **Notes**, **+ Replies** and **Articles**, as a click on it. They go round: after the last is the first |
 //! | `h` or Backspace | Back, as the arrow at the top left does: out of a thread, a profile, the settings |
@@ -949,7 +949,9 @@
 //! it is as tall either way. A snapshot a note quotes is a quoted note
 //! like any other, with the card for what it says.
 //!
-//! Pressing the card opens the site in your browser. A site is read on
+//! Pressing the card opens the site in your browser, and so does Space
+//! on the marked note, if the card comes before anything else the note
+//! links to. A site is read on
 //! a host on the web that serves such sites, which knows each by a name
 //! made of whose it is and what it is called, as NIP-5A lays down. No
 //! event says which host has a site, and nothing on Nostr lists them, so
