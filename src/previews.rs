@@ -21,6 +21,12 @@
 //! card shows all of it when it is asked to. If X does not answer that
 //! way, the post is a page like any other.
 //!
+//! An item on Stacker News is asked for whole as well, of the site's
+//! own interface (see [`crate::stacker_news`]): the answer is
+//! [`Linked::Item`], and its card says what was put into it and shows
+//! all of it when it is asked to. Its page is sent to nothing but a
+//! browser.
+//!
 //! A view asks the [`PreviewStore`] for the preview of an address, as it
 //! asks for pictures (see [`Requests`]): the app hears of it as a
 //! [`Message::LoadPreview`](crate::messages::Message::LoadPreview). A page
@@ -50,6 +56,7 @@ use tokio::sync::mpsc;
 
 use crate::http::{self, Unfetched};
 use crate::requests::Requests;
+use crate::stacker_news::{self, Item};
 use crate::x_post::{self, Post};
 use crate::youtube;
 
@@ -66,6 +73,11 @@ const MAX_ABOUT_BYTES: usize = 64 * 1024;
 /// for most, and several times that for one that quotes another and
 /// carries a card.
 const MAX_POST_BYTES: usize = 256 * 1024;
+
+/// How much of what Stacker News answers about an item is read: what it
+/// says and the first answers to it, which were some twenty thousand
+/// bytes of one with two hundred answers.
+const MAX_ITEM_BYTES: usize = 256 * 1024;
 
 /// How many pages may be on their way at once, and how many requests may
 /// wait between a view asking and the app answering.
@@ -86,6 +98,8 @@ pub enum Linked {
     Video,
     /// A post on X, as X says what it is.
     Post(Post),
+    /// An item on Stacker News, as Stacker News says what it is.
+    Item(Box<Item>),
     /// Nothing at all: it was not reached, and the system says that no
     /// host goes by the name it gives (see [`http::names_no_host`]).
     Nowhere,
@@ -301,6 +315,20 @@ pub async fn fetch(http: reqwest::Client, url: String) -> Result<Linked, Unfetch
             return Ok(Linked::Post(post));
         }
     }
+    if let Some(item) = stacker_news::item_at(&url) {
+        match http::post_json_or_why(&http, stacker_news::ASKED_AT, item.asked(), MAX_ITEM_BYTES).await {
+            Ok(answer) => {
+                if let Some(item) = stacker_news::read(&answer) {
+                    return Ok(Linked::Item(Box::new(item)));
+                }
+            }
+            // Nobody answered: its page would say no more, which is
+            // sent to nothing but a browser.
+            Err(why) if why.passing => return Err(why),
+            // What can't be had this way may yet be had as a page.
+            Err(_) => {}
+        }
+    }
     match http::get_page_head(&http, &url, MAX_HEAD_BYTES).await {
         Ok(http::Linked::Video) => Ok(Linked::Video),
         Ok(http::Linked::Page(head)) => parse(&String::from_utf8_lossy(&head.bytes), &head.url)
@@ -321,6 +349,8 @@ pub enum PreviewState<'a> {
     Video,
     /// A post on X.
     Post(&'a Post),
+    /// An item on Stacker News.
+    Item(&'a Item),
     /// Asked for, or about to be.
     Loading,
     /// The page could not be fetched or says nothing of itself. It is
@@ -358,6 +388,7 @@ impl PreviewStore {
             Some(Some(Linked::Page(preview))) => PreviewState::Ready(preview),
             Some(Some(Linked::Video)) => PreviewState::Video,
             Some(Some(Linked::Post(post))) => PreviewState::Post(post),
+            Some(Some(Linked::Item(item))) => PreviewState::Item(item),
             Some(Some(Linked::Nowhere) | None) => PreviewState::Nothing,
             None if self.unreached.contains(url) => PreviewState::Nothing,
             None => {

@@ -124,6 +124,15 @@ pub async fn get_or_why(http: &reqwest::Client, url: &str, max_bytes: usize) -> 
     read_or_why(response, max_bytes).await
 }
 
+/// What `url` answers when it is sent `asked`, which is JSON, if it
+/// answers with success and with no more than `max_bytes`: what is asked
+/// of an interface that is asked so, and not by its address alone.
+pub async fn post_json_or_why(http: &reqwest::Client, url: &str, asked: String, max_bytes: usize) -> Result<Vec<u8>, Unfetched> {
+    let sent = http.post(url).header(reqwest::header::CONTENT_TYPE, "application/json").body(asked);
+    let response = sent.send().await.map_err(|e| unfetched(&e))?;
+    read_or_why(response, max_bytes).await
+}
+
 /// The bytes of what is at `url` from `first` to `last`, both counted,
 /// as its host sends them when it is asked for that range (see
 /// [`crate::partial`]). A host that does not answer for ranges sends the

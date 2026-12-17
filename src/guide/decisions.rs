@@ -296,6 +296,7 @@
 //! | A drawing (SVG) | Drawn from its own text alone: no picture it names is fetched or opened, no file of this machine is read, it is given no font, and nothing in it is run. One with entities of its own, one that is compressed, and one too long or to be drawn too large are refused | [`crate::vector`] |
 //! | A linked page | Only its head, read with a tokenizer. Nothing is run | [`crate::previews`] |
 //! | A link to a post on X | Nothing of it reaches X but the post's number, once that is known to be figures. What X answers is read as JSON, and nothing of it is run; of the addresses in it only `https` ones are fetched | [`crate::x_post`] |
+//! | A link to an item on Stacker News | Nothing of it reaches Stacker News but the item's number, once that is known to be figures. What it answers is read as JSON, and what the item says as a note's text is: nothing of it is run, and of the addresses in it only `https` ones are fetched | [`crate::stacker_news`] |
 //! | A YouTube link | Nothing of it reaches yt-dlp's command line but the video's id, once that is known to be eleven letters, figures, `-` or `_`. What yt-dlp finds is played only if it is `https` | [`VideoId`](crate::youtube::VideoId) |
 //! | A video | Only `https`, and only when its reader plays it. GStreamer fetches and decodes it: the one thing not fetched by [`crate::http`], and not held to its limits | [`crate::video`] |
 //! | A link that is opened | Only web links are handed to the desktop | [`crate::links`] |

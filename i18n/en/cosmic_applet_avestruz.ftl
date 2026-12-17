@@ -487,6 +487,23 @@ video-fetch-whole = Fetch it whole
 video-failed = This video can't be played here. { $error }
 video-offer = Video
 post-answers = Replying to { $name }
+stacker-sats-unit = sats
+stacker-comments = { $count ->
+        [one] 1 comment
+       *[other] { $count } comments
+    }
+stacker-replies = { $count ->
+        [one] 1 reply
+       *[other] { $count } replies
+    }
+stacker-votes = { $count ->
+        [one] 1 vote
+       *[other] { $count } votes
+    }
+stacker-boost = boost { $sats }
+stacker-bounty = bounty { $sats }
+stacker-under = Re: { $title }
+stacker-comment = Comment
 sound-failed = This can't be played here. { $error }
 video-ytdlp-missing = Playing a YouTube video takes yt-dlp, which is not installed.
 video-ytdlp-slow = yt-dlp did not answer in time.

@@ -1381,7 +1381,34 @@
 //! links in what a post says are text, and polls, and the pages a post
 //! shows a card for, are not drawn.
 //!
-//! Where: [`crate::previews`], [`crate::x_post`], [`crate::views::components::link_preview`](mod@crate::views::components::link_preview).
+//! A link to an item on Stacker News (`stacker.news/items/` and its
+//! number) is asked for another way too. The page of one is sent to a
+//! browser alone: anything else is sent a puzzle to solve first, which
+//! is a program, so such a link had no card at all. The site's own
+//! interface says what the page shows, as JSON, to whoever asks it; so
+//! that is asked, and the card says what was put into the item, in
+//! sats, under a bolt, where the picture of a page would be, and beside
+//! that the territory it is in, what it is called, who posted it, how
+//! many answered and how long ago, and what it links to or how it
+//! starts. It is as tall as the card of any page, and says **Show
+//! more**. Pressed, it gives way to all of the item: who posted it,
+//! where and when; what it is called; what it links to, a press on
+//! which opens that page and not Stacker News; what it says, which is
+//! Markdown and shown as a note's text is, its pictures among it; what
+//! its poll offers, each with how many of a hundred chose it and a bar
+//! as far across; what was put into it, how many answered, what was
+//! paid to have it higher up and what is offered for an answer; the
+//! first three answers, each in a card of its own with who wrote it,
+//! what was put into it and how many answered it in turn; and under
+//! those, **Open in the browser** and **Show less**. What it shows is
+//! as it was when the row came into view. Stacker News documents none
+//! of this for others: if it stops answering, such a link has no card
+//! again. Of what an item says the first two thousand characters are
+//! kept, and of an answer the first four hundred; nothing can be put
+//! into an item from here, nor answered.
+//!
+//! Where: [`crate::previews`], [`crate::x_post`], [`crate::stacker_news`],
+//! [`crate::views::components::link_preview`](mod@crate::views::components::link_preview).
 //!
 //! # Videos
 //!
@@ -1511,9 +1538,13 @@
 //! note points, and are kept at the size they are shown at, in memory, within
 //! a budget, and not on disk. The pages notes link to are asked the same
 //! way, once each for as long as the applet runs, when the note comes into
-//! view: as with a picture, the page's server sees the request. A video is
-//! fetched by GStreamer, over `https` only, and not before it is played: its
-//! server sees that request, and no other. Of a YouTube video, YouTube is
+//! view: as with a picture, the page's server sees the request. So are a
+//! post on X, of X, and an item on Stacker News, of Stacker News, each by
+//! its number. A video is
+//! fetched by GStreamer, over `https` only, and not before it is played;
+//! one that brings no picture is read as far as its first when the note
+//! comes into view, and no further. Its
+//! server sees those requests, and no other. Of a YouTube video, YouTube is
 //! asked what it is called and for its picture when the note comes into view,
 //! as any linked page is; and when it is played, yt-dlp asks YouTube for it
 //! and GStreamer fetches the stream from there. Lightning

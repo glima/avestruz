@@ -845,7 +845,28 @@ fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &L
 /// under the other, in the order they were written: a picture, a video
 /// and the card of an app where each was linked.
 fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
-    let content = &note.content;
+    text_of(segments, &note.content, Some(note), context)
+}
+
+/// What `content` says that is no note's: what is written somewhere
+/// else, and shown as a note's text is (an item on Stacker News, see
+/// [`link_preview`](mod@crate::views::components::link_preview)). Its
+/// text, and where each was linked its pictures, its videos, and what
+/// it sets apart as code or a table. What only a note has under its
+/// text is left out: the card of an app, a note that is quoted, the
+/// preview of a page.
+pub(super) fn said_elsewhere<'a>(content: &'a Content, context: &RowContext<'a>) -> Element<'a, Message> {
+    text_of(&content.segments, content, None, context)
+}
+
+/// The `segments` of `content`, as [`note_text`] says, which is what
+/// `note` says if it is a note's.
+fn text_of<'a>(
+    segments: &'a [Segment],
+    content: &'a Content,
+    note: Option<&'a Note>,
+    context: &RowContext<'a>,
+) -> Element<'a, Message> {
     let faces = LazyCell::<Faces>::new(Faces::of_the_theme);
     if !segments.iter().any(Segment::stands_apart) {
         return lines(segments, context, &faces, false, Length::Fill);
@@ -856,11 +877,17 @@ fn note_text<'a>(segments: &'a [Segment], note: &'a Note, context: &RowContext<'
             [Segment::Block(apart)] => Some(block(apart, context, &faces)),
             [Segment::Picture(which)] => content.images.get(*which).map(|image| note_image(image, context)),
             [Segment::Video(which)] => content.videos.get(*which).map(|video| note_video(video, context)),
-            [Segment::App(which)] => content.apps.get(*which).map(|link| note_app(note, *which, link, context)),
-            [Segment::Quote(which)] => content.quotes.get(*which).map(|quote| note_quote(note, quote, context)),
-            [Segment::Article(which)] => content.articles.get(*which).map(|link| note_article(note, link, context)),
-            [Segment::Site(which)] => content.sites.get(*which).map(|link| site_card(link, note.site_named(link), context)),
-            [Segment::Preview(which)] => content.previews.get(*which).and_then(|page| note_preview(note, *which, page, context)),
+            [Segment::App(which)] => note.zip(content.apps.get(*which)).map(|(note, link)| note_app(note, *which, link, context)),
+            [Segment::Quote(which)] => note.zip(content.quotes.get(*which)).map(|(note, quote)| note_quote(note, quote, context)),
+            [Segment::Article(which)] => {
+                note.zip(content.articles.get(*which)).map(|(note, link)| note_article(note, link, context))
+            }
+            [Segment::Site(which)] => {
+                note.zip(content.sites.get(*which)).map(|(note, link)| site_card(link, note.site_named(link), context))
+            }
+            [Segment::Preview(which)] => {
+                note.zip(content.previews.get(*which)).and_then(|(note, page)| note_preview(note, *which, page, context))
+            }
             text => Some(lines(text, context, &faces, false, Length::Fill)),
         });
     }
@@ -2305,6 +2332,28 @@ mod tests {
         messages
     }
 
+    /// As [`clicked_in`], with room for a row several times as tall.
+    fn clicked_in_tall(note: &Note, context: &RowContext<'_>, point: Point) -> Vec<Message> {
+        let mut renderer = crate::views::components::testing::renderer();
+        let row = opening_thread(note_row(note, context), note.id, context);
+        let mut interface = UserInterface::build(row, Size::new(WIDTH, 600.0), Cache::new(), &mut renderer);
+        let mut messages = Vec::new();
+        for event in [
+            mouse::Event::CursorMoved { position: point },
+            mouse::Event::ButtonPressed(mouse::Button::Left),
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+        ] {
+            let _ = interface.update(
+                &[Event::Mouse(event)],
+                mouse::Cursor::Available(point),
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+        }
+        messages
+    }
+
     /// What comes of a click at each of a column of points `x` across, top
     /// to bottom, told in brief; the same thing twice running is told once.
     fn clicked_down(x: f32, click: impl Fn(Point) -> Vec<Message>) -> Vec<String> {
@@ -3065,6 +3114,98 @@ mod tests {
         assert!(pressed(40.0).contains(&"page".to_string()), "{:?}", pressed(40.0));
         assert!(pressed(WIDTH - 40.0).contains(&"post".to_string()), "{:?}", pressed(WIDTH - 40.0));
         assert!(!pressed(WIDTH / 2.0).contains(&"post".to_string()), "{:?}", pressed(WIDTH / 2.0));
+        // In another list it is the card again.
+        all.toggle_post(linking.id, 0);
+        assert_eq!(height(&found, &all), waiting);
+    }
+
+    #[test]
+    fn a_link_to_an_item_on_stacker_news_is_a_card_that_gives_way_to_all_of_the_item_when_it_is_pressed() {
+        let url = "https://stacker.news/items/1632567";
+        let linking = note(&format!("look at this\n{url}"));
+        let item = crate::stacker_news::read(
+            br#"{"data": {"item": {
+                "createdAt": "2021-11-15T19:00:00.000Z", "title": "A plan for something",
+                "url": "https://www.example.com/news/a-plan", "text": "What whoever posted it **adds** to it.",
+                "subNames": ["news"], "sats": 703, "boost": 1000, "bounty": 5000, "ncomments": 8,
+                "poll": {"options": [{"option": "For", "count": 3}, {"option": "Against", "count": 0}]},
+                "user": {"name": "somebody", "photoId": 1},
+                "comments": {"comments": [
+                    {"text": "the first of them", "sats": 199, "ncomments": 4, "user": {"name": "first"}},
+                    {"text": "and another", "sats": 0, "ncomments": 0, "user": {"name": "second"}}
+                ]}
+            }}}"#,
+        )
+        .expect("an item");
+        let mut found = no_previews();
+        assert!(found.begin(&url.to_string()));
+        found.finish(url.to_string(), Ok(Linked::Item(Box::new(item))));
+        let height = |previews: &PreviewStore, expanded: &Expanded| {
+            measured_height_among(&linking, &no_images(), previews, &Videos::default(), expanded, SIZE, WIDTH)
+        };
+
+        // The card is as tall as the one a page has: the row is as
+        // tall when Stacker News has answered as while it is asked. A
+        // click on it asks for all of the item, wherever on it: on what
+        // was put into it, at its left end, too.
+        let (nothing, mut all) = (Expanded::default(), Expanded::default());
+        let waiting = height(&no_previews(), &nothing);
+        assert_eq!(height(&found, &nothing), waiting);
+        assert_eq!(clicked_down_with(&linking, &found, &Videos::default(), WIDTH / 2.0), ["thread", "post", "thread", ""]);
+        let at_its_left = clicked_down_with(&linking, &found, &Videos::default(), 30.0);
+        assert!(at_its_left.contains(&"post".to_string()), "{at_its_left:?}");
+
+        // Asked for, all of the item is there: taller than the card by
+        // more than the lines it says. What it links to opens that,
+        // and not Stacker News; under it all are the way to the item
+        // in the browser, and the way back.
+        all.toggle_post(linking.id, 0);
+        let grown = height(&found, &all) - waiting;
+        assert!(grown > 8.0 * super::line_height(SIZE), "{grown}");
+        let led = |x: f32| -> Vec<String> {
+            let (profiles, images, engagement, seen_on) = (HashMap::new(), no_images(), HashMap::new(), HashMap::new());
+            let videos = Videos::default();
+            let context = RowContext {
+                profiles: &profiles,
+                images: &images,
+                previews: &found,
+                videos: &videos,
+                engagement: &engagement,
+                seen_on: &seen_on,
+                now: 0,
+                accent: Color::WHITE,
+                can_publish: true,
+                repost_menu: None,
+                share_menu: None,
+                who: None,
+                via: None,
+                seen: None,
+                reacting: Reacting::NONE,
+                expanded: &all,
+                marked: None,
+                share_copied: None,
+                site_opening: None,
+                picture_copied: None,
+                bookmarking: Bookmarking::Unavailable,
+                menu_open: false,
+                sizes: RowSizes::new(SIZE),
+            };
+            let pages = (0..600).step_by(4).flat_map(|y| clicked_in_tall(&linking, &context, Point::new(x, y as f32)));
+            let mut led: Vec<String> = pages
+                .filter_map(|message| match message {
+                    Message::OpenUrl(url) => Some(url),
+                    Message::TogglePostCard(..) => Some("fold".to_string()),
+                    _ => None,
+                })
+                .collect();
+            led.dedup();
+            led
+        };
+        // (Down the row: the link in the note's own text, what the
+        // item links to, and the way to the item at the foot.)
+        assert_eq!(led(40.0), [url, "https://www.example.com/news/a-plan", url]);
+        assert_eq!(led(WIDTH - 40.0), ["fold"]);
+        assert!(led(WIDTH / 2.0).is_empty(), "{:?}", led(WIDTH / 2.0));
         // In another list it is the card again.
         all.toggle_post(linking.id, 0);
         assert_eq!(height(&found, &all), waiting);

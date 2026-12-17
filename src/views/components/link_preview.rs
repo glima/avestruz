@@ -21,6 +21,15 @@
 //! what it says, its pictures, its video, and the post it quotes. That
 //! card is as tall as the post is, which is why it is there only once it
 //! is asked for: a row grows at its reader's asking, and not otherwise.
+//!
+//! A link to an item on Stacker News is one as well (see
+//! [`crate::stacker_news`]): its card says what was put into it, in
+//! sats, where the picture of a page would be, and beside that where it
+//! is, what it is called, who posted it, how many answered and how long
+//! ago, and what it links to or how it starts. Pressed, it gives way to
+//! all of the item: what it links to, which opens that and not Stacker
+//! News, what it says, what its poll offers and how many chose each,
+//! and the first of what was answered to it.
 
 use std::borrow::Cow;
 
@@ -32,13 +41,17 @@ use cosmic::widget::{self, container, icon, text};
 use nostr_sdk::prelude::EventId;
 
 use crate::fl;
-use crate::helpers::relative_time;
+use crate::helpers::{compact_count, relative_time};
 use crate::images::{ImageShape, ImageState, LARGEST_ICON, THUMBNAIL_ASPECT};
 use crate::messages::Message;
+use crate::nostr::content::link_label;
 use crate::previews::PreviewState;
-use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image};
+use crate::stacker_news::{Item, Reply};
+use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image, said_elsewhere};
 use crate::views::components::video_box::video_box;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture, card_style, fold_icon, spinner, waiting};
+use crate::views::components::{
+    CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture, card_style, fold_icon, spinner, waiting, zap_icon,
+};
 use crate::x_post::Post;
 
 /// The room between the card's edge and what it says, and between the
@@ -68,6 +81,33 @@ const MORE_GAP: u16 = 4;
 /// The site a post on X is on, as its card says it.
 const POST_SITE: &str = "x.com";
 
+/// The site an item on Stacker News is on, as its card says it.
+const ITEM_SITE: &str = "stacker.news";
+
+/// How large the bolt is over what was put into an item on Stacker
+/// News, at the left end of its card, and how faint the accent colour
+/// is behind them.
+const ITEM_BOLT_SIZE: u16 = 20;
+const ITEM_BADGE_ALPHA: f32 = 0.12;
+
+/// How large the bolt is before what was put into an item or an answer
+/// to it, in the line that says so, and the gap after it.
+const ITEM_SATS_BOLT_SIZE: u16 = 12;
+const ITEM_SATS_GAP: u16 = 2;
+
+/// How wide the room is for how many of a hundred chose something a
+/// poll offers, in points for each point of the text's size, and the
+/// gap between that and what was offered.
+const POLL_SHARE_TIMES: f32 = 3.0;
+const POLL_GAP: u16 = 8;
+
+/// How faint the accent colour is in the bar that lies across what a
+/// poll offers, as far across as it was chosen, how round its ends are,
+/// and the room between it and what it lies across.
+const POLL_BAR_ALPHA: f32 = 0.18;
+const POLL_BAR_RADIUS: f32 = 4.0;
+const POLL_BAR_PADDING: u16 = 3;
+
 /// How tall the preview of a link is in a row set in `sizes`, whatever the
 /// page says: the site, the title and the lines of description, and the
 /// room around them.
@@ -89,7 +129,11 @@ pub(super) struct Page<'a> {
     /// The small line over its title: where it is, what it is.
     pub over: Cow<'a, str>,
     pub title: Cow<'a, str>,
-    pub description: Option<&'a str>,
+    pub description: Option<Cow<'a, str>>,
+    /// What stands at the card's left end, where its picture would: in
+    /// a square as tall as the card is inside its border. Instead of a
+    /// picture, and of an icon.
+    pub leading: Option<Element<'a, Message>>,
     /// The picture it is shown with, if it has one.
     pub image: Option<&'a str>,
     /// The icon of its site, which stands where the picture would if
@@ -160,7 +204,9 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
         };
         Some(container(shown).center_x(Length::Fixed(inside)).center_y(Length::Fixed(inside)).into())
     };
-    let picture = picture.or_else(icon);
+    let leading =
+        page.leading.map(|leading| container(leading).center_x(Length::Fixed(inside)).center_y(Length::Fixed(inside)).into());
+    let picture = leading.or(picture).or_else(icon);
 
     let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
@@ -298,6 +344,229 @@ fn post_card<'a>(post: &'a Post, url: &'a str, fold: Message, context: &RowConte
         .into()
 }
 
+/// A bolt and, after it, how many sats were put into something on
+/// Stacker News, in words: in text of `size`, the bolt in `accent`.
+fn sats_line<'a>(sats: u64, size: u16, accent: Color) -> Element<'a, Message> {
+    let bolt = icon::icon(zap_icon())
+        .size(ITEM_SATS_BOLT_SIZE)
+        .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(accent) }));
+    let said = text(fl!("who-sats", sats = compact_count(sats))).size(size).wrapping(Wrapping::None);
+    widget::Row::new().push(bolt).push(said).spacing(ITEM_SATS_GAP).align_y(Alignment::Center).into()
+}
+
+/// The territories `item` is in, each after its `~`, in one line.
+fn territories(item: &Item) -> String {
+    item.territories.iter().map(|territory| format!("~{territory}")).collect::<Vec<_>>().join(" ")
+}
+
+/// What an item on Stacker News is called, on its card: its title, or
+/// of an answer, what it is an answer under.
+fn item_title(item: &Item) -> Cow<'_, str> {
+    match (&item.title, &item.under) {
+        (Some(title), _) => title.as_str().into(),
+        (None, Some(under)) => fl!("stacker-under", title = under.as_str()).into(),
+        (None, None) => fl!("stacker-comment").into(),
+    }
+}
+
+/// The card of the item on Stacker News `item` before it is asked for
+/// all of it: as tall as the card of any page. What was put into it
+/// stands where the picture of a page would; beside that are where it
+/// is, what it is called, who posted it, how many answered and how
+/// long ago, and what it links to or how it starts.
+fn item_gist<'a>(item: &'a Item, context: &RowContext<'a>) -> Element<'a, Message> {
+    let RowContext { accent, now, sizes, .. } = *context;
+    let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
+
+    // What was put into it, large, under a bolt: all of the square,
+    // faintly in the accent colour, round where the card is.
+    let bolt = icon::icon(zap_icon())
+        .size(ITEM_BOLT_SIZE)
+        .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(accent) }));
+    let sats = text(compact_count(item.sats)).size(sizes.preview_title()).font(cosmic::font::bold()).wrapping(Wrapping::None);
+    let unit = text(fl!("stacker-sats-unit")).size(sizes.preview_site()).class(dim).wrapping(Wrapping::None);
+    let stacked = widget::Column::new().push(bolt).push(sats).push(unit).align_x(Alignment::Center);
+    let badge = container(stacked).center(Length::Fill).class(cosmic::theme::Container::custom(move |_theme| container::Style {
+        background: Some(cosmic::iced::Background::Color(Color { a: ITEM_BADGE_ALPHA, ..accent })),
+        border: cosmic::iced::Border { radius: PICTURE_CORNERS.into(), ..cosmic::iced::Border::default() },
+        ..container::Style::default()
+    }));
+
+    let over = match territories(item) {
+        within if within.is_empty() => ITEM_SITE.to_string(),
+        within => format!("{within} \u{b7} {ITEM_SITE}"),
+    };
+    // Who, how many answers and how long ago, in one line; and under
+    // it what it links to, or else how it starts.
+    let mut about = vec![format!("@{}", item.by), fl!("stacker-comments", count = item.comments)];
+    about.extend(item.created_at.map(|at| relative_time(now, at)));
+    let links = item.link.as_deref().and_then(|link| reqwest::Url::parse(link).ok()).map(|link| link_label(&link));
+    let starts = links.as_deref().or(Some(item.gist.as_str()).filter(|gist| !gist.is_empty()));
+    let description = about.join(" \u{b7} ") + &starts.map(|starts| format!("\n{starts}")).unwrap_or_default();
+    page_card(
+        Page {
+            over: over.into(),
+            title: item_title(item),
+            description: Some(description.into()),
+            leading: Some(badge.into()),
+            image: None,
+            icon: None,
+            more: true,
+        },
+        context,
+    )
+}
+
+/// Whoever wrote something on Stacker News, in a line: their picture,
+/// round, the name they go by, `beside` it, and at the end of the line
+/// how long ago `created_at` was.
+fn item_by<'a>(
+    by: &'a str,
+    face: Option<&'a str>,
+    beside: Option<Element<'a, Message>>,
+    created_at: Option<u64>,
+    context: &RowContext<'a>,
+) -> Element<'a, Message> {
+    let RowContext { images, now, sizes, .. } = *context;
+    // Their picture; and the room for it, until it is here or if it
+    // can't be had.
+    let face: Element<'a, Message> = match face.map(|face| images.get(face, ImageShape::Circle)) {
+        Some(ImageState::Ready(loaded)) => {
+            widget::image(loaded.handle.clone()).width(Length::Fixed(POST_FACE_SIZE)).height(Length::Fixed(POST_FACE_SIZE)).into()
+        }
+        _ => container(MediaPlaceholder::new(None, POST_FACE_SIZE).radius(POST_FACE_SIZE / 2.0))
+            .width(Length::Fixed(POST_FACE_SIZE))
+            .into(),
+    };
+    let name = text(format!("@{by}")).size(sizes.name()).font(cosmic::font::bold()).wrapping(Wrapping::None);
+    let who = widget::Row::new().push(name).push_maybe(beside).spacing(POST_FACE_GAP).align_y(Alignment::Center);
+    let when = created_at.map(|at| text(relative_time(now, at)).size(sizes.time()).wrapping(Wrapping::None));
+    widget::Row::new().push(face).push(cut_line(who)).push_maybe(when).spacing(POST_FACE_GAP).align_y(Alignment::Center).into()
+}
+
+/// An answer to an item on Stacker News, in a card of its own: who
+/// wrote it, what was put into it and how long ago, what it says, and
+/// how many answered it in turn.
+fn item_reply<'a>(reply: &'a Reply, context: &RowContext<'a>) -> Element<'a, Message> {
+    let RowContext { accent, sizes, .. } = *context;
+    let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
+    let sats = (reply.sats > 0).then(|| sats_line(reply.sats, sizes.time(), accent));
+    let says = (!reply.said.segments.is_empty()).then(|| said_elsewhere(&reply.said, context));
+    let answered = (reply.replies > 0)
+        .then(|| text(fl!("stacker-replies", count = reply.replies)).size(sizes.time()).class(dim).wrapping(Wrapping::None));
+    let said = widget::Column::new()
+        .push(item_by(&reply.by, reply.face.as_deref(), sats, reply.created_at, context))
+        .push_maybe(says)
+        .push_maybe(answered)
+        .spacing(NOTE_SPACING)
+        .width(Length::Fill);
+    container(said).padding(CARD_BORDER + PREVIEW_PADDING).width(Length::Fill).class(card_style()).into()
+}
+
+/// What the poll of an item on Stacker News offers, a line each: how
+/// many of a hundred who chose anything chose it, and what it is, with
+/// a bar across the line as far as that many of a hundred are of it.
+fn item_poll<'a>(item: &'a Item, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+    let RowContext { accent, sizes, .. } = *context;
+    if item.poll.is_empty() {
+        return None;
+    }
+    let all: u64 = item.poll.iter().map(|choice| choice.chosen).sum();
+    let share = Length::Fixed(f32::from(sizes.text()) * POLL_SHARE_TIMES);
+    let mut lines = widget::Column::new().spacing(PREVIEW_SPACING).width(Length::Fill);
+    for choice in &item.poll {
+        let of_a_hundred = (choice.chosen * 100).checked_div(all).unwrap_or_default();
+        let chosen = text(format!("{of_a_hundred}%"))
+            .size(sizes.text())
+            .font(cosmic::font::bold())
+            .wrapping(Wrapping::None)
+            .width(share)
+            .align_x(Alignment::End);
+        let offered = text(choice.offered.as_str()).size(sizes.text()).wrapping(Wrapping::WordOrGlyph).width(Length::Fill);
+        let line = container(widget::Row::new().push(chosen).push(offered).spacing(POLL_GAP)).padding(POLL_BAR_PADDING);
+        // Over the line, and faint enough to be read through: the
+        // line is as tall as what it says, and the bar as tall as it.
+        let across = u16::try_from(of_a_hundred.min(100)).unwrap_or(100);
+        let bar = container(widget::Space::new()).width(Length::FillPortion(across.max(1))).height(Length::Fill).class(
+            cosmic::theme::Container::custom(move |_theme| container::Style {
+                background: Some(cosmic::iced::Background::Color(Color { a: POLL_BAR_ALPHA, ..accent })),
+                border: cosmic::iced::Border { radius: POLL_BAR_RADIUS.into(), ..cosmic::iced::Border::default() },
+                ..container::Style::default()
+            }),
+        );
+        let rest = (across < 100).then(|| widget::Space::new().width(Length::FillPortion(100 - across.max(1))));
+        let bar = (across > 0).then(|| widget::Row::new().push(bar).push_maybe(rest));
+        lines = lines.push(cosmic::iced::widget::stack(std::iter::once(line.into()).chain(bar.map(Into::into))));
+    }
+    let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
+    Some(lines.push(text(fl!("stacker-votes", count = all)).size(sizes.time()).class(dim).wrapping(Wrapping::None)).into())
+}
+
+/// All of the item on Stacker News at `url`: who posted it, where and
+/// when; what it is called; what it links to, which opens that; what
+/// it says; what its poll offers; what was put into it and how many
+/// answered; the first of those answers, each in a card of its own; and
+/// under those the way to it in the browser and the way back to the
+/// card it was, which is what `fold` asks for.
+fn item_card<'a>(item: &'a Item, url: &'a str, fold: Message, context: &RowContext<'a>) -> Element<'a, Message> {
+    let RowContext { accent, sizes, .. } = *context;
+    let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
+    let inset = CARD_BORDER + PREVIEW_PADDING;
+
+    let within = Some(territories(item)).filter(|within| !within.is_empty());
+    let within = within.map(|within| text(within).size(sizes.time()).class(dim).wrapping(Wrapping::None).into());
+    let title =
+        text(item_title(item)).size(sizes.text()).font(cosmic::font::bold()).wrapping(Wrapping::WordOrGlyph).width(Length::Fill);
+    // Where the item leads, of one that is a link: there, and not to
+    // Stacker News.
+    let leads = item.link.as_deref().map(|link| {
+        let label = reqwest::Url::parse(link).ok().map_or_else(|| link.to_string(), |link| link_label(&link));
+        let says = text(label).size(sizes.text()).class(cosmic::theme::Text::Color(accent)).wrapping(Wrapping::WordOrGlyph);
+        widget::mouse_area(says).on_press(Message::OpenUrl(link.to_string())).interaction(mouse::Interaction::Pointer)
+    });
+    let says = (!item.said.segments.is_empty()).then(|| said_elsewhere(&item.said, context));
+
+    // What was put into it, and what else there is to say of it in
+    // figures, in one line.
+    let mut counted = vec![fl!("stacker-comments", count = item.comments)];
+    counted.extend((item.boost > 0).then(|| fl!("stacker-boost", sats = compact_count(item.boost))));
+    counted.extend(item.bounty.map(|bounty| fl!("stacker-bounty", sats = compact_count(bounty))));
+    let counted = text(format!("\u{b7} {}", counted.join(" \u{b7} "))).size(sizes.time()).class(dim).wrapping(Wrapping::None);
+    let figures = widget::Row::new()
+        .push(sats_line(item.sats, sizes.time(), accent))
+        .push(cut_line(counted))
+        .spacing(MORE_GAP)
+        .align_y(Alignment::Center);
+
+    let way = |says: String, message: Message| -> Element<'a, Message> {
+        let says = text(says).size(sizes.time()).class(cosmic::theme::Text::Color(accent)).wrapping(Wrapping::None);
+        widget::mouse_area(says).on_press(message).interaction(mouse::Interaction::Pointer).into()
+    };
+    let foot = widget::Row::new()
+        .push(way(fl!("video-open"), Message::OpenUrl(url.to_string())))
+        .push(widget::Space::new().width(Length::Fill))
+        .push(way(fl!("note-show-less"), fold))
+        .align_y(Alignment::Center);
+
+    let mut column = widget::Column::new()
+        .push(item_by(&item.by, item.face.as_deref(), within, item.created_at, context))
+        .push(title)
+        .push_maybe(leads)
+        .push_maybe(says)
+        .push_maybe(item_poll(item, context))
+        .push(figures)
+        .spacing(NOTE_SPACING)
+        .width(Length::Fill);
+    for reply in &item.replies {
+        column = column.push(item_reply(reply, context));
+    }
+    container(column.push(foot)).padding(inset).width(Length::Fill).class(card_style()).into()
+}
+
 /// The preview of the page at `url`, the `which`th of those previewed
 /// under the note `note`: the card, once the page has said what it is;
 /// the room the card will take, until then; and nothing, if the page has
@@ -319,7 +588,8 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
                 Page {
                     over: format!("@{} \u{b7} {POST_SITE}", post.handle).into(),
                     title: post.name.as_str().into(),
-                    description: Some(post.gist.as_str()).filter(|gist| !gist.is_empty()),
+                    description: Some(post.gist.as_str()).filter(|gist| !gist.is_empty()).map(Cow::Borrowed),
+                    leading: None,
                     image: post.picture(),
                     icon: None,
                     more: true,
@@ -333,6 +603,19 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
                     .into(),
             );
         }
+        PreviewState::Item(item) if context.expanded.has_post(&note, which) => {
+            return Some(item_card(item, url, Message::TogglePostCard(note, which), context));
+        }
+        PreviewState::Item(item) => {
+            // As tall as the card of any page, until it is asked for
+            // all of the item.
+            return Some(
+                widget::mouse_area(item_gist(item, context))
+                    .on_press(Message::TogglePostCard(note, which))
+                    .interaction(mouse::Interaction::Pointer)
+                    .into(),
+            );
+        }
         PreviewState::Nothing => return None,
     };
 
@@ -340,7 +623,8 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
         Page {
             over: preview.site.as_str().into(),
             title: preview.title.as_str().into(),
-            description: preview.description.as_deref(),
+            description: preview.description.as_deref().map(Cow::Borrowed),
+            leading: None,
             image: preview.image.as_deref(),
             icon: preview.icon.as_deref(),
             more: false,

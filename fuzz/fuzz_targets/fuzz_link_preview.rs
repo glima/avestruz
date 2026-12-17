@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use cosmic_applet_avestruz::{previews, x_post};
+use cosmic_applet_avestruz::{previews, stacker_news, x_post};
 
 fuzz_target!(|data: &str| {
     // The head of a page a note links to: fetched from wherever the note
@@ -21,4 +21,12 @@ fuzz_target!(|data: &str| {
         let _ = post.about();
     }
     let _ = x_post::read(data.as_bytes());
+
+    // The same of an item on Stacker News: a link that may be to one,
+    // what is asked about it, and what Stacker News answers, in which
+    // what the item says is Markdown that is read as a note's text is.
+    if let Some(item) = stacker_news::item_at(data) {
+        let _ = item.asked();
+    }
+    let _ = stacker_news::read(data.as_bytes());
 });

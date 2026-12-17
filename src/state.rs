@@ -1271,8 +1271,9 @@ pub struct Expanded {
     /// The cards of apps that show all the app says: which app of which
     /// note each is of.
     apps: HashSet<(EventId, usize)>,
-    /// The cards of posts on X that show all of the post: which of the
-    /// pages previewed under which note each is of.
+    /// The cards of posts on X, and of items on Stacker News, that show
+    /// all of the post: which of the pages previewed under which note
+    /// each is of.
     posts: HashSet<(EventId, usize)>,
 }
 
@@ -1308,8 +1309,9 @@ impl Expanded {
         }
     }
 
-    /// Whether the post on X that is the `which`th page previewed under
-    /// the note `note` shows all of itself on its card.
+    /// Whether the post on X, or the item on Stacker News, that is the
+    /// `which`th page previewed under the note `note` shows all of
+    /// itself on its card.
     pub fn has_post(&self, note: &EventId, which: usize) -> bool {
         self.posts.contains(&(*note, which))
     }

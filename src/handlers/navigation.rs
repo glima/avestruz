@@ -792,7 +792,8 @@ impl AppModel {
         heights.measure_anew(note);
     }
 
-    /// Show all of the post on X that is the `which`th page previewed
+    /// Show all of the post on X, or of the item on Stacker News, that
+    /// is the `which`th page previewed
     /// under the note `note` on its card, in the list on show; or as
     /// much as a card first does, if it shows all. Nothing is scrolled,
     /// and the row is measured anew, as for an app's card (see

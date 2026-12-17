@@ -62,7 +62,8 @@ fn card<'a>(
         Page {
             over: over.into(),
             title,
-            description: site.and_then(|site| site.description.as_deref()),
+            description: site.and_then(|site| site.description.as_deref()).map(Into::into),
+            leading: None,
             image: None,
             icon: None,
             more: false,
