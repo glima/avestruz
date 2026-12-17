@@ -65,7 +65,8 @@ jobs:
             libxkbcommon-dev \
             libwayland-dev \
             libgstreamer1.0-dev \
-            libgstreamer-plugins-base1.0-dev
+            libgstreamer-plugins-base1.0-dev \
+            publicsuffix
 
       # cargo-fuzz builds with the sanitizer, which only nightly has.
       - name: Install the nightly toolchain

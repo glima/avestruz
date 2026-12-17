@@ -66,6 +66,7 @@ pub mod compose;
 pub mod contacts;
 pub mod content;
 pub mod coverage;
+pub mod domains;
 pub mod engagement;
 pub mod feed;
 pub mod kept_drafts;

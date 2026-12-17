@@ -92,6 +92,9 @@ class SpecMatchesTheOtherPackagesTests(unittest.TestCase):
         for package in self.rpm["recommends"]:
             self.assertRegex(self.spec, rf"Recommends:     {package}(%\{{\?_isa\}})?\n")
         self.assertIn("Requires:       cosmic-panel", self.spec)
+        # The list a site's name is told by is data, for any machine.
+        self.assertIn("publicsuffix-list", self.rpm["requires"])
+        self.assertIn("Requires:       publicsuffix-list\n", self.spec)
         # Nothing from outside Fedora is needed to install it.
         self.assertNotIn("libav", "".join(line for line in self.spec.splitlines() if not line.startswith("#")))
 

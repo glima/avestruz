@@ -1192,7 +1192,13 @@
 //!
 //! # Note content
 //!
-//! links open in the browser and show as host and path;
+//! links open in the browser and show as host and path; a site named
+//! without `https://` before it is a link to it all the same, where its
+//! name ends as a site's does, which the Public Suffix List the system
+//! has tells ([`crate::nostr::domains`] says what counts: `primal.net`
+//! and `damus.io` do, `main.rs` and `It.Now` don't). Such a name is a
+//! link and no more: no preview stands under it, and nothing is fetched
+//! for it;
 //! people mentioned show each as a pill in the line, their picture, small
 //! and round, and their name, on a faint ground with a line around it,
 //! which is in the accent colour under the pointer, and a click on it

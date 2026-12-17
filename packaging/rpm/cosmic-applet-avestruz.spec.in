@@ -33,6 +33,9 @@ BuildRequires:  pkgconfig(gstreamer-video-1.0)
 Requires:       gstreamer1-plugins-base%{?_isa}
 Requires:       gstreamer1-plugins-good%{?_isa}
 Requires:       hicolor-icon-theme
+# Read at run time, to tell a site named without https:// in a note from
+# two words with a full stop between them.
+Requires:       publicsuffix-list
 Requires:       cosmic-panel
 # As the GitHub release packages recommend. What most videos are encoded in
 # is decoded by gstreamer1-libav from RPM Fusion: do not require a non-Fedora

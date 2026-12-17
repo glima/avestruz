@@ -170,11 +170,13 @@ replies and quotes, with files attached through Blossom media servers; \
 reactions, reposts and zaps; pictures, link previews and videos shown and \
 played in the feed."""
 # What the binary links against, the Wayland client library it opens at run
-# time, and the GStreamer plugins a video is fetched over https with. The
+# time, the GStreamer plugins a video is fetched over https with, and the
+# Public Suffix List, which tells a site named without `https://` from two
+# words with a full stop between them (see `nostr::domains`). The
 # plugins most videos are decoded with, and yt-dlp for YouTube, are
 # recommended: without them the applet runs, and a video says why it can't
 # be played.
-depends = "libc6, libdbus-1-3, libxkbcommon0, libwayland-client0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good"
+depends = "libc6, libdbus-1-3, libxkbcommon0, libwayland-client0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, publicsuffix"
 recommends = "gstreamer1.0-plugins-bad, gstreamer1.0-libav, yt-dlp"
 assets = [
     ["target/release/cosmic-applet-avestruz", "usr/bin/", "755"],
@@ -211,6 +213,7 @@ libwayland-client = "*"
 gstreamer1 = "*"
 gstreamer1-plugins-base = "*"
 gstreamer1-plugins-good = "*"
+publicsuffix-list = "*"
 
 # As the .deb recommends. The libav plugins, which decode what most videos
 # are in, come from RPM Fusion (gstreamer1-libav) and can't be named here.

@@ -39,6 +39,7 @@ use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBec
 use crate::http;
 use crate::nostr::app::AppLink;
 use crate::nostr::article::ArticleLink;
+use crate::nostr::domains;
 use crate::nostr::markdown::{self, Block, Run, Style};
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::site::SiteLink;
@@ -1105,7 +1106,7 @@ impl<'a> Builder<'a> {
                 _ if self.full => {}
                 Token::Whitespace if was_gap && self.repeats(' ') => self.gap = true,
                 Token::LineBreak if was_gap && self.repeats('\n') => self.gap = true,
-                Token::Text(text) => self.words(text, style),
+                Token::Text(text) => self.plain(text, style),
                 Token::Whitespace => self.text(" ", style),
                 Token::LineBreak => self.text("\n", style),
                 Token::Hashtag(tag) => {
@@ -1115,6 +1116,49 @@ impl<'a> Builder<'a> {
                 // Links were seen to above.
                 Token::Url(_) => {}
             }
+        }
+    }
+
+    /// Add `text`, in which nothing was found that a note's text is
+    /// taken apart at, in `style`: with each site it names without the
+    /// `https://` before it as the link that is (see [`domains`]).
+    fn plain(&mut self, text: &str, style: Style) {
+        let mut rest = text;
+        while !self.full
+            && let Some((before, name, after)) = domains::first(rest)
+        {
+            match Url::parse(&format!("https://{name}")) {
+                Ok(url) => {
+                    if !before.is_empty() {
+                        self.words(before, style);
+                    }
+                    self.named_site(&url);
+                }
+                // Not an address after all: as it is written.
+                Err(_) => self.words(&rest[..before.len() + name.len()], style),
+            }
+            rest = after;
+        }
+        if !self.full && !rest.is_empty() {
+            self.words(rest, style);
+        }
+    }
+
+    /// A site the note names without `https://` before it, which `url`
+    /// is the address of: a link to it, standing in the text as its
+    /// address made short, as any link does. Nothing more is made of it:
+    /// a name dropped in a sentence is not a page set before whoever
+    /// reads, so no preview of it stands under the line, and no picture
+    /// or video is fetched for what its path ends in.
+    fn named_site(&mut self, url: &Url) {
+        if self.content.first_link.is_none() {
+            self.content.first_link = Some(url.to_string());
+        }
+        self.gap = false;
+        if !self.full {
+            let label = link_label(url);
+            let chars = label.chars().count();
+            self.whole(Segment::Link { url: url.to_string(), label }, chars);
         }
     }
 
@@ -1649,6 +1693,57 @@ mod tests {
                 Segment::Hashtag("bitcoin".into()),
             ]
         );
+    }
+
+    #[test]
+    fn a_site_named_without_its_scheme_is_a_link_to_it_and_no_more() {
+        // What tells one is the list the system has (see `domains`).
+        assert!(
+            crate::nostr::domains::list_is_there(),
+            "install the Public Suffix List: publicsuffix-list on Fedora, publicsuffix on Debian"
+        );
+        assert_eq!(
+            segments("subscribe to my onlytrains.com"),
+            [text("subscribe to my "), link("https://onlytrains.com/", "onlytrains.com")]
+        );
+        assert_eq!(
+            segments("**see** GitHub.com/rust-lang, damus.io. Or www.example.org?"),
+            [
+                styled("see", BOLD),
+                text(" "),
+                link("https://github.com/rust-lang", "github.com/rust-lang"),
+                text(", "),
+                link("https://damus.io/", "damus.io"),
+                text(". Or "),
+                link("https://www.example.org/", "example.org"),
+                text("?"),
+            ]
+        );
+        // What is no site's name is as it is written; and so is what is
+        // part of something else, or in code.
+        for said in ["main.rs and README.md, v1.2.3", "write to bob@example.com", "It.Now", "the archive.zip"] {
+            assert_eq!(segments(said), [text(said)], "{said}");
+        }
+        assert_eq!(segments("run `ping example.com` first"), [text("run "), styled("ping example.com", CODE), text(" first")]);
+        // With its scheme it is the link it always was, once.
+        assert_eq!(segments("https://example.com/a"), [link("https://example.com/a", "example.com/a")]);
+
+        // It is the first link there is to open, and nothing is fetched
+        // for it: no preview of the page, and no picture.
+        let content = parse("look at example.com/cat.png and example.com/page", 10_000);
+        assert_eq!(content.first_link.as_deref(), Some("https://example.com/cat.png"));
+        assert!(content.previews.is_empty() && content.images.is_empty() && content.videos.is_empty());
+        assert_eq!(
+            content.segments,
+            [
+                text("look at "),
+                link("https://example.com/cat.png", "example.com/cat.png"),
+                text(" and "),
+                link("https://example.com/page", "example.com/page")
+            ]
+        );
+        // Cut with the text, whole or not at all.
+        assert_eq!(parse("see onlytrains.com now", 10).segments, [text("see\u{2026}")]);
     }
 
     #[test]
