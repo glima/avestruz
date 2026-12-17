@@ -267,7 +267,8 @@ fn post_said<'a>(post: &'a Post, context: &RowContext<'a>) -> widget::Column<'a,
     for picture in &post.pictures {
         column = column.push(note_image(picture, context));
     }
-    column.push_maybe(post.video.as_ref().map(|video| video_box(&video.url, POST_SITE, video.size, &video.posters, context)))
+    column
+        .push_maybe(post.video.as_ref().map(|video| video_box(&video.url, POST_SITE, video.size, &video.posters, false, context)))
 }
 
 /// All of the post on X at `url`: what it says and shows, the post it

@@ -272,6 +272,7 @@ impl cosmic::Application for AppModel {
             preview_requests: Arc::new(Mutex::new(preview_requests)),
             http: http::client(),
             avatars_kept: Arc::new(DiskCache::of_avatars()),
+            stills_kept: Arc::new(DiskCache::of_stills()),
             error_message: None,
             trust: Trust::default(),
             available_update: None,
@@ -288,11 +289,13 @@ impl cosmic::Application for AppModel {
         // What was kept on disk and not asked for in a long time goes,
         // once a run, and off the main thread.
         let swept = {
-            let disk = app.avatars_kept.clone();
+            let kept = [("avatars", app.avatars_kept.clone()), ("stills of videos", app.stills_kept.clone())];
             Task::future(async move {
-                let swept = tokio::task::spawn_blocking(move || disk.sweep(SystemTime::now())).await;
-                if let Ok((gone, bytes)) = swept {
-                    tracing::debug!("avatars kept on disk: {gone} taken out, {} KiB stay", bytes / 1024);
+                for (what, disk) in kept {
+                    let swept = tokio::task::spawn_blocking(move || disk.sweep(SystemTime::now())).await;
+                    if let Ok((gone, bytes)) = swept {
+                        tracing::debug!("{what} kept on disk: {gone} taken out, {} KiB stay", bytes / 1024);
+                    }
                 }
             })
             .discard()

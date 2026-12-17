@@ -78,6 +78,7 @@ pub mod logging;
 pub mod media;
 pub mod messages;
 pub mod nostr;
+pub mod partial;
 pub mod playing;
 pub mod previews;
 pub mod requests;

@@ -14,6 +14,8 @@
 
 use std::time::Duration;
 
+use crate::partial::Sent;
+
 /// How long anything gets to arrive.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -93,6 +95,45 @@ pub async fn get(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<
 pub async fn get_or_why(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<Vec<u8>, Unfetched> {
     let response = http.get(url).send().await.map_err(|e| unfetched(&e))?;
     read_or_why(response, max_bytes).await
+}
+
+/// The bytes of what is at `url` from `first` to `last`, both counted,
+/// as its host sends them when it is asked for that range (see
+/// [`crate::partial`]). A host that does not answer for ranges sends the
+/// file from its start: of that, `most` bytes are read at the most, and
+/// no more is waited for.
+pub async fn get_range(http: &reqwest::Client, url: &str, first: u64, last: u64, most: u64) -> Result<Sent, Unfetched> {
+    use reqwest::header::{CONTENT_RANGE, RANGE};
+    let asked = http.get(url).header(RANGE, format!("bytes={first}-{last}"));
+    let mut response = asked.send().await.map_err(|e| unfetched(&e))?.error_for_status().map_err(|e| unfetched(&e))?;
+    let ranged = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let total = if ranged {
+        // `bytes 0-65535/1234567`: from where, to where, of how many.
+        let said = response.headers().get(CONTENT_RANGE).and_then(|said| said.to_str().ok()).unwrap_or_default();
+        let (range, total) = said.trim().strip_prefix("bytes ").and_then(|said| said.split_once('/')).unwrap_or_default();
+        if range.split('-').next().and_then(|from| from.trim().parse::<u64>().ok()) != Some(first) {
+            return Err(Unfetched::for_good("its host sent another range than the one asked for"));
+        }
+        total.trim().parse::<u64>().ok()
+    } else {
+        response.content_length()
+    };
+    let wanted = if ranged { last.saturating_sub(first).saturating_add(1) } else { most };
+    let wanted = usize::try_from(wanted).unwrap_or(usize::MAX);
+    let mut bytes = Vec::new();
+    let mut ended = false;
+    while bytes.len() < wanted {
+        match response.chunk().await.map_err(|e| unfetched(&e))? {
+            Some(chunk) => bytes.extend_from_slice(chunk.get(..chunk.len().min(wanted - bytes.len())).unwrap_or_default()),
+            None => {
+                ended = true;
+                break;
+            }
+        }
+    }
+    // One that ended is as long as what came of it.
+    let total = if !ranged && ended { Some(bytes.len() as u64) } else { total };
+    Ok(Sent { bytes, total, ranged })
 }
 
 /// As [`get`], of an address that has to answer for itself: what came from

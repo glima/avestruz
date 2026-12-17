@@ -1377,9 +1377,24 @@
 //! a link to a video plays where it is, in the note's row,
 //! through GStreamer. A link is a video if its address ends like one
 //! (`mp4`, `webm`, `mov`, `mkv`, `m4v`, `ogv`, `avi`) or if the note says it
-//! is one (the media type in its NIP-92 `imeta` tag). Nothing of a video is
-//! fetched until it is pressed: until then there is a play button, over the
-//! picture the note gives for it if it gives one. Then it plays with its
+//! is one (the media type in its NIP-92 `imeta` tag). Until it is pressed
+//! there is a play button, over the picture the note gives for it if it
+//! gives one. If it gives none, a picture is taken of the video itself
+//! when its row comes into view: it is read as far as its first
+//! picture, with no sound made, and that stands for it; if that shows
+//! nothing, being all one shade as the black many start from is, the
+//! picture a second in does, or the one six seconds in
+//! ([`still`](crate::video::still)). Only what is read of the video is
+//! fetched, by range, a piece at a time ([`crate::partial`]): what says
+//! how it is laid out, wherever in the file that is, and its first few
+//! pictures, which is a few hundred kilobytes of most. There is a most
+//! to it, two megabytes ([`STILL_MAX_BYTES`](crate::video::STILL_MAX_BYTES)):
+//! a video that would take more has no picture, and its room stays
+//! dark. That is paid once: the picture is kept on disk, beside the
+//! avatars and for as long, and two are taken at a time. It is in
+//! the room the video has, so the row is as tall with it as without.
+//! Nothing is fetched of the page of a video, whose host gives its
+//! picture, nor of a video the note gives a picture for. Then it plays with its
 //! sound, and under it are play and pause, ten seconds back and thirty
 //! on, how far in it is and of how long, a slider to go elsewhere in it,
 //! its sound, and the link itself, to open in the browser. Back and on

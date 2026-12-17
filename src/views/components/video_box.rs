@@ -233,6 +233,17 @@ fn poster<'a>(posters: &[String], context: &RowContext<'a>) -> Option<Element<'a
     first.flatten()
 }
 
+/// A picture of the video at `url` itself, which brings none to stand
+/// for it: taken of it once (see [`crate::video::still`]) and here from
+/// then on, fitted into the room as a poster is. Nothing while it is on
+/// its way, or if it can't be had: the room is dark, as it was.
+fn still<'a>(url: &str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+    match context.images.get(url, ImageShape::Still) {
+        ImageState::Ready(loaded) => Some(Picture::new(loaded).set_in(SCREEN_CORNERS).into()),
+        ImageState::Loading | ImageState::Failed => None,
+    }
+}
+
 /// `shown`, on a dark ground that shows on whatever picture is under it,
 /// as the play button's does.
 fn on_dark<'a>(shown: impl Into<Element<'a, Message>>, radius: f32) -> Element<'a, Message> {
@@ -259,7 +270,10 @@ fn stalled<'a>(url: &str, context: &RowContext<'a>) -> Element<'a, Message> {
 }
 
 /// What a video shows where it plays: its latest picture, or before it has
-/// one a picture that stands for it; and over that the play button while
+/// one a picture that stands for it, which is the first of `posters`
+/// that can be had or, if it has none and `file` says its address is
+/// that of the video itself, one taken of it;
+/// and over that the play button while
 /// it is held, that it is on its way while it is, the offer to fetch all
 /// of it once that has been too long, or why it can't be played, which is
 /// said on its own.
@@ -267,12 +281,14 @@ fn screen<'a>(
     url: &str,
     playback: Option<&'a Playback>,
     posters: &'a [String],
+    file: bool,
     context: &RowContext<'a>,
 ) -> Element<'a, Message> {
     let failed = playback.is_some_and(|playback| playback.error.is_some());
     let picture = match playback.and_then(|playback| playback.frame.clone()) {
         _ if failed => None,
         Some(frame) => Some(fitted(frame)),
+        None if posters.is_empty() && file => still(url, context),
         None => poster(posters, context),
     };
     let said = |said: String| text(said).size(context.sizes.time()).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
@@ -466,17 +482,22 @@ fn bar<'a>(
 /// can be had standing for it until it does, and the bar it is played by, on which `label` stands for
 /// its address. A click anywhere on it that is not on something of the
 /// bar plays it, or holds it.
+///
+/// `file` says that `url` is the address of the video itself, and not
+/// of a page that shows one: with no poster, a picture is taken of such
+/// a one to stand for it (see [`still`]).
 pub fn video_box<'a>(
     url: &'a str,
     label: impl Into<Cow<'a, str>>,
     size: Option<(u32, u32)>,
     posters: &'a [String],
+    file: bool,
     context: &RowContext<'a>,
 ) -> Element<'a, Message> {
     // Being built is being on screen: asking for it here is what keeps it
     // playing.
     let playback = context.videos.shown(url);
-    let screen: Element<'a, Message> = Element::new(Screen { size, content: screen(url, playback, posters, context) });
+    let screen: Element<'a, Message> = Element::new(Screen { size, content: screen(url, playback, posters, file, context) });
     framed(
         pressed(url, false),
         widget::Column::new().push(screen).push(bar(url, label.into(), false, playback, context)),

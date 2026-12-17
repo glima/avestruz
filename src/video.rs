@@ -2,9 +2,12 @@
 
 //! Videos notes link to, played where the link was: in the note's row.
 //!
-//! Nothing of a video is fetched until its reader presses play: the server
-//! it is on sees that request, a video is large, and it has sound. Then
-//! GStreamer does the work. A `playbin` fetches the address and decodes
+//! A video is not played until its reader presses play: the server it
+//! is on sees that request, a video is large, and it has sound. Before
+//! that, one that brings no picture to stand for it is read as far as
+//! its first when it comes into view, and no more of it is fetched
+//! than that takes (see [`still`]).
+//! Then GStreamer does the work. A `playbin` fetches the address and decodes
 //! what it finds, the sound goes to the system's output, and the pictures
 //! come here, each scaled to what a row can show and the toolkit draws at
 //! once (see [`FRAME_MAX_PIXELS`]) and converted to RGBA, through an
@@ -106,6 +109,8 @@ use gstreamer_app as gst_app;
 use gstreamer_video as gst_video;
 use gstreamer_video::prelude::*;
 
+use crate::http::Unfetched;
+use crate::partial::{Partial, Sent};
 use crate::youtube;
 
 /// How often a video that plays is looked at for a new frame, and how
@@ -237,10 +242,10 @@ pub fn clock(seconds: f64) -> String {
 
 /// One picture of a video: RGBA, row after row, with nothing between the
 /// rows.
-struct Frame {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// The picture `sample` carries, copied out row by row: a row may be
@@ -348,7 +353,7 @@ fn frame_caps(size: Option<(u32, u32)>) -> gst::Caps {
 /// pixels there may be in all can't be said beforehand, as how many
 /// there may be on a side can.
 fn picture_sink(latest: Arc<Mutex<Option<Frame>>>) -> Result<gst::Element, String> {
-    let sink = gst_app::AppSink::builder().caps(&frame_caps(None)).max_buffers(1).drop(true).build();
+    let sink = frame_sink();
     sink.set_callbacks(
         gst_app::AppSinkCallbacks::builder()
             .new_sample(move |sink| {
@@ -360,7 +365,18 @@ fn picture_sink(latest: Arc<Mutex<Option<Frame>>>) -> Result<gst::Element, Strin
             })
             .build(),
     );
+    converted_into(&sink)
+}
 
+/// What takes a video's pictures as [`frame_caps`] asks for them, one
+/// at a time: the latest, the one before it dropped.
+fn frame_sink() -> gst_app::AppSink {
+    gst_app::AppSink::builder().caps(&frame_caps(None)).max_buffers(1).drop(true).build()
+}
+
+/// Where a video's pictures go to end in `sink`: converted and scaled as
+/// [`picture_sink`] says, which is this with what is done with them.
+fn converted_into(sink: &gst_app::AppSink) -> Result<gst::Element, String> {
     let said = |e: &dyn std::fmt::Display| format!("the video's pictures have nowhere to go: {e}");
     let make = |name: &str| gst::ElementFactory::make(name).build().map_err(|e| said(&e));
     let (convert, scale) = (make("videoconvert")?, make("videoscale")?);
@@ -409,6 +425,297 @@ struct Heard {
     filling: bool,
 }
 
+/// What fetches and decodes what is at `uri`, its pictures going to
+/// `pictures`: GStreamer's `playbin`, not yet told to do anything. For
+/// when GStreamer is [`ready`], as it is by the time there is anywhere
+/// for pictures to go.
+fn playbin_for(uri: &str, pictures: &gst::Element) -> Result<gst::Element, String> {
+    let playbin = gst::ElementFactory::make("playbin3")
+        .build()
+        .or_else(|_| gst::ElementFactory::make("playbin").build())
+        .map_err(|e| e.to_string())?;
+    playbin.set_property("uri", uri);
+    playbin.set_property("video-sink", pictures);
+    // Whatever fetches it says who is asking as everything else
+    // fetched here does.
+    playbin.connect("source-setup", false, |values| {
+        if let Some(source) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
+            && source.has_property("user-agent")
+        {
+            source.set_property("user-agent", concat!("avestruz/", env!("CARGO_PKG_VERSION")));
+        }
+        None
+    });
+    // What comes in several sizes, as a live video does, is taken in
+    // one that a row can show: whatever chooses among them is told
+    // the most to choose.
+    playbin.connect("element-setup", false, |values| {
+        if let Some(element) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
+            && element.find_property("max-bitrate").is_some_and(|most| most.value_type() == u32::static_type())
+        {
+            element.set_property("max-bitrate", STREAM_BITRATE_MAX);
+        }
+        None
+    });
+    Ok(playbin)
+}
+
+/// How far into a video the picture that stands for it is looked for,
+/// in seconds, if its first shows nothing: past the black that many
+/// start from; and further in, of one that shows nothing there either.
+/// Only as far as half of what a video is long. Each place is more of
+/// the video to fetch, and decoded up to: a video whose first picture
+/// shows something is stood for by that.
+const STILL_AT: [f64; 2] = [1.0, 6.0];
+
+/// How far apart the lightest and the darkest of a picture are at the
+/// least, of 255, for it to show something: closer than that it is all
+/// one shade, black most often, give or take what encoding it leaves.
+/// Light words on a dark ground are as far apart as can be.
+const STILL_BLANK: u32 = 32;
+
+/// How long a still may take to be had, all told: a video that is not
+/// laid out to be read from its start, on a host that is slow, is
+/// given up on.
+const STILL_WAIT: Duration = Duration::from_secs(20);
+
+/// How much of a video is fetched for a picture of it, at the most, in
+/// bytes: what says how it is laid out, and its first picture, are a
+/// few hundred kilobytes of most. One that takes more goes without.
+pub(crate) const STILL_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// How much there is to see in `frame`, of 255: how far apart the
+/// lightest and the darkest are, of one in so many of its pixels.
+fn detail(frame: &Frame) -> u32 {
+    const ONE_IN: usize = 7;
+    let light = |[red, green, blue, _]: &[u8; 4]| (u32::from(*red) + u32::from(*green) + u32::from(*blue)) / 3;
+    let sampled = frame.rgba.as_chunks::<4>().0.iter().step_by(ONE_IN).map(light);
+    let (darkest, lightest) = sampled.fold((u32::MAX, 0), |(darkest, lightest), light| (darkest.min(light), lightest.max(light)));
+    lightest.saturating_sub(darkest)
+}
+
+/// A video held at one of its pictures, to have that taken. Dropping it
+/// lets go of it.
+struct Held {
+    playbin: gst::Element,
+    sink: gst_app::AppSink,
+    /// When it is given up on.
+    until: Instant,
+}
+
+impl Held {
+    /// Wait until it has the picture it was last sent to, which it says:
+    /// that it can't have one, if it says that instead, or says nothing
+    /// in the time it has.
+    fn settle(&self) -> Result<(), Unfetched> {
+        let bus = self.playbin.bus().ok_or_else(|| Unfetched::for_good("it says nothing"))?;
+        let waited_for = [gst::MessageType::AsyncDone, gst::MessageType::Error, gst::MessageType::Eos];
+        loop {
+            let left = self.until.saturating_duration_since(Instant::now());
+            let said = bus.timed_pop_filtered(gst::ClockTime::from_mseconds(left.as_millis() as u64), &waited_for);
+            let Some(said) = said.filter(|_| !left.is_zero()) else {
+                return Err(Unfetched { reason: "it took too long".to_string(), passing: true });
+            };
+            match said.view() {
+                gst::MessageView::AsyncDone(_) => return Ok(()),
+                gst::MessageView::Eos(_) => return Err(Unfetched::for_good("there is no picture in it")),
+                gst::MessageView::Error(error) => {
+                    // Whoever has it could not be reached, or could not
+                    // just then: that may pass. That it is not there, or
+                    // is nothing that can be decoded, will not.
+                    let fetching = error.error().kind::<gst::ResourceError>();
+                    let refused = matches!(fetching, Some(gst::ResourceError::NotFound | gst::ResourceError::NotAuthorized));
+                    return Err(Unfetched { reason: error.error().to_string(), passing: fetching.is_some() && !refused });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The picture it is held at.
+    fn picture(&self) -> Option<Frame> {
+        frame_of(&self.sink.try_pull_preroll(gst::ClockTime::from_mseconds(500))?)
+    }
+
+    /// Go to `seconds` from its start, and there exactly: the picture
+    /// nearest before it that stands on its own may be the first of
+    /// all. The picture there, if it could.
+    fn picture_at(&self, seconds: f64) -> Option<Frame> {
+        let to = gst::ClockTime::from_mseconds((seconds * 1000.0) as u64);
+        self.playbin.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, to).ok()?;
+        self.settle().ok()?;
+        self.picture()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Where it is: whoever holds one is off the thread the window
+        // is drawn on already.
+        let _ = self.playbin.set_state(gst::State::Null);
+    }
+}
+
+/// What GStreamer reads a video through, a part at a time (see
+/// [`crate::partial`]): the file, where it is being read, and why a
+/// read of it failed, if one did.
+struct Reading<S> {
+    partial: Partial<S>,
+    at: u64,
+    failed: Option<Unfetched>,
+}
+
+/// Have `source`, which is what GStreamer reads from when it is given
+/// an address that says so (`appsrc://`), read from `reading`: wherever
+/// in the file it is asked to, and as much as it is asked for, so that
+/// nothing is fetched but what is read. A read that fails ends the file
+/// there, and is said.
+fn read_through<S>(source: &gst_app::AppSrc, reading: &Arc<Mutex<Reading<S>>>)
+where
+    S: FnMut(u64, u64) -> Result<Sent, Unfetched> + Send + 'static,
+{
+    let length = reading.lock().unwrap_or_else(PoisonError::into_inner).partial.length();
+    source.set_stream_type(gst_app::AppStreamType::RandomAccess);
+    source.set_format(gst::Format::Bytes);
+    source.set_size(i64::try_from(length).unwrap_or(-1));
+    let (sought, wanted) = (reading.clone(), reading.clone());
+    source.set_callbacks(
+        gst_app::AppSrcCallbacks::builder()
+            .seek_data(move |_, to| {
+                sought.lock().unwrap_or_else(PoisonError::into_inner).at = to;
+                true
+            })
+            .need_data(move |source, length| {
+                let mut reading = wanted.lock().unwrap_or_else(PoisonError::into_inner);
+                let at = reading.at;
+                match reading.partial.read(at, length as usize) {
+                    Ok(bytes) if bytes.is_empty() => {
+                        let _ = source.end_of_stream();
+                    }
+                    Ok(bytes) => {
+                        reading.at += bytes.len() as u64;
+                        let mut buffer = gst::Buffer::from_mut_slice(bytes);
+                        if let Some(buffer) = buffer.get_mut() {
+                            buffer.set_offset(at);
+                            buffer.set_offset_end(reading.at);
+                        }
+                        let _ = source.push_buffer(buffer);
+                    }
+                    Err(why) => {
+                        gst::element_error!(source, gst::ResourceError::Read, ["{}", why.reason]);
+                        reading.failed.get_or_insert(why);
+                        let _ = source.end_of_stream();
+                    }
+                }
+            })
+            .build(),
+    );
+}
+
+/// A picture of the video at `url`, to stand for it where it is not
+/// playing: its first, or one a little way in if that shows nothing (see
+/// [`STILL_AT`]), with no sound made. `url` has to be an `https`
+/// address, as it has to be to be played.
+///
+/// Only as much of the video is fetched, with `http`, as is read to
+/// have the picture, a piece at a time (see [`crate::partial`]), and no
+/// more than [`STILL_MAX_BYTES`] in all: one that takes more has none.
+///
+/// This waits for the video's host, and decodes: it is for a thread
+/// that may, of a runtime that `http` can be used in.
+pub fn still(http: &reqwest::Client, url: &str) -> Result<Frame, Unfetched> {
+    let https = reqwest::Url::parse(url).is_ok_and(|url| url.scheme() == "https");
+    if !https {
+        return Err(Unfetched::for_good("not an https address"));
+    }
+    let runtime = tokio::runtime::Handle::try_current().map_err(|e| Unfetched::for_good(e.to_string()))?;
+    let until = Instant::now() + STILL_WAIT;
+    let (http, url) = (http.clone(), url.to_string());
+    // Asked from whichever thread reads: this one, and then GStreamer's.
+    let source = move |first: u64, last: u64| {
+        let left = until.saturating_duration_since(Instant::now());
+        let asked = crate::http::get_range(&http, &url, first, last, STILL_MAX_BYTES);
+        runtime
+            .block_on(async { tokio::time::timeout(left, asked).await })
+            .unwrap_or_else(|_| Err(Unfetched { reason: "it took too long".to_string(), passing: true }))
+    };
+    still_through(Partial::open(source, STILL_MAX_BYTES)?, until).map(|(frame, _)| frame)
+}
+
+/// A picture of the video that is read through `partial`, to be had by
+/// `until`, and how much of the video was fetched for it: see [`still`].
+fn still_through<S>(partial: Partial<S>, until: Instant) -> Result<(Frame, u64), Unfetched>
+where
+    S: FnMut(u64, u64) -> Result<Sent, Unfetched> + Send + 'static,
+{
+    ready().map_err(Unfetched::for_good)?;
+    let reading = Arc::new(Mutex::new(Reading { partial, at: 0, failed: None }));
+    let sink = frame_sink();
+    let playbin = playbin_for("appsrc://", &converted_into(&sink).map_err(Unfetched::for_good)?).map_err(Unfetched::for_good)?;
+    let read_from = reading.clone();
+    playbin.connect("source-setup", false, move |values| {
+        let source = values.get(1).and_then(|value| value.get::<gst::Element>().ok());
+        if let Some(source) = source.and_then(|source| source.downcast::<gst_app::AppSrc>().ok()) {
+            read_through(&source, &read_from);
+        }
+        None
+    });
+    // Nothing is to be heard of it: its sound goes nowhere.
+    if let Ok(nowhere) = gst::ElementFactory::make("fakesink").build() {
+        playbin.set_property("audio-sink", &nowhere);
+    }
+    // Whatever decodes it does so on one thread: on several, a decoder
+    // hands over its first picture only when it has been given as many
+    // more as it has threads, and those would all be fetched for it.
+    // (Measured on what notes link to: a megabyte of a video where
+    // this takes half of one.)
+    playbin.connect("element-setup", false, |values| {
+        if let Some(element) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
+            && element.find_property("max-threads").is_some_and(|most| most.value_type() == i32::static_type())
+        {
+            element.set_property("max-threads", 1_i32);
+        }
+        None
+    });
+    let held = Held { playbin, sink, until };
+    let taken = picture_of(&held);
+    // Stopped before what it was read through is looked at: nothing
+    // reads from it any more.
+    drop(held);
+    let mut reading = reading.lock().unwrap_or_else(PoisonError::into_inner);
+    // Why a read failed says more than what GStreamer made of the file
+    // ending there.
+    match (taken, reading.failed.take()) {
+        (Ok(frame), _) => Ok((frame, reading.partial.fetched())),
+        (Err(_), Some(why)) | (Err(why), None) => Err(why),
+    }
+}
+
+/// The picture that stands for the video `held` is of, which is yet to
+/// be told to do anything: its first, or one further in (see
+/// [`STILL_AT`]).
+fn picture_of(held: &Held) -> Result<Frame, Unfetched> {
+    held.playbin.set_state(gst::State::Paused).map_err(|e| Unfetched::for_good(e.to_string()))?;
+    held.settle()?;
+    let mut best = held.picture();
+    // One that does not say how long it is has no end, or none yet: its
+    // first picture is the one there is.
+    let length = held.playbin.query_duration::<gst::ClockTime>().map(|all| all.mseconds() as f64 / 1000.0);
+    for at in STILL_AT {
+        let shows_something = best.as_ref().is_some_and(|best| detail(best) >= STILL_BLANK);
+        if shows_something || !length.is_some_and(|length| at * 2.0 <= length) {
+            break;
+        }
+        // The one with the most to see of those looked at, if none
+        // shows much.
+        let Some(found) = held.picture_at(at) else { break };
+        if best.as_ref().is_none_or(|best| detail(&found) > detail(best)) {
+            best = Some(found);
+        }
+    }
+    best.ok_or_else(|| Unfetched::for_good("it has no picture"))
+}
+
 /// One video, being played by GStreamer. Dropping it stops it.
 struct Player {
     playbin: gst::Element,
@@ -451,13 +758,8 @@ impl Player {
     /// video is read as it comes: it may be large, or have no end.
     fn made(uri: &str, whole: bool) -> Result<Self, String> {
         ready()?;
-        let playbin = gst::ElementFactory::make("playbin3")
-            .build()
-            .or_else(|_| gst::ElementFactory::make("playbin").build())
-            .map_err(|e| e.to_string())?;
         let latest: Arc<Mutex<Option<Frame>>> = Arc::default();
-        playbin.set_property("uri", uri);
-        playbin.set_property("video-sink", picture_sink(latest.clone())?);
+        let playbin = playbin_for(uri, &picture_sink(latest.clone())?)?;
         // Played faster or slower, its sound keeps its pitch, if there is
         // what does that; and changes it, as a record does, if not.
         if let Ok(tempo) = gst::ElementFactory::make("scaletempo").build() {
@@ -474,27 +776,6 @@ impl Player {
                 playbin.set_property_from_value("flags", &with);
             }
         }
-        // Whatever fetches it says who is asking as everything else
-        // fetched here does.
-        playbin.connect("source-setup", false, |values| {
-            if let Some(source) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
-                && source.has_property("user-agent")
-            {
-                source.set_property("user-agent", concat!("avestruz/", env!("CARGO_PKG_VERSION")));
-            }
-            None
-        });
-        // What comes in several sizes, as a live video does, is taken in
-        // one that a row can show: whatever chooses among them is told
-        // the most to choose.
-        playbin.connect("element-setup", false, |values| {
-            if let Some(element) = values.get(1).and_then(|value| value.get::<gst::Element>().ok())
-                && element.find_property("max-bitrate").is_some_and(|most| most.value_type() == u32::static_type())
-            {
-                element.set_property("max-bitrate", STREAM_BITRATE_MAX);
-            }
-            None
-        });
         Ok(Self { playbin, latest })
     }
 
@@ -2176,6 +2457,136 @@ mod tests {
         videos.skip(true);
         videos.skip(false);
         assert_eq!(at(&videos), Some(20.0));
+    }
+
+    /// A test video that starts black: `black` frames of that, and then
+    /// `shown` of a test picture, thirty to the second, as a file called
+    /// after `name`.
+    fn dark_start(name: &str, black: u32, shown: u32) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("avestruz-test-{}-{name}.avi", std::process::id()));
+        let frames = "video/x-raw,width=320,height=240,framerate=30/1";
+        let making = format!(
+            "concat name=both ! jpegenc ! avimux ! filesink location={} \
+             videotestsrc pattern=black num-buffers={black} ! {frames} ! both. \
+             videotestsrc num-buffers={shown} ! {frames} ! both.",
+            path.display()
+        );
+        let made = gst::parse::launch(&making).unwrap();
+        made.set_state(gst::State::Playing).unwrap();
+        let bus = made.bus().unwrap();
+        let done = bus.timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos, gst::MessageType::Error]);
+        made.set_state(gst::State::Null).unwrap();
+        assert!(matches!(done.unwrap().view(), gst::MessageView::Eos(_)));
+        path
+    }
+
+    use crate::http::Unfetched;
+    use crate::partial::{Partial, Sent};
+
+    /// The file at `path`, read as one on the web is: through a host
+    /// that answers for ranges, and no more than `most` bytes of it.
+    fn read_as_on_the_web(path: &std::path::Path, most: u64) -> Partial<impl FnMut(u64, u64) -> Result<Sent, Unfetched> + use<>> {
+        let file = std::fs::read(path).unwrap();
+        let source = move |first: u64, last: u64| {
+            let end = (last + 1).min(file.len() as u64);
+            Ok(Sent { bytes: file[first as usize..end as usize].to_vec(), total: Some(file.len() as u64), ranged: true })
+        };
+        Partial::open(source, most).unwrap()
+    }
+
+    /// The still of the video at `path`, and how much of the file was
+    /// fetched for it, of `most` at the most.
+    fn still_of(path: &std::path::Path, most: u64) -> Result<(Frame, u64), Unfetched> {
+        super::still_through(read_as_on_the_web(path, most), Instant::now() + Duration::from_secs(20))
+    }
+
+    #[test]
+    fn a_still_is_the_first_picture_of_a_video_or_one_further_in_if_that_is_dark() {
+        use super::{STILL_BLANK, STILL_MAX_BYTES, detail, still};
+        if !gstreamer_has(&TO_PLAY) || !gstreamer_has(&["concat", "fakesink", "appsrc"]) {
+            return;
+        }
+        // One that shows something from its start: that, as the video's
+        // pictures are handed over, and nothing of it played.
+        let plain = test_video("still", 4);
+        let (frame, _) = still_of(&plain, STILL_MAX_BYTES).expect("a picture of it");
+        assert_eq!((frame.width, frame.height), (320, 240));
+        assert_eq!(frame.rgba.len(), 320 * 240 * 4);
+        assert!(detail(&frame) >= STILL_BLANK, "{}", detail(&frame));
+
+        // One that starts black, for half a second: the picture a second
+        // in, where it does not.
+        let dark = dark_start("dark-start", 15, 120);
+        let (frame, _) = still_of(&dark, STILL_MAX_BYTES).expect("a picture of it");
+        assert!(detail(&frame) >= STILL_BLANK, "{}", detail(&frame));
+        // One that is black all through what is looked at: one of
+        // those, all the same, and not nothing.
+        let black = dark_start("all-dark", 400, 1);
+        let (frame, _) = still_of(&black, STILL_MAX_BYTES).expect("a picture of it");
+        assert!(detail(&frame) < STILL_BLANK, "{}", detail(&frame));
+        // One too short to look further into: its first.
+        let short = dark_start("short-dark", 15, 15);
+        assert!(detail(&still_of(&short, STILL_MAX_BYTES).expect("a picture of it").0) < STILL_BLANK);
+
+        // What is no video has none, and will have none.
+        let not_one = std::env::temp_dir().join(format!("avestruz-test-{}-not-a-video", std::process::id()));
+        std::fs::write(&not_one, b"<html>not found</html>").unwrap();
+        assert!(still_of(&not_one, STILL_MAX_BYTES).is_err_and(|why| !why.passing));
+        // Only what is fetched over https is looked at: no file of this
+        // machine, because a note names it.
+        crate::http::name_tls_provider();
+        let http = crate::http::client();
+        for refused in [format!("file://{}", plain.display()), "http://example.com/a.mp4".to_string(), "a.mp4".to_string()] {
+            assert!(still(&http, &refused).is_err_and(|why| !why.passing), "{refused}");
+        }
+        for made in [plain, dark, black, short, not_one] {
+            let _ = std::fs::remove_file(made);
+        }
+    }
+
+    #[test]
+    fn a_still_takes_the_start_of_a_video_and_what_says_how_it_is_laid_out_and_no_more() {
+        use super::STILL_MAX_BYTES;
+        use crate::partial::PIECE;
+        if !gstreamer_has(&TO_PLAY) || !gstreamer_has(&["fakesink", "appsrc"]) {
+            return;
+        }
+        // A long one, whose pictures are listed at its end, as this
+        // kind of file has it: its start and its end are fetched, and
+        // not what is between them.
+        let long = test_video("long-still", 120);
+        let length = std::fs::metadata(&long).unwrap().len();
+        assert!(length > 40 * PIECE, "a test video of {length} bytes is too short to tell by");
+        let (frame, fetched) = still_of(&long, STILL_MAX_BYTES).expect("a picture of it");
+        assert_eq!((frame.width, frame.height), (320, 240));
+        assert!(fetched <= 8 * PIECE && fetched < length / 5, "{fetched} of {length} fetched");
+
+        // With less to spend than that takes there is no picture, for
+        // good, and no more was asked for than there was to spend.
+        let spent = still_of(&long, PIECE).map(|(_, fetched)| fetched).unwrap_err();
+        assert!(!spent.passing && spent.reason.contains("more than"), "{}", spent.reason);
+        let _ = std::fs::remove_file(long);
+    }
+
+    #[test]
+    fn a_picture_shows_something_if_it_is_not_all_one_shade() {
+        use super::{STILL_BLANK, detail};
+        let all = |shade: u8| Frame { width: 64, height: 36, rgba: [shade, shade, shade, 255].repeat(64 * 36) };
+        // All one shade, whichever: nothing, and so is black as a video
+        // that keeps to the shades a television has leaves it, and
+        // what encoding makes of either.
+        for shade in [0, 16, 128, 255] {
+            assert_eq!(detail(&all(shade)), 0);
+        }
+        let mut noisy = all(16);
+        noisy.rgba.iter_mut().step_by(5).for_each(|part| *part = part.saturating_add(6));
+        assert!(detail(&noisy) < STILL_BLANK, "{}", detail(&noisy));
+        // A line of light words on a dark ground: something.
+        let mut words = all(8);
+        words.rgba[64 * 4 * 10..64 * 4 * 11].fill(230);
+        assert!(detail(&words) >= STILL_BLANK, "{}", detail(&words));
+        // Nothing to look at shows nothing.
+        assert_eq!(detail(&Frame { width: 0, height: 0, rgba: Vec::new() }), 0);
     }
 
     #[test]

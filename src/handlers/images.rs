@@ -147,7 +147,10 @@ impl AppModel {
         if !self.images.begin(&request) {
             return Task::none();
         }
-        let (http, disk) = (self.http.clone(), self.avatars_kept.clone());
+        // A still of a video is kept apart from the avatars: it is
+        // many times the size of one.
+        let kept = if request.shape == ImageShape::Still { &self.stills_kept } else { &self.avatars_kept };
+        let (http, disk) = (self.http.clone(), kept.clone());
         let scale = self.screen_scale();
         Task::perform(
             async move {

@@ -47,8 +47,10 @@
 //! here. Emoji that notes and people bring with them (NIP-30) are kept
 //! there the same way, with their frames if they move and those are not
 //! too many: they are small too, and the same few come round again and
-//! again. Nothing else is kept on disk: the pictures in notes are large
-//! and few are seen twice.
+//! again. A picture taken of a video to stand for it
+//! ([`ImageShape::Still`]) is kept too, in a folder of its own: it costs
+//! the start of a video to have. Nothing else is kept on disk: the
+//! pictures in notes are large and few are seen twice.
 //!
 //! A picture that moves (a GIF, an animated WebP or PNG) in a note is
 //! kept as its frames, each as long as it says it shows (see
@@ -71,9 +73,9 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     url["An address, and the shape wanted"] --> disk{"An avatar or an emoji, on disk and fresh?"}
+//!     url["An address, and the shape wanted"] --> disk{"An avatar, an emoji or a still, on disk and fresh?"}
 //!     disk -->|"yes"| keep
-//!     disk -->|"no"| fetch["Fetched: https only, so many bytes at the most"]
+//!     disk -->|"no"| fetch["Fetched: https only, so many bytes at the most (of a video, as far as one picture of it)"]
 //!     fetch --> decode["Decoded off the main thread, unless it would decode too large"]
 //!     decode --> shape{"The shape wanted"}
 //!     shape -->|"Original"| size
@@ -83,7 +85,7 @@
 //!     circle --> size
 //!     strip --> size
 //!     thumb --> size["Made the size it is shown at, in the screen's pixels"]
-//!     size -->|"an avatar or an emoji is written to disk"| keep["Kept, by address and shape"]
+//!     size -->|"an avatar, an emoji or a still is written to disk"| keep["Kept, by address and shape"]
 //!     keep --> budget{"Over the budget of decoded bytes?"}
 //!     budget -->|"yes"| drop["The ones least recently shown are dropped, until it is met"]
 //!     budget -->|"no"| done["Shown"]
@@ -199,6 +201,11 @@ pub enum ImageShape {
     /// All of it, small: the icon of a website, beside the preview of a
     /// link whose page has no picture to be shared with.
     Icon,
+    /// One picture of the video at the address, which is no picture's:
+    /// what stands for a video that brings none to stand for it, until
+    /// it plays (see [`crate::video::still`]). Kept as a picture in a
+    /// note is.
+    Still,
 }
 
 /// How many times as wide as it is tall a [`ImageShape::Strip`] is: what
@@ -236,7 +243,7 @@ impl ImageShape {
     /// no view has more room for one.
     fn widest(self) -> f32 {
         match self {
-            Self::Original => LIST_MAX_WIDTH,
+            Self::Original | Self::Still => LIST_MAX_WIDTH,
             Self::Circle => LARGEST_AVATAR,
             Self::Strip => POPUP_MAX_WIDTH,
             Self::Thumbnail => WIDEST_THUMBNAIL,
@@ -469,7 +476,7 @@ fn kept_size((width, height): (u32, u32), shape: ImageShape, scale: f32) -> (u32
         |across: u32| ((u64::from(height) * u64::from(across) + u64::from(width) / 2) / u64::from(width).max(1)).max(1) as u32;
     let widest = (shape.widest() * scale).round().max(1.0) as u32;
     let cut = match shape {
-        ImageShape::Original => {
+        ImageShape::Original | ImageShape::Still => {
             let across = ((width as f32).min(shape.widest()) * scale).round().max(1.0) as u32;
             return (across, in_proportion(across));
         }
@@ -549,7 +556,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     // One that moves, in a note, is its frames, and so is an emoji.
     // Whatever keeps them from being read leaves the picture to be read
     // as one that does not.
-    if matches!(shape, ImageShape::Original | ImageShape::Emoji)
+    if matches!(shape, ImageShape::Original | ImageShape::Still | ImageShape::Emoji)
         && let Some(moving) = animated(bytes, shape, scale, max_decoded_bytes, MAX_ANIMATION_BYTES)
     {
         return Ok(moving);
@@ -573,7 +580,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     // is softened over one pixel of the picture kept, not of the one that
     // came.
     let pixels = match shape {
-        ImageShape::Original | ImageShape::Emoji | ImageShape::Icon => pixels,
+        ImageShape::Original | ImageShape::Still | ImageShape::Emoji | ImageShape::Icon => pixels,
         ImageShape::Circle => middle(&pixels, (1, 1)),
         ImageShape::Strip => middle(&pixels, (STRIP_ASPECT, 1)),
         ImageShape::Thumbnail => middle(&pixels, THUMBNAIL_ASPECT),
@@ -583,7 +590,7 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     let (cut_width, cut_height) = pixels.dimensions();
     let times = f64::from(width) / f64::from(shrunk_width.max(1));
     let (width, height) = match shape {
-        ImageShape::Original | ImageShape::Emoji | ImageShape::Icon => (width, height),
+        ImageShape::Original | ImageShape::Still | ImageShape::Emoji | ImageShape::Icon => (width, height),
         _ if times > 1.0 => ((f64::from(cut_width) * times).round() as u32, (f64::from(cut_height) * times).round() as u32),
         _ => (cut_width, cut_height),
     };
@@ -607,7 +614,7 @@ fn drawn(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) ->
     let widest = shape.widest();
     // How many points one of its own measure is shown as.
     let points = match shape {
-        ImageShape::Original => (widest / width).min(1.0),
+        ImageShape::Original | ImageShape::Still => (widest / width).min(1.0),
         ImageShape::Emoji | ImageShape::Icon => widest / width.max(height),
         ImageShape::Circle => widest / width.min(height),
         ImageShape::Strip => (widest / width).max(widest / STRIP_ASPECT as f32 / height),
@@ -623,7 +630,7 @@ fn drawn(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) ->
     }
     let pixels = drawing.drawn(across as u32, down as u32).ok_or("it could not be drawn")?;
     let pixels = match shape {
-        ImageShape::Original | ImageShape::Emoji | ImageShape::Icon => pixels,
+        ImageShape::Original | ImageShape::Still | ImageShape::Emoji | ImageShape::Icon => pixels,
         ImageShape::Circle => circle(&middle(&pixels, (1, 1))),
         ImageShape::Strip => middle(&pixels, (STRIP_ASPECT, 1)),
         ImageShape::Thumbnail => middle(&pixels, THUMBNAIL_ASPECT),
@@ -631,7 +638,9 @@ fn drawn(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) ->
     let (kept_across, kept_down) = pixels.dimensions();
     // How large it is, in its shape: as a picture in a note, in points.
     let (width, height) = match shape {
-        ImageShape::Original => ((width * points).round().max(1.0) as u32, (height * points).round().max(1.0) as u32),
+        ImageShape::Original | ImageShape::Still => {
+            ((width * points).round().max(1.0) as u32, (height * points).round().max(1.0) as u32)
+        }
         _ => (kept_across, kept_down),
     };
     Ok(LoadedImage::still(Handle::from_rgba(kept_across, kept_down, pixels.into_raw()), width, height))
@@ -652,7 +661,7 @@ fn shrunk(picture: image::DynamicImage, shape: ImageShape, scale: f32) -> image:
     // What a picture is cut to is as wide or as tall as it is: one that
     // is cut has that much of both to be cut from.
     let had = match shape {
-        ImageShape::Original => width,
+        ImageShape::Original | ImageShape::Still => width,
         ImageShape::Circle | ImageShape::Strip | ImageShape::Thumbnail => width.min(height),
         // All of one is kept: its longer side is the one made to fit.
         ImageShape::Emoji | ImageShape::Icon => width.max(height),
@@ -845,12 +854,14 @@ const KEPT_LARGEST_SIDE: u32 = 1024;
 /// and how many pixels across it is made at the most, since the same
 /// picture made for another screen is another file; and, of an emoji,
 /// that it is one, since the same address as an avatar is another
-/// picture. Only avatars and emoji are.
+/// picture; and of a still, that it is one, since the address is a
+/// video's. Only avatars, emoji and stills are.
 fn kept_as(request: &ImageRequest, scale: f32) -> Option<String> {
     let side = (request.shape.widest() * scale).round().max(1.0) as u32;
     match request.shape {
         ImageShape::Circle => Some(format!("{side} {}", request.url)),
         ImageShape::Emoji => Some(format!("emoji {side} {}", request.url)),
+        ImageShape::Still => Some(format!("still {side} {}", request.url)),
         ImageShape::Original | ImageShape::Strip | ImageShape::Thumbnail | ImageShape::Icon => None,
     }
 }
@@ -979,9 +990,37 @@ fn settled(stale: Option<LoadedImage>, fetched: Result<LoadedImage, Unfetched>) 
     }
 }
 
+/// How many videos a still is taken of at once: each is a video
+/// fetched and decoded, as far as its first picture.
+const STILLS_AT_ONCE: usize = 2;
+
+/// One picture of the video at `url`, for a screen of `scale` pixels to
+/// the point: what stands for it until it plays (see
+/// [`crate::video::still`]). Of [`STILLS_AT_ONCE`] at a time: the rest
+/// wait their turn.
+async fn still_of_video(http: &reqwest::Client, url: &str, scale: f32) -> Result<LoadedImage, Unfetched> {
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(STILLS_AT_ONCE);
+    let _turn = TURNS.acquire().await.map_err(|e| Unfetched::for_good(e.to_string()))?;
+    let (http, url) = (http.clone(), url.to_string());
+    let taken = tokio::task::spawn_blocking(move || {
+        let frame = crate::video::still(&http, &url)?;
+        let pixels = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba)
+            .ok_or_else(|| Unfetched::for_good("a picture of it that is not all there"))?;
+        let (width, height) = pixels.dimensions();
+        let pixels = sized(pixels, ImageShape::Still, scale);
+        let (across, down) = pixels.dimensions();
+        Ok(LoadedImage::still(Handle::from_rgba(across, down, pixels.into_raw()), width.max(1), height.max(1)))
+    });
+    taken.await.map_err(|e| Unfetched::for_good(e.to_string()))?
+}
+
 /// Fetch and decode what is at `url` as a picture of the shape `shape`,
-/// for a screen of `scale` pixels to the point.
+/// for a screen of `scale` pixels to the point. A still is taken of the
+/// video that is there.
 async fn fetch_from_web(http: &reqwest::Client, url: &str, shape: ImageShape, scale: f32) -> Result<LoadedImage, Unfetched> {
+    if shape == ImageShape::Still {
+        return still_of_video(http, url, scale).await;
+    }
     let bytes = http::get_or_why(http, url, MAX_DOWNLOAD_BYTES).await?;
     let decoded = tokio::task::spawn_blocking(move || decode(&bytes, shape, MAX_DECODED_BYTES, scale)).await;
     decoded.map_err(|e| e.to_string()).and_then(|decoded| decoded).map_err(Unfetched::for_good)
@@ -1976,6 +2015,16 @@ mod tests {
             // There and fresh: shown, with nobody asked.
             aged(1);
             assert_eq!(fetch(avatar.clone(), 1.0).await.map(|shown| kept(&shown)).ok(), Some((64, 64)));
+            // A still of a video is kept likewise, as a still: shown
+            // with the video not looked at, and it is no avatar.
+            let still = unreached(ImageShape::Still);
+            assert!(fetch(still.clone(), 1.0).await.is_err());
+            let taken = LoadedImage::still(Handle::from_rgba(96, 54, vec![9; 96 * 54 * 4]), 96, 54);
+            let still_as = super::kept_as(&still, 1.0).unwrap();
+            assert_ne!(still_as, kept_as);
+            disk.write(&still_as, &kept_file(&taken).unwrap());
+            assert_eq!(fetch(still.clone(), 1.0).await.map(|shown| kept(&shown)).ok(), Some((96, 54)));
+            disk.forget(&still_as);
             // Made for another screen, or wanted in another shape, it is
             // not what is there.
             assert!(fetch(avatar.clone(), 2.0).await.is_err());

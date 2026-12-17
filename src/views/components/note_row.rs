@@ -885,7 +885,7 @@ fn note_article<'a>(note: &'a Note, link: &'a ArticleLink, context: &RowContext<
 fn note_preview<'a>(note: &'a Note, which: usize, page: &'a str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
     if context.videos.opened.contains(page) {
         let label = reqwest::Url::parse(page).map_or_else(|_| page.to_string(), |url| link_label(&url));
-        Some(video_box(page, label, None, &[], context))
+        Some(video_box(page, label, None, &[], true, context))
     } else {
         link_preview(note.id, which, page, context)
     }
@@ -903,7 +903,7 @@ fn note_video<'a>(video: &'a NoteVideo, context: &RowContext<'a>) -> Element<'a,
         Some(PreviewState::Ready(page)) => page.title.as_str(),
         _ => video.label.as_str(),
     };
-    video_box(&video.url, label, video.size, &video.posters, context)
+    video_box(&video.url, label, video.size, &video.posters, !video.page, context)
 }
 
 /// How tall the passage a highlight marks will be, near enough, with
@@ -2474,6 +2474,50 @@ mod tests {
         }
         assert_eq!(height(&neither, &with_icon(None)), waiting);
         assert_eq!(height(&neither, &with_icon(Some(picture))), waiting);
+    }
+
+    #[test]
+    fn a_video_that_brings_no_picture_is_asked_for_one_of_itself() {
+        let url = "https://cdn.example.com/a/video.mp4";
+        let with_video = note(&format!("watch this\n{url}"));
+        let still = ImageRequest { url: url.to_string(), shape: ImageShape::Still };
+        // What the row of `note` asks the pictures for, and how tall it
+        // is.
+        let shown = |note: &Note| {
+            let (images, mut asked) = ImageStore::new(1_000_000);
+            let height = measured_height_playing(note, &images, &no_previews(), &Videos::default(), SIZE, WIDTH);
+            let mut requests = Vec::new();
+            while let Ok(request) = asked.try_recv() {
+                requests.push(request);
+            }
+            (requests, height)
+        };
+        let (asked, height) = shown(&with_video);
+        assert_eq!(asked, [still.clone()]);
+
+        // A video that brings a picture is stood for by that; and the
+        // page of one is no video to take a picture of.
+        let poster = "https://cdn.example.com/a/poster.jpg";
+        let mut with_poster = with_video.clone();
+        with_poster.content.videos[0].posters = vec![poster.to_string()];
+        assert_eq!(shown(&with_poster).0, [ImageRequest { url: poster.to_string(), shape: ImageShape::Original }]);
+        let mut a_page = with_video.clone();
+        a_page.content.videos[0].page = true;
+        assert!(shown(&a_page).0.is_empty());
+
+        // The picture, once it is here, is in the room there was:
+        // whatever size it is, the row is no taller for it.
+        for size in [(960, 540), (540, 960), (320, 240)] {
+            let mut images = no_images();
+            images.begin(&still);
+            let pixels = vec![0; size.0 as usize * size.1 as usize * 4];
+            images.finish(still.clone(), Ok(LoadedImage::still(Handle::from_rgba(size.0, size.1, pixels), size.0, size.1)));
+            assert_eq!(
+                measured_height_playing(&with_video, &images, &no_previews(), &Videos::default(), SIZE, WIDTH),
+                height,
+                "{size:?}"
+            );
+        }
     }
 
     #[test]

@@ -1580,6 +1580,9 @@ pub struct AppModel {
     /// The avatars kept on disk, so that they are not fetched at every
     /// start (see [`crate::disk_cache`]).
     pub avatars_kept: Arc<DiskCache>,
+    /// The pictures that stand for videos that bring none, kept on disk
+    /// likewise: each is a video fetched as far as its first picture.
+    pub stills_kept: Arc<DiskCache>,
 
     /// Something went wrong that the user should know about.
     pub error_message: Option<String>,

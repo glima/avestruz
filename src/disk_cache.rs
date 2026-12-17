@@ -7,7 +7,8 @@
 //! named by the hash of what it is kept as: its address, and which form
 //! of it this is. Nothing in a name says whose picture it is. What is
 //! kept, and how it is written, is its owner's to say (see
-//! [`crate::images`], which keeps avatars and emoji); this is where it is put, how
+//! [`crate::images`], which keeps avatars, emoji and the pictures taken
+//! of videos); this is where it is put, how
 //! long it counts as fresh, and what goes when there is too much.
 //!
 //! A file is fresh for a while after it was written. Past that it is
@@ -75,6 +76,17 @@ impl DiskCache {
     pub fn of_avatars() -> Self {
         let directory = dirs::cache_dir().map(|cache| cache.join("cosmic-applet-avestruz").join("avatars"));
         Self { directory, fresh_for: FRESH_FOR, kept_for: KEPT_FOR, max_bytes: MAX_BYTES }
+    }
+
+    /// The cache of the pictures that stand for videos that bring none
+    /// (see [`crate::video::still`]), beside that of avatars: each is a
+    /// video fetched as far as its first picture, and the same videos
+    /// are in a feed at every start. What is at a video's address does
+    /// not change as a person's picture does: one is fresh for as long
+    /// as it is kept.
+    pub fn of_stills() -> Self {
+        let directory = dirs::cache_dir().map(|cache| cache.join("cosmic-applet-avestruz").join("stills"));
+        Self { directory, fresh_for: KEPT_FOR, kept_for: KEPT_FOR, max_bytes: MAX_BYTES }
     }
 
     /// A cache that keeps nothing.
