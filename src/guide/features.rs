@@ -1384,7 +1384,10 @@
 //! picture, with no sound made, and that stands for it; if that shows
 //! nothing, being all one shade as the black many start from is, the
 //! picture a second in does, or the one six seconds in
-//! ([`still`](crate::video::still)). Only what is read of the video is
+//! ([`still`](crate::video::still)). While it is on its way a spinner
+//! turns in the middle of the room, as it does while the picture a
+//! note gives is, and the play button is there once it is here or is
+//! known not to be had. Only what is read of the video is
 //! fetched, by range, a piece at a time ([`crate::partial`]): what says
 //! how it is laid out, wherever in the file that is, and its first few
 //! pictures, which is a few hundred kilobytes of most. There is a most

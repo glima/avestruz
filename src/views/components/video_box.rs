@@ -5,7 +5,9 @@
 //!
 //! Until it is played there is a play button, over the picture the note
 //! gave for it if it gave one, or one of YouTube's if it is there, and
-//! nothing of the video has been asked for.
+//! nothing of the video has been asked for. While that picture is on
+//! its way, or the one taken of a video that brings none, a spinner
+//! turns in the middle of the room, where the play button then is.
 //! Pressed, it plays where it is (see [`crate::video`]): the bar then has
 //! play and pause, how far in it is and of how long, a slider to go
 //! elsewhere in it, and its sound: a button that turns it off and on and
@@ -46,7 +48,7 @@ use crate::images::{ImageShape, ImageState};
 use crate::messages::Message;
 use crate::video::{Loudness, Playback, SKIP_BACK_SECONDS, SKIP_ON_SECONDS, Speed, box_size, clock};
 use crate::views::components::note_row::RowContext;
-use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, Picture, card_style, choice_menu, skip_icon};
+use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, Picture, card_style, choice_menu, skip_icon, spinner};
 
 /// How large the arrows that go back and on in a video are drawn: with
 /// the room a button has round its icon, still within the bar.
@@ -220,27 +222,37 @@ fn fitted<'a>(frame: widget::image::Handle) -> Element<'a, Message> {
     }
 }
 
-/// The picture that stands for a video until it plays, fitted into the
-/// room a video has as its own pictures are: the first of `posters` that
-/// can be had, once it is here. The next is only asked for when the one
-/// before it could not be had.
-fn poster<'a>(posters: &[String], context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+/// The picture that stands for a video until it plays.
+enum Standing<'a> {
+    /// It is here: fitted into the room a video has, as the video's own
+    /// pictures are.
+    Here(Element<'a, Message>),
+    /// It was asked for, and is neither here nor known not to be had.
+    OnItsWay,
+    /// There is none, or none that could be had: the room is dark.
+    None,
+}
+
+/// The picture a note gives for its video: the first of `posters` that
+/// can be had. The next is only asked for when the one before it could
+/// not be had.
+fn poster<'a>(posters: &[String], context: &RowContext<'a>) -> Standing<'a> {
     let first = posters.iter().find_map(|poster| match context.images.get(poster, ImageShape::Original) {
-        ImageState::Ready(loaded) => Some(Some(Picture::new(loaded).set_in(SCREEN_CORNERS).into())),
-        ImageState::Loading => Some(None),
+        ImageState::Ready(loaded) => Some(Standing::Here(Picture::new(loaded).set_in(SCREEN_CORNERS).into())),
+        ImageState::Loading => Some(Standing::OnItsWay),
         ImageState::Failed => None,
     });
-    first.flatten()
+    first.unwrap_or(Standing::None)
 }
 
 /// A picture of the video at `url` itself, which brings none to stand
 /// for it: taken of it once (see [`crate::video::still`]) and here from
-/// then on, fitted into the room as a poster is. Nothing while it is on
-/// its way, or if it can't be had: the room is dark, as it was.
-fn still<'a>(url: &str, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+/// then on.
+fn still<'a>(url: &str, context: &RowContext<'a>) -> Standing<'a> {
     match context.images.get(url, ImageShape::Still) {
-        ImageState::Ready(loaded) => Some(Picture::new(loaded).set_in(SCREEN_CORNERS).into()),
-        ImageState::Loading | ImageState::Failed => None,
+        ImageState::Ready(loaded) => Standing::Here(Picture::new(loaded).set_in(SCREEN_CORNERS).into()),
+        ImageState::Loading => Standing::OnItsWay,
+        ImageState::Failed => Standing::None,
     }
 }
 
@@ -276,7 +288,8 @@ fn stalled<'a>(url: &str, context: &RowContext<'a>) -> Element<'a, Message> {
 /// and over that the play button while
 /// it is held, that it is on its way while it is, the offer to fetch all
 /// of it once that has been too long, or why it can't be played, which is
-/// said on its own.
+/// said on its own. While the picture that is to stand for it is on its
+/// way, a [`spinner`] turns where the play button will be.
 fn screen<'a>(
     url: &str,
     playback: Option<&'a Playback>,
@@ -285,11 +298,19 @@ fn screen<'a>(
     context: &RowContext<'a>,
 ) -> Element<'a, Message> {
     let failed = playback.is_some_and(|playback| playback.error.is_some());
-    let picture = match playback.and_then(|playback| playback.frame.clone()) {
-        _ if failed => None,
-        Some(frame) => Some(fitted(frame)),
+    let standing = match playback.and_then(|playback| playback.frame.clone()) {
+        _ if failed => Standing::None,
+        Some(frame) => Standing::Here(fitted(frame)),
         None if posters.is_empty() && file => still(url, context),
         None => poster(posters, context),
+    };
+    // Where the play button would be, while the picture it is to be
+    // over is on its way: the bar has a play button too, and a click
+    // anywhere in the room plays as one on the button does.
+    let (picture, awaited) = match standing {
+        Standing::Here(picture) => (Some(picture), false),
+        Standing::OnItsWay => (None, true),
+        Standing::None => (None, false),
     };
     let said = |said: String| text(said).size(context.sizes.time()).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
     let over: Option<Element<'a, Message>> = match playback {
@@ -300,6 +321,7 @@ fn screen<'a>(
         Some(playback) if playback.stalled() => Some(stalled(url, context)),
         Some(playback) if playback.loading() => Some(on_dark(said(fl!("video-loading")), CARD_RADIUS)),
         Some(playback) if playback.playing => None,
+        _ if awaited => Some(spinner()),
         _ => Some(play_button()),
     };
 

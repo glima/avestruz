@@ -2521,6 +2521,104 @@ mod tests {
     }
 
     #[test]
+    fn a_spinner_turns_in_a_videos_room_while_the_picture_that_stands_for_it_is_on_its_way() {
+        use cosmic::iced::core::window::{self, RedrawRequest};
+        use cosmic::iced::runtime::user_interface::State;
+
+        // Whether the row of `note` asks to be drawn again, as what turns
+        // in it does and a play button does not.
+        let turns = |note: &Note, images: &ImageStore| {
+            let (profiles, previews) = (HashMap::new(), no_previews());
+            let (engagement, seen_on) = (HashMap::new(), HashMap::new());
+            let (videos, expanded) = (Videos::default(), Expanded::default());
+            let context = RowContext {
+                profiles: &profiles,
+                images,
+                previews: &previews,
+                videos: &videos,
+                engagement: &engagement,
+                seen_on: &seen_on,
+                now: 0,
+                accent: Color::WHITE,
+                can_publish: true,
+                repost_menu: None,
+                share_menu: None,
+                who: None,
+                via: None,
+                seen: None,
+                reacting: Reacting::NONE,
+                expanded: &expanded,
+                marked: None,
+                share_copied: None,
+                site_opening: None,
+                picture_copied: None,
+                bookmarking: Bookmarking::Unavailable,
+                menu_open: false,
+                sizes: RowSizes::new(SIZE),
+            };
+            let mut renderer = crate::views::components::testing::renderer();
+            let mut interface =
+                UserInterface::build(note_row(note, &context), Size::new(WIDTH, 600.0), Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            let told = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+            let (state, _) = interface.update(
+                std::slice::from_ref(&told),
+                mouse::Cursor::Unavailable,
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut messages,
+            );
+            assert!(messages.is_empty(), "nothing is said for it: {messages:?}");
+            match state {
+                State::Updated { redraw_request, .. } => redraw_request != RedrawRequest::Wait,
+                State::Outdated => panic!("the view is as it was"),
+            }
+        };
+        let (width, height) = (160, 90);
+        let arrived = |request: &ImageRequest| {
+            let mut images = no_images();
+            images.begin(request);
+            let pixels = vec![0; width as usize * height as usize * 4];
+            images.finish(request.clone(), Ok(LoadedImage::still(Handle::from_rgba(width, height, pixels), width, height)));
+            images
+        };
+        let failed = |request: &ImageRequest| {
+            let mut images = no_images();
+            images.begin(request);
+            images.finish(request.clone(), Err(Unfetched::for_good("404")));
+            images
+        };
+
+        // One that brings no picture, of which one is taken: until it is
+        // here, or is known not to be had.
+        let url = "https://cdn.example.com/a/video.mp4";
+        let with_video = note(&format!("watch this\n{url}"));
+        let still = ImageRequest { url: url.to_string(), shape: ImageShape::Still };
+        assert!(turns(&with_video, &no_images()));
+        assert!(!turns(&with_video, &arrived(&still)));
+        assert!(!turns(&with_video, &failed(&still)));
+
+        // One that brings a picture, as that is on its way.
+        let poster = ImageRequest { url: "https://cdn.example.com/a/poster.jpg".to_string(), shape: ImageShape::Original };
+        let mut with_poster = with_video.clone();
+        with_poster.content.videos[0].posters = vec![poster.url.clone()];
+        assert!(turns(&with_poster, &no_images()));
+        assert!(!turns(&with_poster, &arrived(&poster)));
+        assert!(!turns(&with_poster, &failed(&poster)));
+
+        // And nothing turns in the room of the page of a video that
+        // gives no picture: none is on its way.
+        let mut a_page = with_video.clone();
+        a_page.content.videos[0].page = true;
+        assert!(!turns(&a_page, &no_images()));
+
+        // The row is as tall with it as with the play button.
+        let tall =
+            |images: &ImageStore| measured_height_playing(&with_video, images, &no_previews(), &Videos::default(), SIZE, WIDTH);
+        assert_eq!(tall(&no_images()), tall(&failed(&still)));
+    }
+
+    #[test]
     fn a_page_with_nothing_to_say_gets_no_card_and_leaves_no_gap() {
         let url = "https://example.com/a/page";
         let linking = note(&format!("worth reading\n{url}"));
