@@ -200,7 +200,7 @@ impl AppModel {
             }
             // Whose doing it is that the note waits: who reposted it, of
             // one that is there for that.
-            let whose = note.repost.map_or(note.author, |repost| repost.by);
+            let whose = note.repost.as_ref().map_or(note.author, |repost| repost.by);
             if !authors.contains(&whose) {
                 authors.push(whose);
             }

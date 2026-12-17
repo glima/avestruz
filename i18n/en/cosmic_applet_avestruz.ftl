@@ -59,6 +59,7 @@ feed-end = That is everything the relays have.
 note-reply = Reply (r)
 note-repost = Repost
 note-reposted-by = { $name } reposted
+note-reposted-by-more = { $name } and { $count } more reposted
 note-via = via { $client }
 via-asking = Looking up what { $client } says of itself…
 via-nowhere = Nothing was found of what { $client } says of itself.

@@ -464,6 +464,9 @@ impl AppModel {
                 // only the relays have: while nobody can have been
                 // reading, it is shown with them.
                 let mut people = if unread { state.feed.take_quotes_from(&fetched.notes) } else { Vec::new() };
+                // Whoever else reposted a note that is listed for that
+                // is named on its line, which is no taller for it.
+                people.extend(state.feed.name_reposters(&fetched.notes));
                 people.extend(state.pending.offer(&state.feed, fetched));
                 state.feed.reach(answered_back_to);
                 tracing::info!(

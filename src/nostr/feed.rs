@@ -12,7 +12,10 @@
 //! What somebody reposted is listed with what they wrote, where they
 //! reposted it (see [`Note::listed_at`]), as a note of its own whatever it
 //! answers. A note is listed once, as itself or as one repost of it: the
-//! first to come stays where it is.
+//! first to come stays where it is. Whoever else reposted one that is
+//! listed for that is named with whoever did first, on the same line, as
+//! their reposts come ([`Feed::name_reposters`]): the row is no taller
+//! for it.
 //!
 //! What a list shows only changes when its reader says so. Notes that turn
 //! up after it was first filled wait beside it, as [`Pending`], until they
@@ -312,15 +315,41 @@ impl Feed {
         better.values().flat_map(|note| note.people()).filter(|person| seen.insert(*person)).collect()
     }
 
+    /// Name whoever reposted the notes of `notes` that are here already,
+    /// listed for somebody's repost of them, with whoever that was: one
+    /// that others reposted too says so, where it stands. A note that is
+    /// here for itself stays as it is: it has no line to name them on,
+    /// and is not to get taller under its reader. Returns those who are
+    /// named from now on and were not.
+    pub fn name_reposters<'a>(&mut self, notes: impl IntoIterator<Item = &'a Note>) -> Vec<PublicKey> {
+        let mut named = Vec::new();
+        for note in notes {
+            let Some(reposted) = note.repost.as_ref().filter(|_| self.ids.contains(&note.id)) else {
+                continue;
+            };
+            let known = |list: &mut Vec<Note>| {
+                let known = list.iter_mut().find(|known| known.id == note.id)?.repost.as_mut()?;
+                Some(known.joined_by(reposted.everyone()))
+            };
+            // Over again among the notes that start a conversation.
+            let _ = known(&mut self.starters);
+            named.extend(known(&mut self.notes).unwrap_or_default());
+        }
+        named
+    }
+
     /// Add `notes`, wherever in the order they belong, skipping those already
-    /// here. Returns the people the notes that were new are shown with, their
-    /// authors and those they mention, each once.
+    /// here, but for who reposted them (see [`Self::name_reposters`]).
+    /// Returns the people the notes that were new are shown with, their
+    /// authors and those they mention, and whoever is newly named as
+    /// having reposted one that was here, each once.
     pub fn merge(&mut self, notes: impl IntoIterator<Item = Note>) -> Vec<PublicKey> {
         let mut people = Vec::new();
         let mut seen = HashSet::new();
         let before = self.notes.len();
         for note in notes {
             if !self.ids.insert(note.id) {
+                people.extend(self.name_reposters([&note]).into_iter().filter(|person| seen.insert(*person)));
                 continue;
             }
             people.extend(note.people().filter(|person| seen.insert(*person)));
@@ -754,6 +783,46 @@ mod tests {
         let mut feed = Feed::default();
         feed.merge([answer]);
         assert!(feed.notes(FeedMode::Notes).is_empty());
+    }
+
+    #[test]
+    fn everyone_who_reposted_a_note_is_named_with_whoever_it_is_listed_for_and_it_stays_where_it_is() {
+        let (a, friend, second, third) = (author(), author(), author(), author());
+        let mut feed = Feed::default();
+        feed.merge([note(1, 10, a).reposted(friend, 300), note(2, 200, a), note(3, 250, a)]);
+        let reposters = |feed: &Feed, id: u8, mode: FeedMode| {
+            let note = feed.notes(mode).iter().find(|note| note.id == EventId::from_byte_array([id; 32])).unwrap();
+            note.repost.as_ref().map(|repost| repost.everyone().collect::<Vec<_>>())
+        };
+
+        // An older repost of it, on a page further back, and a newer one,
+        // that turns up later: each is named after whoever came first,
+        // and is to be looked up; the note is listed when it was.
+        assert_eq!(feed.merge([note(1, 10, a).reposted(second, 100)]), [second]);
+        assert_eq!(feed.merge([note(1, 10, a).reposted(third, 900), note(4, 50, a)]), [third, a]);
+        assert_eq!(ids(feed.all()), [1, 3, 2, 4]);
+        assert_eq!(feed.all()[0].listed_at(), 300);
+        for mode in [FeedMode::Notes, FeedMode::Replies] {
+            assert_eq!(reposters(&feed, 1, mode), Some(vec![friend, second, third]), "{mode:?}");
+        }
+        // Each once, whoever it is listed for among them: a page that
+        // comes again names nobody anew.
+        let again = [note(1, 10, a).reposted(third, 900), note(1, 10, a).reposted(friend, 300)];
+        assert!(feed.merge(again.clone()).is_empty() && feed.name_reposters(&again).is_empty());
+        assert_eq!(reposters(&feed, 1, FeedMode::Notes), Some(vec![friend, second, third]));
+        // One repost that names several, as a page gives it.
+        let mut several = note(1, 10, a).reposted(second, 100);
+        several.repost.as_mut().unwrap().joined_by([a, friend]);
+        assert_eq!(feed.name_reposters([&several]), [a]);
+
+        // A note that is there for itself stays so: nobody is named over
+        // it, and its row is as tall as it was.
+        assert!(feed.merge([note(2, 200, a).reposted(friend, 400)]).is_empty());
+        assert!(feed.name_reposters([&note(3, 250, a).reposted(friend, 400)]).is_empty());
+        assert_eq!((reposters(&feed, 2, FeedMode::Notes), reposters(&feed, 3, FeedMode::Notes)), (None, None));
+        // Nor is anybody named over one that is not there.
+        assert!(feed.name_reposters([&note(9, 5, a).reposted(friend, 6)]).is_empty());
+        assert_eq!(feed.len(), 4);
     }
 
     #[test]

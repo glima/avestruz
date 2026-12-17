@@ -2295,8 +2295,9 @@ impl NostrService {
     /// (see [`Self::notes_by_id`]), and nothing if nobody has it.
     ///
     /// A note is listed once: of all that list it, a repost or itself,
-    /// the newest does. Each comes with the notes it quotes, as far as
-    /// `source` has them.
+    /// the newest does, and whoever else reposted it is named with
+    /// whoever that repost is by (see [`Repost::also`]). Each comes with the
+    /// notes it quotes, as far as `source` has them.
     async fn page_of(&self, events: Vec<Event>, limit: usize, source: Source) -> FetchedPage {
         let events = feed::newest(events, limit, |event| (event.created_at.as_secs(), event.id));
         let reaches_back_to = events.last().map(|event| event.created_at.as_secs());
@@ -2319,9 +2320,14 @@ impl NostrService {
                 continue;
             };
             if !listed.insert(reposted.note) {
+                // Listed already: for a newer repost of it, which whoever
+                // this one is by is named with; or for itself.
+                if let Some((_, Some(repost))) = page.iter_mut().find(|(id, _)| *id == reposted.note) {
+                    repost.joined_by([event.pubkey]);
+                }
                 continue;
             }
-            page.push((reposted.note, Some(Repost { by: event.pubkey, at: event.created_at.as_secs() })));
+            page.push((reposted.note, Some(Repost { by: event.pubkey, at: event.created_at.as_secs(), also: Vec::new() })));
             match reposted.carried {
                 Some(carried) => {
                     if let Err(e) = self.client.database().save_event(&carried).await {
@@ -2343,10 +2349,7 @@ impl NostrService {
             .into_iter()
             .filter_map(|(id, repost)| {
                 let note = notes.remove(&id)?;
-                Some(match repost {
-                    Some(Repost { by, at }) => note.reposted(by, at),
-                    None => note,
-                })
+                Some(Note { repost, ..note })
             })
             .collect();
         FetchedPage { notes: self.with_quotes(notes, source).await, reaches_back_to, full }
@@ -3894,8 +3897,12 @@ mod tests {
             // the newest that lists it does: the other's repost, and not
             // the friend's earlier one, nor the note for itself.
             assert_eq!(ids(&page.notes), [carried.id, own.id, named.id]);
-            let by: Vec<_> = page.notes.iter().map(|note| note.repost.map(|repost| (repost.by, repost.at))).collect();
+            let by: Vec<_> = page.notes.iter().map(|note| note.repost.as_ref().map(|repost| (repost.by, repost.at))).collect();
             assert_eq!(by, [Some((other.public_key(), 400)), Some((other.public_key(), 350)), Some((friend.public_key(), 250))]);
+            // Whoever else reposted it is named with whoever it is listed
+            // for: the friend, with the other, and nobody with the rest.
+            let also: Vec<_> = page.notes.iter().map(|note| note.repost.as_ref().map(|repost| repost.also.clone())).collect();
+            assert_eq!(also, [Some(vec![friend.public_key()]), Some(vec![]), Some(vec![])]);
             // The note is its author's still, written when it was.
             assert_eq!((page.notes[0].author, page.notes[0].created_at), (stranger.public_key(), 100));
             assert_eq!(page.notes[0].listed_at(), 400);
@@ -3910,7 +3917,8 @@ mod tests {
             // The store alone gives the same page.
             let cached = service.cached_feed(Listing::Notes, &authors, 50).await.unwrap();
             assert_eq!(ids(&cached), [carried.id, own.id, named.id]);
-            assert_eq!(cached[0].repost.map(|repost| repost.by), Some(other.public_key()));
+            let listed_for = cached[0].repost.as_ref().map(|repost| repost.everyone().collect::<Vec<_>>());
+            assert_eq!(listed_for, Some(vec![other.public_key(), friend.public_key()]));
 
             // A passage one of them marked in something they read (NIP-84)
             // is listed as their notes are, with the note it is from.

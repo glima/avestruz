@@ -200,8 +200,8 @@ pub struct Note {
     /// [quotes](Content::quotes) shows as links.
     pub quoted: Vec<Note>,
     /// Who passed it on as it is, and when, where it is listed for that:
-    /// in a list of what somebody posted, a note they reposted (NIP-18).
-    /// `None` where it is listed for itself.
+    /// in a list of what some people posted, a note they reposted
+    /// (NIP-18). `None` where it is listed for itself.
     pub repost: Option<Repost>,
     /// What it says it was written with, if it says: what its `client`
     /// tag names (NIP-89, see [`client_of`]).
@@ -226,12 +226,38 @@ pub struct Note {
     pub apps: Vec<App>,
 }
 
-/// A repost: who passed a note on as it is, and when.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A repost: who passed a note on as it is, and when. It is what a note
+/// is listed for, and where: the first repost of it to come.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repost {
     pub by: PublicKey,
     /// In seconds since the Unix epoch.
     pub at: u64,
+    /// Who else reposted it, of those whose posts the list is of, in the
+    /// order their reposts came: each once, and never [`by`](Self::by).
+    /// They are named with whoever it is listed for, and change nothing
+    /// of where it stands.
+    pub also: Vec<PublicKey>,
+}
+
+impl Repost {
+    /// Everyone who reposted it: whoever it is listed for first.
+    pub fn everyone(&self) -> impl Iterator<Item = PublicKey> + '_ {
+        std::iter::once(self.by).chain(self.also.iter().copied())
+    }
+
+    /// Have those of `others` who are not among them yet be among those
+    /// who reposted it. Returns those: who is named with it from now on.
+    pub fn joined_by(&mut self, others: impl IntoIterator<Item = PublicKey>) -> Vec<PublicKey> {
+        let mut joined = Vec::new();
+        for other in others {
+            if other != self.by && !self.also.contains(&other) {
+                self.also.push(other);
+                joined.push(other);
+            }
+        }
+        joined
+    }
 }
 
 /// A note as a feed row shows it: a long one is cut.
@@ -284,7 +310,7 @@ impl Note {
     /// This, as `by` reposted it at `at`.
     #[must_use]
     pub fn reposted(mut self, by: PublicKey, at: u64) -> Self {
-        self.repost = Some(Repost { by, at });
+        self.repost = Some(Repost { by, at, also: Vec::new() });
         self
     }
 
@@ -299,7 +325,7 @@ impl Note {
     /// where it stands in one: when it was reposted, if it is there for
     /// that, and when it was written otherwise.
     pub fn listed_at(&self) -> u64 {
-        self.repost.map_or(self.created_at, |repost| repost.at)
+        self.repost.as_ref().map_or(self.created_at, |repost| repost.at)
     }
 
     /// The notes it quotes that its row shows, by id: the first few.
@@ -515,7 +541,7 @@ impl Note {
     /// apps it is shown naming, and those of the notes it is shown
     /// quoting, as deep as they go.
     pub fn people(&self) -> impl Iterator<Item = PublicKey> + '_ {
-        let reposter = self.repost.map(|repost| repost.by);
+        let reposters = self.repost.iter().flat_map(Repost::everyone);
         // Whoever wrote the article a highlight is from is named under it.
         let read = match self.content.highlight.as_ref().and_then(|highlight| highlight.source.as_ref()) {
             Some(Source::Article { author }) => Some(*author),
@@ -524,7 +550,7 @@ impl Note {
         let sites = self.sites_shown().map(|site| site.author);
         let apps = self.apps_shown().map(|app| app.address.author);
         let mut people: Vec<PublicKey> = std::iter::once(self.author)
-            .chain(reposter)
+            .chain(reposters)
             .chain(self.content.mentions())
             .chain(read)
             .chain(sites)

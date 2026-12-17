@@ -519,7 +519,7 @@ pub fn estimated_note_height(note: &Note, sizes: RowSizes, width: f32, in_full: 
     let spacing = f32::from(NOTE_SPACING);
     let header = NOTE_AVATAR_SIZE.max(line_height(sizes.name()));
     // Who reposted it, over one that is here for that.
-    let reposted = note.repost.map_or(0.0, |_| reposted_by_height(sizes) + spacing);
+    let reposted = note.repost.as_ref().map_or(0.0, |_| reposted_by_height(sizes) + spacing);
     f32::from(NOTE_PADDING_TOP)
         + reposted
         + header
@@ -1547,7 +1547,7 @@ pub fn note_row<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
     let reading = Reading::of_row(above.is_some());
     // Over a note that is here because somebody reposted it, who did.
     let top = widget::Column::new()
-        .push_maybe(note.repost.map(|repost| reposted_by(repost, context)))
+        .push_maybe(note.repost.as_ref().map(|repost| reposted_by(repost, context)))
         .push(who_and_when(note, context))
         .spacing(NOTE_SPACING)
         .width(Length::Fill);
@@ -1588,30 +1588,52 @@ fn reposted_by_height(sizes: RowSizes) -> f32 {
     line_height(sizes.time()).max(f32::from(sizes.time()))
 }
 
+/// How many of those who reposted a note are named over it: the rest
+/// are counted.
+const REPOSTERS_NAMED: usize = 3;
+
+/// What stands for the names in the words that say who reposted a note,
+/// while those are put together: nothing anybody is called.
+const NAMES_HERE: &str = "\u{1}";
+
 /// The line over a note that is listed because somebody reposted it: the
-/// two arrows of a repost and who it was, in small print and quietly. It
-/// leads to their profile.
-fn reposted_by<'a>(repost: Repost, context: &RowContext<'a>) -> Element<'a, Message> {
+/// two arrows of a repost and who it was, in small print and quietly.
+/// Everyone of those the list is of who reposted it, the first to have
+/// come first, as far as [`REPOSTERS_NAMED`], and how many more there
+/// are. Each name leads to that person's profile.
+fn reposted_by<'a>(repost: &Repost, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { profiles, sizes, .. } = *context;
-    let name = display_name(profiles, &repost.by);
     let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let quiet = Color { a: NOTE_ACTION_DIM, ..on_background };
     let arrows = icon::icon(repost_icon())
         .size(sizes.time())
         .class(cosmic::theme::Svg::custom(move |_theme| svg::Style { color: Some(quiet) }));
-    let who = text(fl!("note-reposted-by", name = name.as_ref()))
-        .size(sizes.time())
-        .wrapping(Wrapping::None)
-        .class(cosmic::theme::Text::Color(quiet));
+    let said = |words: String| text(words).size(sizes.time()).wrapping(Wrapping::None).class(cosmic::theme::Text::Color(quiet));
+    // The words around the names, as the language has them, with the
+    // names where it has them.
+    let more = repost.also.len().saturating_sub(REPOSTERS_NAMED - 1);
+    let words = match more {
+        0 => fl!("note-reposted-by", name = NAMES_HERE),
+        more => fl!("note-reposted-by-more", name = NAMES_HERE, count = more),
+    };
+    let (before, after) = words.split_once(NAMES_HERE).unwrap_or(("", words.as_str()));
+    let mut who = widget::Row::new().push(said(before.to_string()));
+    for (place, person) in repost.everyone().take(REPOSTERS_NAMED).enumerate() {
+        if place > 0 {
+            who = who.push(said(", ".to_string()));
+        }
+        who = who.push(opening_profile(said(display_name(profiles, &person).into_owned()), person));
+    }
+    let who = who.push(said(after.to_string()));
     // One line, cut where it doesn't fit, and no taller than it is said
     // to be: the row's height is told before it is drawn.
-    let line = widget::Row::new()
+    widget::Row::new()
         .push(arrows)
         .push(container(who).width(Length::Fill).clip(true))
         .spacing(NOTE_ACTION_GAP)
         .align_y(Alignment::Center)
-        .height(reposted_by_height(sizes));
-    opening_profile(line, repost.by)
+        .height(reposted_by_height(sizes))
+        .into()
 }
 
 /// How wide what a client says of itself is, under the "via" of a note;
@@ -2068,6 +2090,52 @@ mod tests {
         let narrow =
             measured_height_with(&reposted, &no_images(), SIZE, 120.0) - measured_height_with(&said, &no_images(), SIZE, 120.0);
         assert!((narrow - super::reposted_by_height(RowSizes::new(SIZE)) - f32::from(NOTE_SPACING)).abs() < 0.5, "{narrow}");
+    }
+
+    #[test]
+    fn everyone_who_reposted_a_note_is_named_in_the_one_line_each_leading_to_their_profile() {
+        use nostr_sdk::prelude::PublicKey;
+        let said = note("worth passing on");
+        let people: Vec<PublicKey> = (0..5).map(|_| Keys::generate().public_key()).collect();
+        let by_one = said.clone().reposted(people[0], 0);
+        // By how many of them, the first of them first.
+        let by = |many: usize| {
+            let mut reposted = by_one.clone();
+            reposted.repost.as_mut().unwrap().joined_by(people[1..many].iter().copied());
+            reposted
+        };
+        // Whoever a press somewhere on the row leads to, of those who
+        // reposted it, from its left end to its right.
+        let led_to = |reposted: &Note| {
+            let mut led_to: Vec<PublicKey> = Vec::new();
+            for x in (0..WIDTH as u32).step_by(3) {
+                for message in pressed_down(reposted, None, mouse::Button::Left, x as f32) {
+                    if let Message::OpenProfile(person) = message
+                        && people.contains(&person)
+                        && !led_to.contains(&person)
+                    {
+                        led_to.push(person);
+                    }
+                }
+            }
+            led_to
+        };
+        for many in 1..=people.len() {
+            let reposted = by(many);
+            // As tall as with one, however many: in a narrow row too,
+            // where they don't all fit.
+            for width in [WIDTH, 120.0] {
+                let (several, one) = (
+                    measured_height_with(&reposted, &no_images(), SIZE, width),
+                    measured_height_with(&by_one, &no_images(), SIZE, width),
+                );
+                assert!((several - one).abs() < 0.01, "{several} by {many}, {one} by one, {width} wide");
+            }
+            // As many as are named, in the order their reposts came; the
+            // rest are counted.
+            let named = many.min(super::REPOSTERS_NAMED);
+            assert_eq!(led_to(&reposted), people[..named], "by {many}");
+        }
     }
 
     #[test]

@@ -807,7 +807,13 @@
 //! under it is about the note. A note is listed once: of those who
 //! reposted it, and of the note itself if its author is followed too, the
 //! newest listing is the one shown, and one that is being read stays where
-//! it is when it is reposted again. A repost carries the note it passes
+//! it is when it is reposted again. Everyone followed who reposted it is
+//! named in that line, each name leading to its own profile: the first
+//! three, in the order their reposts came, and how many more there are.
+//! They are named as their reposts come, further back in the list or
+//! after it was shown, on a line that is there already: the row is no
+//! taller for it. A note listed for itself has no such line, and gets
+//! none. A repost carries the note it passes
 //! on as text, which anybody can write: it is shown only if it is signed
 //! as its author signed it and is the note the repost names, and looked
 //! for by that name otherwise (where the repost says it is, and where its
