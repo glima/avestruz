@@ -101,8 +101,17 @@ const JOINS: char = '\u{2060}';
 const KEEPS_TOGETHER: &str = "\u{a0}";
 
 /// How far inside the line it is on a pill's ground ends, above and
-/// below: two pills, one over the other, do not touch.
-const PILL_INSET: f32 = 1.0;
+/// below, in times the size of the text: two pills, one over the other,
+/// do not touch.
+const PILL_INSET: f32 = 0.075;
+
+/// How far over the line its letters stand on the middle of a name is,
+/// to whoever looks at it, in times the size of the text: between the
+/// middle of a capital and the middle of a small letter, which most
+/// of a name is. A line of text is taller over that line than under
+/// it, for the letters that reach down, and its own middle is higher:
+/// a ground in the middle of the line has the name low in it.
+const PILL_MIDDLE: f32 = 0.32;
 
 /// How far before the picture a pill's ground starts.
 const PILL_LEAD: f32 = 1.0;
@@ -184,11 +193,25 @@ pub fn pill<'a, Link>(
         .collect()
 }
 
+/// How far under the middle of the line whose top is at `top` the
+/// middle of a pill on it is, in `paragraph`, which is text of `size`:
+/// as far as takes it to the middle of the name's letters (see
+/// [`PILL_MIDDLE`]), and no further than leaves all of the pill in its
+/// line. Nothing, of a line that is not there.
+fn sunk(paragraph: &Paragraph, top: f32, size: Pixels) -> f32 {
+    let line = paragraph.buffer().layout_runs().find(|line| (line.line_top - top).abs() < 0.5);
+    line.map_or(0.0, |line| {
+        let letters = line.line_y - PILL_MIDDLE * size.0;
+        (letters - (line.line_top + line.line_height / 2.0)).clamp(0.0, PILL_INSET * size.0)
+    })
+}
+
 /// Where the ground of a pill is, whose letters are the spans `pill` of
 /// `paragraph`, which is text of `size`: around the picture and the
-/// name, a little before the one and after the other, and a little
-/// inside the line they are on. One for each line they are on, which is
-/// one, unless the room is narrower than the pill.
+/// name, a little before the one and after the other, a little less
+/// tall than the line they are on, and with the name's letters in its
+/// middle (see [`sunk`]). One for each line they are on, which is one,
+/// unless the room is narrower than the pill.
 fn grounds(paragraph: &Paragraph, pill: Range<usize>, size: Pixels) -> Vec<Rectangle> {
     let mut grounds: Vec<Rectangle> = Vec::new();
     // Not the space that ends it: that takes room or none, by where it
@@ -204,9 +227,9 @@ fn grounds(paragraph: &Paragraph, pill: Range<usize>, size: Pixels) -> Vec<Recta
         .into_iter()
         .map(|ground| Rectangle {
             x: ground.x - PILL_LEAD,
-            y: ground.y + PILL_INSET,
+            y: ground.y + PILL_INSET * size.0 + sunk(paragraph, ground.y, size),
             width: ground.width + PILL_LEAD + size.0 * PILL_TAIL,
-            height: (ground.height - 2.0 * PILL_INSET).max(0.0),
+            height: (ground.height - 2.0 * PILL_INSET * size.0).max(0.0),
         })
         .collect()
 }
@@ -481,7 +504,8 @@ where
         }
 
         // Each picture in the middle of the letter that keeps its place,
-        // as large as the letter has room for.
+        // as large as the letter has room for. The one a pill starts
+        // with is in the middle of the pill, which is under that.
         let size = said.size();
         let mut nodes = vec![said];
         for ((picture, picture_tree), place) in children.zip(&self.places) {
@@ -490,7 +514,9 @@ where
                     let room = layout::Limits::new(Size::ZERO, letter.size());
                     let node = picture.as_widget_mut().layout(picture_tree, renderer, &room);
                     let leaves = letter.size() - node.size();
-                    node.move_to(Point::new(letter.x + leaves.width / 2.0, letter.y + leaves.height / 2.0))
+                    let in_a_pill = self.pills.iter().any(|pill| pill.start == *place);
+                    let sunk = if in_a_pill { sunk(&places.paragraph, letter.y, self.size) } else { 0.0 };
+                    node.move_to(Point::new(letter.x + leaves.width / 2.0, letter.y + leaves.height / 2.0 + sunk))
                 }
                 // Not in what shows of the text: nowhere.
                 None => layout::Node::new(Size::ZERO),
@@ -761,6 +787,43 @@ mod tests {
                     "{name:?}: {ground:?} at {width}, {across} wide alone"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_pill_has_the_letters_of_its_name_in_its_middle_and_is_all_in_its_line() {
+        use super::{PILL_MIDDLE, Places, grounds, pill};
+        for size in [9_u16, 11, 13, 14, 20, 28] {
+            let mut spans: Vec<Span<'_, ()>> = vec![span("gm ")];
+            let first = spans.len();
+            spans.extend(pill("David Pinkerton", size, cosmic::font::default(), Color::WHITE, |span| span));
+            let pills = vec![first..spans.len()];
+            let side = f32::from(size);
+            let face: cosmic::Element<'_, ()> = cosmic::widget::Space::new().width(side).height(side).into();
+            let text =
+                EmojiText::new(spans, size, Length::Shrink, Wrapping::None, |()| (), []).with(first, face).pills(pills.clone());
+            let mut text: cosmic::Element<'_, ()> = text.into();
+            let renderer = crate::views::components::testing::renderer();
+            let mut tree = Tree::new(&text);
+            let limits = layout::Limits::new(Size::ZERO, Size::new(2_000.0, 2_000.0));
+            let node = text.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            let places = tree.state.downcast_ref::<Places<()>>();
+            let [ground] = grounds(&places.paragraph, pills[0].clone(), Pixels(side))[..] else { panic!("one line") };
+            let line = node.size().height;
+
+            // All of it in its line, which is no taller for it.
+            assert!(ground.y >= 0.0 && ground.y + ground.height <= line + 0.01, "{ground:?} in {line} at {size}");
+            // The middle of the name's letters, which is under the middle
+            // of the line, is nearer the pill's middle than the line's:
+            // the pill is where the letters are.
+            let stands_on = places.paragraph.buffer().layout_runs().next().expect("a line").line_y;
+            let letters = stands_on - PILL_MIDDLE * side;
+            let off = |middle: f32| (letters - middle).abs();
+            assert!(off(ground.center_y()) <= off(line / 2.0), "{ground:?}, letters at {letters} in {line} at {size}");
+            assert!(ground.center_y() >= line / 2.0);
+            // And the picture is in the middle of the pill.
+            let picture = node.children()[1].bounds();
+            assert!((picture.center_y() - ground.center_y()).abs() < 0.01, "{picture:?} in {ground:?} at {size}");
         }
     }
 
