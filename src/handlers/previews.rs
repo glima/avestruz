@@ -41,6 +41,8 @@ impl AppModel {
     /// [`AppModel::look_again_for_what_nobody_answered_for`]).
     pub fn handle_preview_loaded(&mut self, url: String, result: Result<Linked, Unfetched>) {
         match &result {
+            // A name that is not one, where a note wrote it as a site's.
+            Ok(Linked::Nowhere) => tracing::info!("no host goes by the name of {url}"),
             Ok(_) => {}
             // Why a page that is there has no preview is worth knowing.
             Err(why) if why.passing => tracing::info!("link not previewed for now ({}): {url}", why.reason),

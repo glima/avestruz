@@ -31,6 +31,13 @@
 //! [`PreviewStore::try_again`] and [`crate::images`]). There is no disk
 //! cache.
 //!
+//! A page that was not reached because no host goes by the name in its
+//! address, as the system says, is [`Linked::Nowhere`]: what a note
+//! wrote as the name of a site, without `https://` before it (see
+//! [`crate::nostr::domains`]), was then none, and is shown as it was
+//! written ([`PreviewStore::is_nowhere`]). It is asked again at a new
+//! look too, for the system may have had nobody to ask.
+//!
 //! Addresses come from whoever wrote a note. They are fetched as everything
 //! is (see [`crate::http`]): the page's server sees the request, as the
 //! server of a note's picture does.
@@ -79,6 +86,9 @@ pub enum Linked {
     Video,
     /// A post on X, as X says what it is.
     Post(Post),
+    /// Nothing at all: it was not reached, and the system says that no
+    /// host goes by the name it gives (see [`http::names_no_host`]).
+    Nowhere,
 }
 
 /// What a web page says of itself.
@@ -291,11 +301,15 @@ pub async fn fetch(http: reqwest::Client, url: String) -> Result<Linked, Unfetch
             return Ok(Linked::Post(post));
         }
     }
-    match http::get_page_head(&http, &url, MAX_HEAD_BYTES).await? {
-        http::Linked::Video => Ok(Linked::Video),
-        http::Linked::Page(head) => parse(&String::from_utf8_lossy(&head.bytes), &head.url)
+    match http::get_page_head(&http, &url, MAX_HEAD_BYTES).await {
+        Ok(http::Linked::Video) => Ok(Linked::Video),
+        Ok(http::Linked::Page(head)) => parse(&String::from_utf8_lossy(&head.bytes), &head.url)
             .map(Linked::Page)
             .ok_or_else(|| Unfetched::for_good("it gives itself no title")),
+        // Nobody answered: because there is nobody by that name, if the
+        // system says so.
+        Err(why) if why.passing && http::names_no_host(&url).await => Ok(Linked::Nowhere),
+        Err(why) => Err(why),
     }
 }
 
@@ -323,6 +337,9 @@ pub struct PreviewStore {
     /// The links nobody answered for, which may answer yet (see
     /// [`Unfetched::passing`]).
     unreached: HashSet<String>,
+    /// Those of them that name no host, as far as the system said when
+    /// they were last asked (see [`Linked::Nowhere`]).
+    nowhere: HashSet<String>,
     /// The asking for those not known.
     requests: Requests<String>,
 }
@@ -331,7 +348,7 @@ impl PreviewStore {
     /// An empty store, and the receiving end of its requests.
     pub fn new() -> (Self, mpsc::Receiver<String>) {
         let (requests, receiver) = Requests::new(REQUEST_QUEUE, MAX_IN_FLIGHT);
-        (Self { known: HashMap::new(), unreached: HashSet::new(), requests }, receiver)
+        (Self { known: HashMap::new(), unreached: HashSet::new(), nowhere: HashSet::new(), requests }, receiver)
     }
 
     /// What the page at `url` says of itself, if that is known; otherwise
@@ -341,13 +358,25 @@ impl PreviewStore {
             Some(Some(Linked::Page(preview))) => PreviewState::Ready(preview),
             Some(Some(Linked::Video)) => PreviewState::Video,
             Some(Some(Linked::Post(post))) => PreviewState::Post(post),
-            Some(None) => PreviewState::Nothing,
+            Some(Some(Linked::Nowhere) | None) => PreviewState::Nothing,
             None if self.unreached.contains(url) => PreviewState::Nothing,
             None => {
                 self.requests.ask(&url.to_string());
-                PreviewState::Loading
+                // One that named no host is asked again as any that was
+                // not reached is, and is nothing until it answers: no
+                // room is kept for what is not expected, so a name
+                // that is none is as it was at every new look.
+                if self.nowhere.contains(url) { PreviewState::Nothing } else { PreviewState::Loading }
             }
         }
+    }
+
+    /// Whether `url` names no host, as far as is known: it was asked
+    /// for, and the system said that nothing goes by that name. What a
+    /// note wrote as the name of a site, without `https://`, was then
+    /// no such thing, and is shown as it was written.
+    pub fn is_nowhere(&self, url: &str) -> bool {
+        self.nowhere.contains(url)
     }
 
     /// A request reached the app. Returns whether to start fetching the
@@ -363,13 +392,21 @@ impl PreviewStore {
     pub fn finish(&mut self, url: String, found: Result<Linked, Unfetched>) {
         self.requests.end(&url);
         match found {
+            // It may be the system that was wrong, with no network to
+            // ask: asked again as what was not reached is.
+            Ok(Linked::Nowhere) => {
+                self.nowhere.insert(url.clone());
+                self.unreached.insert(url);
+            }
             Ok(found) => {
+                self.nowhere.remove(&url);
                 self.known.insert(url, Some(found));
             }
             Err(why) if why.passing => {
                 self.unreached.insert(url);
             }
             Err(_) => {
+                self.nowhere.remove(&url);
                 self.known.insert(url, None);
             }
         }
@@ -601,5 +638,53 @@ mod tests {
         store.finish(slow.clone(), Ok(Linked::Page(preview.clone())));
         assert_eq!(store.get(&slow), PreviewState::Ready(&preview));
         assert_eq!(store.try_again(), 0);
+    }
+
+    #[test]
+    fn a_page_no_host_goes_by_the_name_of_is_nowhere_until_it_answers() {
+        let (mut store, mut requests) = PreviewStore::new();
+        let named = "https://somthing.cmo/".to_string();
+        let asked = |requests: &mut tokio::sync::mpsc::Receiver<String>| requests.try_recv().ok();
+        assert_eq!(store.get(&named), PreviewState::Loading);
+        assert!(!store.is_nowhere(&named), "not before it was asked for");
+        assert_eq!(asked(&mut requests).as_ref(), Some(&named));
+        assert!(store.begin(&named));
+        store.finish(named.clone(), Ok(Linked::Nowhere));
+
+        // Nothing is shown for it, and nothing asked.
+        assert!(store.is_nowhere(&named));
+        assert_eq!(store.get(&named), PreviewState::Nothing);
+        assert_eq!(asked(&mut requests), None);
+
+        // A new look: it is asked again, as what was not reached is,
+        // for the system may have had nobody to ask. Nothing is
+        // expected of it meanwhile: no room is kept, and it is nowhere
+        // still, so a name that is none looks the same at every look.
+        assert_eq!(store.try_again(), 1);
+        assert_eq!(store.get(&named), PreviewState::Nothing);
+        assert!(store.is_nowhere(&named));
+        assert_eq!(asked(&mut requests).as_ref(), Some(&named));
+        assert!(store.begin(&named));
+        store.finish(named.clone(), Ok(Linked::Nowhere));
+        assert!(store.is_nowhere(&named));
+
+        // Not reached, for whatever reason: as it was. Answered, with a
+        // page or with a no: somewhere after all.
+        let page = LinkPreview { title: "Here".into(), description: None, image: None, icon: None, site: "somthing.cmo".into() };
+        for (found, somewhere) in [
+            (Err(Unfetched { reason: "timed out".into(), passing: true }), false),
+            (Err(Unfetched::for_good("404")), true),
+            (Ok(Linked::Page(page.clone())), true),
+        ] {
+            let (mut store, _requests) = PreviewStore::new();
+            let _ = store.get(&named);
+            assert!(store.begin(&named));
+            store.finish(named.clone(), Ok(Linked::Nowhere));
+            assert_eq!(store.try_again(), 1);
+            let _ = store.get(&named);
+            assert!(store.begin(&named));
+            store.finish(named.clone(), found.clone());
+            assert_eq!(store.is_nowhere(&named), !somewhere, "{found:?}");
+        }
     }
 }

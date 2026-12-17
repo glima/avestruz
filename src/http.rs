@@ -85,6 +85,33 @@ fn unfetched(error: &reqwest::Error) -> Unfetched {
     Unfetched { reason: error.to_string(), passing }
 }
 
+/// How long the system is given to say whether a name is that of a
+/// host. It was asked a moment before, by whatever failed to reach that
+/// host, and knows.
+const NAME_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether the host `url` names is none: the system, asked for its
+/// address, says that nothing goes by that name, or nothing that has an
+/// address. Not where it could not find out, as with no network, nor
+/// where it was not heard from in time: only a no is one.
+pub async fn names_no_host(url: &str) -> bool {
+    let Some(host) = reqwest::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_string)) else {
+        return false;
+    };
+    let asked = tokio::task::spawn_blocking(move || dns_lookup::lookup_host(&host).map(drop));
+    match tokio::time::timeout(NAME_WAIT, asked).await {
+        Ok(Ok(Err(why))) => is_no_host(why.kind()),
+        _ => false,
+    }
+}
+
+/// Whether a lookup that failed as `kind` says that there is no such
+/// host, and not that it could not be found out.
+fn is_no_host(kind: dns_lookup::LookupErrorKind) -> bool {
+    use dns_lookup::LookupErrorKind::{NoData, NoName};
+    matches!(kind, NoName | NoData)
+}
+
 /// What is at `url`, if it answers with success and is no more than
 /// `max_bytes` long.
 pub async fn get(http: &reqwest::Client, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
@@ -269,7 +296,9 @@ pub async fn get_page_head(http: &reqwest::Client, url: &str, max_bytes: usize) 
 
 #[cfg(test)]
 mod tests {
-    use super::{client, get_or_why, head_end, is_audio, is_html, is_video, name_tls_provider, status_passes};
+    use super::{
+        client, get_or_why, head_end, is_audio, is_html, is_no_host, is_video, name_tls_provider, names_no_host, status_passes,
+    };
     use reqwest::StatusCode;
 
     #[test]
@@ -351,5 +380,26 @@ mod tests {
         // And with the one named, there is a client to be had.
         name_tls_provider();
         let _ = client();
+    }
+
+    #[test]
+    fn only_a_no_from_the_system_makes_a_name_that_of_no_host() {
+        use dns_lookup::LookupErrorKind::{Again, Fail, IO, NoData, NoName, System, Unknown};
+        // There is none by that name, or none with an address.
+        assert!(is_no_host(NoName) && is_no_host(NoData));
+        // It could not find out: no network, a server that failed.
+        for kind in [Again, Fail, System, Unknown, IO] {
+            assert!(!is_no_host(kind), "{kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_that_is_there_or_an_address_that_names_none_is_not_the_name_of_no_host() {
+        // This machine, which the system knows without asking anyone.
+        assert!(!names_no_host("https://localhost/a/page").await);
+        assert!(!names_no_host("https://127.0.0.1/").await);
+        // Nothing to ask about.
+        assert!(!names_no_host("not an address").await);
+        assert!(!names_no_host("mailto:someone@example.com").await);
     }
 }

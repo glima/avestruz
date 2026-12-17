@@ -701,10 +701,24 @@ const PILL_FACE_TIMES: f32 = 1.0;
 /// picture and their name (see [`emoji_text::pill`]). `stressed`, all of
 /// it is bold: what says what the columns of a table are.
 fn spanned<'a>(segments: &'a [Segment], context: &RowContext<'a>, faces: &LazyCell<Faces>, stressed: bool) -> Spanned<'a> {
-    let RowContext { profiles, images, accent, sizes, .. } = *context;
+    let RowContext { profiles, images, previews, accent, sizes, .. } = *context;
     let bold = Style { bold: true, ..Style::default() };
     let mut said = Spanned { spans: Vec::with_capacity(segments.len()), emoji: Vec::new(), faces: Vec::new(), pills: Vec::new() };
     for segment in segments {
+        // What the note wrote as the name of a site, which turned out
+        // to be the name of none when its page was asked for: no link,
+        // and as it was written.
+        if let Segment::Link { url, written: Some(written), .. } = segment
+            && previews.is_nowhere(url)
+        {
+            let style = Style { bold: written.style.bold || stressed, ..written.style };
+            said.spans.push(if style.is_plain() {
+                span(written.text.as_str())
+            } else {
+                faces.styled(&written.text, style, sizes.text())
+            });
+            continue;
+        }
         let link = NoteLink::of(segment);
         let linked = |shown: Span<'a, NoteLink>| match link.clone() {
             Some(link) => shown.link(link),
@@ -2419,7 +2433,7 @@ mod tests {
         let url = "https://example.com/a/page";
         let linking = note(&format!("worth reading\n{url}"));
         // The same, as far as its text goes, with nothing to preview.
-        let plain = note("worth reading\nexample.com/a/page");
+        let plain = note("worth reading\nwhere the page says");
         let height = |images: &ImageStore, previews: &PreviewStore| measured_height_in(&linking, images, previews, SIZE, WIDTH);
 
         // While the page is asked, room is kept for its card.
@@ -2622,9 +2636,43 @@ mod tests {
     fn a_page_with_nothing_to_say_gets_no_card_and_leaves_no_gap() {
         let url = "https://example.com/a/page";
         let linking = note(&format!("worth reading\n{url}"));
-        let plain = note("worth reading\nexample.com/a/page");
+        let plain = note("worth reading\nwhere the page says");
         let silent = measured_height_in(&linking, &no_images(), &previews_knowing(url, None), SIZE, WIDTH);
         assert_eq!(silent, measured_height(&plain));
+    }
+
+    #[test]
+    fn a_site_a_note_names_is_previewed_as_one_it_links_to_and_is_no_link_if_no_host_goes_by_the_name() {
+        let url = "https://example.com/a/page";
+        let naming = note("worth reading\nExample.com/a/page");
+        let linking = note(&format!("worth reading\n{url}"));
+        let plain = note("worth reading\nwhere the page says");
+        let height = |note: &Note, previews: &PreviewStore| measured_height_in(note, &no_images(), previews, SIZE, WIDTH);
+        // What clicks down the row lead to, a little way in from its
+        // left, where the name is: the page among them, or not.
+        let leads = |previews: &PreviewStore| clicked_down(20.0, |point| clicked(&naming, previews, false, false, point));
+        let nowhere = || {
+            let (mut previews, _requests) = PreviewStore::new();
+            previews.begin(&url.to_string());
+            previews.finish(url.to_string(), Ok(Linked::Nowhere));
+            previews
+        };
+
+        // Its page is asked, with room kept for its card, and has one
+        // or none: all as the page a note links to.
+        let said = previews_knowing(url, Some(page(Some("What it says."), None)));
+        for previews in [no_previews(), previews_knowing(url, None), said] {
+            assert_eq!(height(&naming, &previews), height(&linking, &previews));
+            assert!(leads(&previews).iter().any(|led| led == "page"), "{:?}", leads(&previews));
+        }
+
+        // No host goes by the name: it is text again, as tall as text
+        // is, and a click on it is one on the row. An address written
+        // whole is the link it was.
+        assert_eq!(height(&naming, &nowhere()), measured_height(&plain));
+        assert!(!leads(&nowhere()).iter().any(|led| led == "page"), "{:?}", leads(&nowhere()));
+        let whole = clicked_down(20.0, |point| clicked(&linking, &nowhere(), false, false, point));
+        assert!(whole.iter().any(|led| led == "page"), "{whole:?}");
     }
 
     #[test]

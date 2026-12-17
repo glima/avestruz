@@ -27,6 +27,11 @@
 //! hyphens: one written in other letters is not looked for. A name that
 //! is part of something else is not one: after an `@` it is where
 //! somebody's mail goes, or who they say they are (NIP-05).
+//!
+//! That tells what may be a site's name, and not that there is such a
+//! site. Its page is asked what it says of itself, as that of any link
+//! is (see [`crate::previews`]), and where the system then says that no
+//! host goes by the name, the name is text again, as it was written.
 
 use std::collections::HashSet;
 use std::path::PathBuf;

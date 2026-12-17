@@ -110,6 +110,14 @@ const MAX_NOTE_EMOJI: usize = 200;
 /// letters are all as wide as the widest.
 const CODE_CHARS_PER_FOUR: usize = 5;
 
+/// What a note says where it names a site without the `https://`
+/// before it, and how the text it says it in is set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AsWritten {
+    pub text: String,
+    pub style: Style,
+}
+
 /// One piece of a note, in reading order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Segment {
@@ -119,7 +127,10 @@ pub enum Segment {
     /// struck out, code, or quoted (see [`markdown`]). Without its marks.
     Styled { text: String, style: Style },
     /// A web link: where it goes, and the shorter text that stands for it.
-    Link { url: String, label: String },
+    /// `written` is what the note says there, of a site it names without
+    /// the `https://` before it (see [`domains`]): what the name is
+    /// shown as again if no host goes by it.
+    Link { url: String, label: String, written: Option<AsWritten> },
     /// Someone mentioned by key (`nostr:npub1…`, `nostr:nprofile1…`). Shown
     /// by name once their profile is known.
     Mention(PublicKey),
@@ -1132,7 +1143,7 @@ impl<'a> Builder<'a> {
                     if !before.is_empty() {
                         self.words(before, style);
                     }
-                    self.named_site(&url);
+                    self.named_site(&url, AsWritten { text: name.to_string(), style });
                 }
                 // Not an address after all: as it is written.
                 Err(_) => self.words(&rest[..before.len() + name.len()], style),
@@ -1144,13 +1155,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A site the note names without `https://` before it, which `url`
-    /// is the address of: a link to it, standing in the text as its
-    /// address made short, as any link does. Nothing more is made of it:
-    /// a name dropped in a sentence is not a page set before whoever
-    /// reads, so no preview of it stands under the line, and no picture
-    /// or video is fetched for what its path ends in.
-    fn named_site(&mut self, url: &Url) {
+    /// A site the note names without `https://` before it, as `written`,
+    /// which `url` is the address of: a link to it, standing in the text
+    /// as its address made short, as any link does, and previewed under
+    /// its line as any page linked to is. No picture or video is fetched
+    /// for what its path ends in: a name is that of a site, and a file
+    /// called so is far more often just called so.
+    fn named_site(&mut self, url: &Url, written: AsWritten) {
+        let card = if self.prose { None } else { self.card_of(url) };
         if self.content.first_link.is_none() {
             self.content.first_link = Some(url.to_string());
         }
@@ -1158,7 +1170,39 @@ impl<'a> Builder<'a> {
         if !self.full {
             let label = link_label(url);
             let chars = label.chars().count();
-            self.whole(Segment::Link { url: url.to_string(), label }, chars);
+            self.whole(Segment::Link { url: url.to_string(), label, written: Some(written) }, chars);
+            self.card_under(card);
+        }
+    }
+
+    /// Have the page at `url` among those the note shows a preview of,
+    /// if it may be one: the last pages linked to are the ones previewed,
+    /// wherever in the note they are; one linked to again, where it last
+    /// is. Which of the previews stands under the line this link is in,
+    /// if one does: this is then the last time its page is linked to.
+    fn card_of(&mut self, url: &Url) -> Option<usize> {
+        if !may_be_page(url) {
+            return None;
+        }
+        let page = url.to_string();
+        let times = self.linked.entry(page.clone()).or_default();
+        *times += 1;
+        let card = self.cards.iter().position(|(card, last)| *card == page && last == times);
+        let previews = &mut self.content.previews;
+        previews.retain(|known| *known != page);
+        previews.push(page);
+        if previews.len() > MAX_NOTE_PREVIEWS {
+            previews.remove(0);
+        }
+        card
+    }
+
+    /// Have the preview `card` stand under the line the link that was
+    /// just added is in, if the link does stand there: not one that was
+    /// cut, nor one in a table.
+    fn card_under(&mut self, card: Option<usize>) {
+        if let Some(which) = card.filter(|_| !self.full && !self.in_cell) {
+            self.waiting.push(which);
         }
     }
 
@@ -1169,23 +1213,7 @@ impl<'a> Builder<'a> {
     fn link(&mut self, url: Url, label: Option<&str>, style: Style) {
         let sound = is_audio(&url, self.said_of(&url));
         let video = sound || is_video(&url, self.said_of(&url));
-        // The last pages linked to are the ones previewed, wherever in
-        // the note they are; one linked to again, where it last is.
-        let mut card = None;
-        if !video && !self.prose && may_be_page(&url) {
-            let page = url.to_string();
-            // Whether this is the last time a page that is previewed is
-            // linked to: its preview stands under this line.
-            let times = self.linked.entry(page.clone()).or_default();
-            *times += 1;
-            card = self.cards.iter().position(|(card, last)| *card == page && last == times);
-            let previews = &mut self.content.previews;
-            previews.retain(|known| *known != page);
-            previews.push(page);
-            if previews.len() > MAX_NOTE_PREVIEWS {
-                previews.remove(0);
-            }
-        }
+        let card = if video || self.prose { None } else { self.card_of(&url) };
         // The first link is the first of all of the note, past where its
         // text is cut too: a video, or what a link in the text may be.
         if self.content.first_link.is_none() && (video || (!is_image(&url) && matches!(url.scheme(), "http" | "https"))) {
@@ -1202,12 +1230,8 @@ impl<'a> Builder<'a> {
         } else if matches!(url.scheme(), "http" | "https") {
             let label = labelled(&url, label);
             let chars = label.chars().count();
-            self.whole(Segment::Link { url: url.to_string(), label }, chars);
-            // Under the line the link stands in, if it does stand there:
-            // not one that was cut, nor one in a table.
-            if let Some(which) = card.filter(|_| !self.full && !self.in_cell) {
-                self.waiting.push(which);
-            }
+            self.whole(Segment::Link { url: url.to_string(), label, written: None }, chars);
+            self.card_under(card);
         } else {
             // Other schemes are not followed, so they are not dressed as links.
             self.text(url.as_str(), style);
@@ -1620,6 +1644,7 @@ impl Content {
 
 #[cfg(test)]
 mod tests {
+    use super::AsWritten;
     use super::{
         Attachment, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, Tagged,
         imeta, link_label, parse, parse_article, parse_highlight, parse_tagged,
@@ -1640,7 +1665,14 @@ mod tests {
     }
 
     fn link(url: &str, label: &str) -> Segment {
-        Segment::Link { url: url.to_string(), label: label.to_string() }
+        Segment::Link { url: url.to_string(), label: label.to_string(), written: None }
+    }
+
+    /// The link a site is that a note names without `https://`, as
+    /// `written` among text set in `style`.
+    fn named(url: &str, label: &str, written: &str, style: Style) -> Segment {
+        let written = AsWritten { text: written.to_string(), style };
+        Segment::Link { url: url.to_string(), label: label.to_string(), written: Some(written) }
     }
 
     /// What a note says, as the pieces of its text: without where the
@@ -1676,6 +1708,7 @@ mod tests {
     const BOLD: Style = Style { bold: true, italic: false, strike: false, code: false, quiet: false, heading: 0 };
     const ITALIC: Style = Style { italic: true, bold: false, ..BOLD };
     const CODE: Style = Style { code: true, bold: false, ..BOLD };
+    const PLAIN: Style = Style { bold: false, ..BOLD };
 
     #[test]
     fn what_a_note_marks_is_set_so_and_read_for_links_and_hashtags_like_the_rest() {
@@ -1696,7 +1729,7 @@ mod tests {
     }
 
     #[test]
-    fn a_site_named_without_its_scheme_is_a_link_to_it_and_no_more() {
+    fn a_site_named_without_its_scheme_is_a_link_to_it_and_previewed_as_a_page_linked_to_is() {
         // What tells one is the list the system has (see `domains`).
         assert!(
             crate::nostr::domains::list_is_there(),
@@ -1704,20 +1737,26 @@ mod tests {
         );
         assert_eq!(
             segments("subscribe to my onlytrains.com"),
-            [text("subscribe to my "), link("https://onlytrains.com/", "onlytrains.com")]
+            [text("subscribe to my "), named("https://onlytrains.com/", "onlytrains.com", "onlytrains.com", PLAIN)]
         );
         assert_eq!(
             segments("**see** GitHub.com/rust-lang, damus.io. Or www.example.org?"),
             [
                 styled("see", BOLD),
                 text(" "),
-                link("https://github.com/rust-lang", "github.com/rust-lang"),
+                named("https://github.com/rust-lang", "github.com/rust-lang", "GitHub.com/rust-lang", PLAIN),
                 text(", "),
-                link("https://damus.io/", "damus.io"),
+                named("https://damus.io/", "damus.io", "damus.io", PLAIN),
                 text(". Or "),
-                link("https://www.example.org/", "example.org"),
+                named("https://www.example.org/", "example.org", "www.example.org", PLAIN),
                 text("?"),
             ]
+        );
+        // It is kept as it was written, and as the text it was written
+        // in is set: what it is shown as again if it names no site.
+        assert_eq!(
+            segments("**try Example.com**"),
+            [styled("try ", BOLD), named("https://example.com/", "example.com", "Example.com", BOLD)]
         );
         // What is no site's name is as it is written; and so is what is
         // part of something else, or in code.
@@ -1728,20 +1767,29 @@ mod tests {
         // With its scheme it is the link it always was, once.
         assert_eq!(segments("https://example.com/a"), [link("https://example.com/a", "example.com/a")]);
 
-        // It is the first link there is to open, and nothing is fetched
-        // for it: no preview of the page, and no picture.
-        let content = parse("look at example.com/cat.png and example.com/page", 10_000);
+        // It is the first link there is to open. Its page is previewed
+        // under the line that names it, as one linked to is; and no
+        // picture is fetched for a name that ends as a picture's does.
+        let content = parse("look at example.com/cat.png and example.com/page\nor not", 10_000);
         assert_eq!(content.first_link.as_deref(), Some("https://example.com/cat.png"));
-        assert!(content.previews.is_empty() && content.images.is_empty() && content.videos.is_empty());
+        assert_eq!(content.previews, ["https://example.com/page"]);
+        assert!(content.images.is_empty() && content.videos.is_empty());
         assert_eq!(
             content.segments,
             [
                 text("look at "),
-                link("https://example.com/cat.png", "example.com/cat.png"),
+                named("https://example.com/cat.png", "example.com/cat.png", "example.com/cat.png", PLAIN),
                 text(" and "),
-                link("https://example.com/page", "example.com/page")
+                named("https://example.com/page", "example.com/page", "example.com/page", PLAIN),
+                Segment::Preview(0),
+                text("or not"),
             ]
         );
+        // Of the last two pages, however each is written; one that is
+        // named and linked to is one page.
+        let content =
+            parse("one.example.com, https://two.example.com/ and three.example.com, or https://three.example.com", 10_000);
+        assert_eq!(content.previews, ["https://two.example.com/", "https://three.example.com/"]);
         // Cut with the text, whole or not at all.
         assert_eq!(parse("see onlytrains.com now", 10).segments, [text("see\u{2026}")]);
     }
@@ -1844,7 +1892,7 @@ mod tests {
     fn a_long_link_gets_a_short_label() {
         let url = format!("https://example.com/{}", "x".repeat(100));
         let parsed = segments(&url);
-        let [Segment::Link { url: target, label }] = &parsed[..] else {
+        let [Segment::Link { url: target, label, .. }] = &parsed[..] else {
             panic!("one link");
         };
         assert_eq!(target, &url, "the address is whole");

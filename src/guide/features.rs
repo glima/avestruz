@@ -1198,9 +1198,18 @@
 //! without `https://` before it is a link to it all the same, where its
 //! name ends as a site's does, which the Public Suffix List the system
 //! has tells ([`crate::nostr::domains`] says what counts: `primal.net`
-//! and `damus.io` do, `main.rs` and `It.Now` don't). Such a name is a
-//! link and no more: no preview stands under it, and nothing is fetched
-//! for it;
+//! and `damus.io` do, `main.rs` and `It.Now` don't). Its page is
+//! previewed under its line as that of any link is (see
+//! [Link previews](#link-previews)), and no picture or video is fetched
+//! for a name that ends as a file's does. If it is not reached, and the
+//! system says that no host goes by that name
+//! ([`names_no_host`](crate::http::names_no_host)), it was a slip of
+//! the keys or two words after all: it is text again, as it was
+//! written, and no link. That is known of the names whose pages are
+//! asked, which are the last two of a note; where the system could not
+//! find out, as with no network, the name stays a link, and one that
+//! was text is asked again when the popup next opens or Refresh is
+//! pressed, staying text until it answers;
 //! people mentioned show each as a pill in the line, their picture, small
 //! and round, and their name, on a faint ground with a line around it,
 //! which is in the accent colour under the pointer, and a click on it
