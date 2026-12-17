@@ -575,9 +575,11 @@ fn has_extension(url: &Url, extensions: &[&str]) -> bool {
 }
 
 /// Whether `url` is a picture this client can fetch and show: an `https`
-/// address (nothing else is fetched) whose path ends like a picture's.
-fn is_image(url: &Url) -> bool {
-    url.scheme() == "https" && has_extension(url, &IMAGE_EXTENSIONS)
+/// address (nothing else is fetched) whose path ends like a picture's,
+/// or that the note calls one (`said`).
+fn is_image(url: &Url, said: Option<&Attachment>) -> bool {
+    let called_one = said.and_then(|said| said.kind.as_deref()).is_some_and(http::is_image);
+    url.scheme() == "https" && (has_extension(url, &IMAGE_EXTENSIONS) || called_one)
 }
 
 /// Whether `url` is a video this client can fetch and play: an `https`
@@ -1213,17 +1215,18 @@ impl<'a> Builder<'a> {
     fn link(&mut self, url: Url, label: Option<&str>, style: Style) {
         let sound = is_audio(&url, self.said_of(&url));
         let video = sound || is_video(&url, self.said_of(&url));
-        let card = if video || self.prose { None } else { self.card_of(&url) };
+        let picture = !video && is_image(&url, self.said_of(&url));
+        let card = if video || picture || self.prose { None } else { self.card_of(&url) };
         // The first link is the first of all of the note, past where its
         // text is cut too: a video, or what a link in the text may be.
-        if self.content.first_link.is_none() && (video || (!is_image(&url) && matches!(url.scheme(), "http" | "https"))) {
+        if self.content.first_link.is_none() && (video || (!picture && matches!(url.scheme(), "http" | "https"))) {
             self.content.first_link = Some(url.to_string());
         }
         self.gap = false;
         if video {
             self.video(&url, sound);
             self.gap = true;
-        } else if is_image(&url) {
+        } else if picture {
             self.image(&url);
             self.gap = true;
         } else if self.full {
@@ -2348,6 +2351,30 @@ mod tests {
         let content = parse_attached("https://example.com/cat.png https://example.com/dog.png", 100, &[known]);
         assert_eq!(content.images[0].size, Some((1200, 800)));
         assert_eq!(content.images[1].size, None);
+    }
+
+    #[test]
+    fn what_the_note_calls_a_picture_is_one_whatever_its_address_ends_in() {
+        // As a server that names files by what is in them does (BUD-01
+        // allows the address without an extension).
+        let address = "https://cdn.example.com/b1674191a88ec5cdd733e4240a81803105dc412d6c6708d53ab94fc248f4f553";
+        let said = |kind: &str| imeta(&tag(&["imeta", &format!("url {address}"), &format!("m {kind}"), "dim 640x480"])).unwrap();
+        let content = parse_attached(&format!("look\n{address}"), 10_000, &[said("image/jpeg")]);
+        assert_eq!(content.segments, [text("look"), Segment::Picture(0)]);
+        assert_eq!(content.images[0].size, Some((640, 480)));
+        // It is nothing else as well: no page to preview, and not what
+        // Space opens.
+        assert!(content.previews.is_empty() && content.first_link.is_none());
+
+        // Called nothing, or something else, it is the link it was.
+        for content in [parse(&format!("look\n{address}"), 10_000), parse_attached(address, 10_000, &[said("application/pdf")])] {
+            assert!(content.images.is_empty());
+            assert_eq!(content.previews, [address]);
+        }
+        // And only where it is fetched.
+        let insecure = address.replace("https", "http");
+        let known = imeta(&tag(&["imeta", &format!("url {insecure}"), "m image/jpeg"])).unwrap();
+        assert!(parse_attached(&insecure, 10_000, &[known]).images.is_empty());
     }
 
     #[test]

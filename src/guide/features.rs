@@ -1224,7 +1224,9 @@
 //! click is the line's, not the pill's, and the pill stays as it is
 //! under the pointer; a line cut for length is cut between two people,
 //! never through one. Hashtags are picked
-//! out; images and videos show where they were linked, between what is
+//! out; images and videos show where they were linked (a picture is
+//! what its address ends as one, or what the note's NIP-92 `imeta` tag
+//! calls one, whatever its address ends in), between what is
 //! said before them and what is said after, in the order it was written,
 //! and never under text that came after them. Only one linked in a cell
 //! of a table, or past where a long note is cut, shows under the text.

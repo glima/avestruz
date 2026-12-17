@@ -245,6 +245,11 @@ pub fn is_video(content_type: &str) -> bool {
     is_of(content_type, "video/")
 }
 
+/// Whether what a note calls `content_type` is a picture.
+pub fn is_image(content_type: &str) -> bool {
+    is_of(content_type, "image/")
+}
+
 /// Whether what a note calls `content_type` is sound alone.
 pub fn is_audio(content_type: &str) -> bool {
     is_of(content_type, "audio/")
