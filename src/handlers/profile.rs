@@ -45,6 +45,15 @@ fn shown_among(shown: Option<AppOnShow>, before: &[App], after: &[App]) -> Optio
     Some(AppOnShow { which, ..shown })
 }
 
+/// Who `account` follows now, if that is what was just learnt: the
+/// `lists` of `person` are its own, the relays were asked for them
+/// (`asked`) and not the store alone, and it has a contact list. What
+/// the relays were asked for is the newest list any of them has, or
+/// the store: who the account follows, wherever that was last changed.
+fn follows_now(account: Option<PublicKey>, person: PublicKey, asked: bool, lists: PersonLists) -> Option<Vec<PublicKey>> {
+    lists.following.filter(|_| asked && account == Some(person))
+}
+
 impl AppModel {
     /// Whether the profile of `public_key` is the page on show.
     fn profile_on_show(&self, public_key: PublicKey) -> bool {
@@ -225,6 +234,12 @@ impl AppModel {
     /// nothing moves for it. The relays themselves, if they are on show
     /// under it, may come to be others: the row being read among the
     /// notes is then kept where it is.
+    ///
+    /// The account's own, asked of the relays, are who it follows now:
+    /// others than the applet knew, if its contact list was changed
+    /// from another client since it was last asked. The feed then
+    /// starts over with them, as when it is changed from here (see
+    /// [`follows_now`] and [`Self::set_follows`]).
     pub fn handle_person_lists_loaded(
         &mut self,
         person: PublicKey,
@@ -253,7 +268,11 @@ impl AppModel {
                 state.notes.held.set(Some(*held));
             }
         }
-        Task::none()
+        let account = self.account.as_ref().map(|account| account.public_key);
+        match follows_now(account, person, asked, lists) {
+            Some(follows) => self.set_follows(follows),
+            None => Task::none(),
+        }
     }
 
     /// How many relays `person` lists was pressed, on their profile: show
@@ -459,10 +478,28 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::shown_among;
+    use super::{follows_now, shown_among};
     use crate::nostr::app::App;
+    use crate::nostr::client::PersonLists;
     use crate::state::AppOnShow;
     use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
+
+    #[test]
+    fn who_the_account_follows_is_what_the_relays_say_of_its_own_lists_and_nothing_else() {
+        let (account, other, followed) =
+            (Keys::generate().public_key(), Keys::generate().public_key(), Keys::generate().public_key());
+        let lists = |following: Option<Vec<_>>| PersonLists { following, relays: None };
+        // Its own, asked of the relays: who it follows, were it nobody.
+        assert_eq!(follows_now(Some(account), account, true, lists(Some(vec![followed]))), Some(vec![followed]));
+        assert_eq!(follows_now(Some(account), account, true, lists(Some(vec![]))), Some(vec![]));
+        // Not what the store alone has, which is what the applet knew;
+        // not a list that was not found, which is no word that there
+        // is none; and not anybody else's, nor with nobody signed in.
+        assert_eq!(follows_now(Some(account), account, false, lists(Some(vec![followed]))), None);
+        assert_eq!(follows_now(Some(account), account, true, lists(None)), None);
+        assert_eq!(follows_now(Some(account), other, true, lists(Some(vec![followed]))), None);
+        assert_eq!(follows_now(None, account, true, lists(Some(vec![followed]))), None);
+    }
 
     #[test]
     fn the_app_on_show_stays_the_one_it_was_when_the_list_of_them_changes() {

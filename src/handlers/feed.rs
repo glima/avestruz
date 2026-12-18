@@ -858,6 +858,12 @@ impl AppModel {
     /// Refresh was pressed: the newest notes of the feed, shown as soon as
     /// they are here, with whatever waited already. While who is followed
     /// isn't known, that is asked first.
+    ///
+    /// Who is followed is asked again as well: the applet runs for days,
+    /// and the account's contact list may have been changed from another
+    /// client meanwhile. If it follows others than it did, the feed
+    /// starts over with them, as when it is changed from here (see
+    /// [`Self::set_follows`]).
     pub fn handle_refresh_feed(&mut self) -> Task<cosmic::Action<Message>> {
         if self.follows.is_none() {
             return self.load_contacts();
@@ -867,7 +873,7 @@ impl AppModel {
         self.following.show_when_fetched = true;
         self.feed_checked_at = Some(Instant::now());
         // One may be on its way already, asked for in passing: it will do.
-        self.fetch_feed(self.following.id, FeedPage::Newest)
+        Task::batch([self.fetch_feed(self.following.id, FeedPage::Newest), self.ask_for_contacts()])
     }
 
     /// Scroll the feed to where it was left: the scroller has the place of
@@ -1006,6 +1012,18 @@ impl AppModel {
         })
     }
 
+    /// Ask the relays who the account follows, for the feed as it is now:
+    /// the newest contact list any of them has, or the store.
+    fn ask_for_contacts(&self) -> Task<cosmic::Action<Message>> {
+        let (Some(service), Some(account)) = (self.nostr.clone(), self.account.as_ref().map(|account| account.public_key)) else {
+            return Task::none();
+        };
+        let feed = self.following.id;
+        Task::perform(async move { service.fetch_contacts(account).await }, move |result| {
+            cosmic::Action::App(Message::ContactsLoaded { feed, source: Source::Relays, result })
+        })
+    }
+
     /// The account's contact list was read from the store, or came back
     /// from the relays, asked for the feed `feed`: if that is not the feed
     /// any more, neither is the answer.
@@ -1026,16 +1044,7 @@ impl AppModel {
                     Ok(Some(follows)) => self.set_follows(follows),
                     _ => Task::none(),
                 };
-                let (Some(service), Some(account)) =
-                    (self.nostr.clone(), self.account.as_ref().map(|account| account.public_key))
-                else {
-                    return shown;
-                };
-                let feed = self.following.id;
-                let asked = Task::perform(async move { service.fetch_contacts(account).await }, move |result| {
-                    cosmic::Action::App(Message::ContactsLoaded { feed, source: Source::Relays, result })
-                });
-                Task::batch([shown, asked])
+                Task::batch([shown, self.ask_for_contacts()])
             }
             (Source::Relays, Ok(Some(follows))) => self.set_follows(follows),
             // No list anywhere: the account follows nobody.

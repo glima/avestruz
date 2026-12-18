@@ -394,6 +394,15 @@
 //! And not at all while one of the relays doesn't answer: it may be the one
 //! that has the list.
 //!
+//! Who the account follows is asked when it signs in, and the applet
+//! runs for days: a contact list changed from another client meanwhile
+//! is learnt of when **Refresh** is pressed, and when the account's own
+//! profile is opened, which asks the relays for its lists as any
+//! profile does. The feed then starts over with who is followed, as
+//! when that is changed from here, and the profile says how many they
+//! are now. Not at any other time: a feed does not start over under
+//! its reader.
+//!
 //! Where: [`crate::nostr::contacts`].
 //!
 //! # Settings
