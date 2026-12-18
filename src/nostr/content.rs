@@ -1124,7 +1124,13 @@ impl<'a> Builder<'a> {
                 Token::LineBreak => self.text("\n", style),
                 Token::Hashtag(tag) => {
                     let tag = tag.trim_start_matches('#');
-                    self.whole(Segment::Hashtag(tag.to_string()), tag.chars().count() + 1);
+                    // A number is a number: the second of something
+                    // (`#2`), and no subject anybody writes under.
+                    if tag.bytes().all(|byte| byte.is_ascii_digit()) {
+                        self.text(&format!("#{tag}"), style);
+                    } else {
+                        self.whole(Segment::Hashtag(tag.to_string()), tag.chars().count() + 1);
+                    }
                 }
                 // Links were seen to above.
                 Token::Url(_) => {}
@@ -2279,6 +2285,16 @@ mod tests {
         // Past where the text is cut, it is still the note's first.
         let long = format!("{} {page}", "word ".repeat(FEED_NOTE_MAX_CHARS));
         assert_eq!(first(&long).as_deref(), Some(page));
+    }
+
+    #[test]
+    fn a_number_after_a_hash_is_a_number_and_no_hashtag() {
+        assert_eq!(
+            segments("[In-Depth Econ #2]: the second, #2024 and #1"),
+            [text("[In-Depth Econ #2]: the second, #2024 and #1")]
+        );
+        // With a letter in it, it is one.
+        assert_eq!(segments("#2nd of #nostr"), [Segment::Hashtag("2nd".into()), text(" of "), Segment::Hashtag("nostr".into())]);
     }
 
     #[test]
