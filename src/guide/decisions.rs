@@ -394,24 +394,6 @@
 //!
 //! # What is not there yet
 //!
-//! Decided against, for now or for good:
-//!
-//! - **A global feed.** The feed is who the account follows.
-//! - **A wallet**, as above.
-//! - **Public bookmarks.**
-//! - **A standalone window.** It is a panel applet; a window of its own
-//!   may come.
-//! - **Direct messages, long-form articles, trending and hashtag feeds,
-//!   live streams and podcasts.** None is meant to
-//!   come: a link to any of them opens in the browser, or in a client
-//!   that has them.
-//!
-//! Not built yet:
-//!
-//! - Reading the feed from the account's inbox relays; they are asked
-//!   what names the account, and no more.
-//! - Notifications of new followers, and from the desktop while the
-//!   popup is closed, beyond the dot on the panel button.
 //! - Writing a highlight of a note or an article, or of anything but a
 //!   passage pasted from the web; being told that a note of the account's was
 //!   highlighted; a highlight's passage cut and shown in full, as a long
@@ -419,7 +401,8 @@
 //! - The account's own repost at the top of its feed as soon as it is
 //!   made: it is there the next time the feed is looked at.
 //! - A live subscription, in place of looking on a timer.
-//! - The pictures in notes kept on disk: only avatars and emoji are.
+//! - The pictures in notes kept on disk: only avatars, emoji and the
+//!   pictures taken of videos are.
 //! - A video larger than its row: full screen, or a window of its own.
 //! - YouTube in more than its smallest size, which takes playing
 //!   pictures and sound from two streams; its playlists.

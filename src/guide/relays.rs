@@ -83,7 +83,9 @@
 //!
 //! Only the relays the list says the account *writes to* become its own.
 //! The ones it says it reads are where other people send what is meant
-//! for it, and are not read from here yet.
+//! for it: they are asked what names the account, for its
+//! notifications, and nothing else (see
+//! [`NostrService::notifications`]).
 //!
 //! Where: the `Own` struct in [`crate::nostr::client`], and
 //! [`NostrService::use_relays_of`].
@@ -360,6 +362,7 @@
 //! [`public`]: crate::nostr::outbox::public
 //! [`Section::hindrances`]: crate::nostr::relay_lists::Section::hindrances
 //! [`NostrService::use_relays_of`]: crate::nostr::client::NostrService::use_relays_of
+//! [`NostrService::notifications`]: crate::nostr::client::NostrService::notifications
 //! [`NostrService::fetch_feed`]: crate::nostr::client::NostrService::fetch_feed
 //! [`NostrService::publish`]: crate::nostr::client::NostrService::publish
 //! [`FEED_PAGE`]: crate::nostr::client::FEED_PAGE
