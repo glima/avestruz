@@ -1321,6 +1321,9 @@
 //! items behind `-`, `*` or `+`, boxes to tick (`- [x]`), a rule (`---`),
 //! tables, links and pictures written `[with a label](https://…)`,
 //! `<https://…>`, `<br>`, and a `\` before a mark that is to stay one.
+//! What is quoted stands apart, quiet, beside a bar that runs down all
+//! of it, however many lines it wraps to: the quoted lines that follow
+//! one another are one quote, and it is cut where the text would be.
 //! A table is laid out in columns as wide as what they hold, each set
 //! left, right or in the middle as its `:---:` says; one too wide for the
 //! row is given the row and wraps what its cells hold. Nothing in a note
@@ -1339,6 +1342,13 @@
 //! whose address is given elsewhere (`[label][1]`), and HTML other than
 //! `<br>`. Lines are not joined into paragraphs: a note's line breaks are
 //! its author's.
+//!
+//! Some of what is shown is known to be Markdown, by where it was
+//! written, and is read as that: an article, and what an item on
+//! Stacker News says. There an item of a list is one though it is the
+//! only one, and a `\` before any punctuation is that punctuation
+//! (`Supply\&Demand`); an article's lines are joined into paragraphs
+//! besides.
 //!
 //! Where: [`crate::nostr::markdown`].
 //!
@@ -1403,7 +1413,8 @@
 //! more**. Pressed, it gives way to all of the item: who posted it,
 //! where and when; what it is called; what it links to, a press on
 //! which opens that page and not Stacker News; what it says, which is
-//! Markdown and shown as a note's text is, its pictures among it; what
+//! Markdown and shown as that (see [Markdown](#markdown)), its pictures
+//! among it; what
 //! its poll offers, each with how many of a hundred chose it and a bar
 //! as far across; what was put into it, how many answered, what was
 //! paid to have it higher up and what is offered for an answer; the
@@ -1412,9 +1423,11 @@
 //! those, **Open in the browser** and **Show less**. What it shows is
 //! as it was when the row came into view. Stacker News documents none
 //! of this for others: if it stops answering, such a link has no card
-//! again. Of what an item says the first two thousand characters are
-//! kept, and of an answer the first four hundred; nothing can be put
-//! into an item from here, nor answered.
+//! again. Of what an item says the first two thousand five hundred
+//! characters are kept, as it was written, and of an answer the first
+//! four hundred: less, so that it ends where a paragraph does, or a
+//! line, and under it an ellipsis on a line of its own. Nothing can be
+//! put into an item from here, nor answered.
 //!
 //! Where: [`crate::previews`], [`crate::x_post`], [`crate::stacker_news`],
 //! [`crate::views::components::link_preview`](mod@crate::views::components::link_preview).

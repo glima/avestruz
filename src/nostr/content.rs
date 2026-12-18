@@ -205,9 +205,8 @@ impl Segment {
             | Self::Article(_)
             | Self::Site(_)
             | Self::Preview(_) => " ".to_string(),
-            Self::Block(Block::Table(table)) => {
-                let cells =
-                    table.rows.iter().flatten().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
+            Self::Block(block @ (Block::Table(_) | Block::Quote(_))) => {
+                let cells = block.cells().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
                 format!(" {} ", cells.collect::<Vec<_>>().join(" "))
             }
         }
@@ -215,11 +214,11 @@ impl Segment {
 }
 
 /// Every piece of `segments` that stands in a line of text: those in the
-/// cells of its tables too, each where it stands.
+/// cells of its tables and in what it quotes too, each where it stands.
 pub fn inline(segments: &[Segment]) -> impl Iterator<Item = &Segment> {
     segments.iter().flat_map(|segment| -> Box<dyn Iterator<Item = &Segment>> {
         match segment {
-            Segment::Block(Block::Table(table)) => Box::new(table.rows.iter().flatten().flatten()),
+            Segment::Block(block @ (Block::Table(_) | Block::Quote(_))) => Box::new(block.cells().flatten()),
             other => Box::new(std::iter::once(other)),
         }
     })
@@ -911,7 +910,8 @@ impl<'a> Builder<'a> {
     }
 
     /// What stands apart from the text: a rule; lines of code, as many as
-    /// there is room for; a table, whole or not at all.
+    /// there is room for; a table, whole or not at all; what is quoted,
+    /// as much of it as there is room for, as text is.
     fn block(&mut self, block: Block<Vec<Run>>) {
         self.gap = false;
         let chars = |runs: &[Run]| -> usize {
@@ -954,11 +954,21 @@ impl<'a> Builder<'a> {
                     self.stand_apart(Segment::Block(block));
                 }
             }
+            Block::Quote(quoted) => {
+                // Read as the text is, in the room there is: it is cut
+                // where the text would be. Past the cut, only for what
+                // it sets aside.
+                let shown = !self.full;
+                let quoted = self.cell(quoted);
+                if shown && !quoted.is_empty() {
+                    self.stand_apart(Segment::Block(Block::Quote(quoted)));
+                }
+            }
         }
     }
 
-    /// The pieces the runs of one cell of a table come to. Past the cut,
-    /// none, and only what they set aside.
+    /// The pieces the runs of one cell of a table come to, or of what is
+    /// quoted. Past the cut, none, and only what they set aside.
     fn cell(&mut self, runs: Vec<Run>) -> Vec<Segment> {
         let text = std::mem::take(&mut self.content.segments);
         let lines = std::mem::replace(&mut self.content.line_chars, vec![0]);
@@ -1296,6 +1306,21 @@ pub fn parse_article(body: &str, tagged: &Tagged) -> Content {
     let mut builder = Builder::new(usize::MAX, tagged);
     builder.prose = true;
     for run in markdown::runs_of_prose(body.trim()) {
+        builder.run(run);
+    }
+    builder.finish()
+}
+
+/// What `text` says, which was written as Markdown somewhere else and
+/// is known to be that (an item on Stacker News): read as Markdown for
+/// sure, with its lines kept (see [`markdown::runs_of_markdown`]), and
+/// cut at `max_chars` characters of what it shows, with nothing kept of
+/// what is past the cut. As with an article, its pictures are all
+/// shown, and no page it links to is previewed under it.
+pub fn parse_markdown(text: &str, max_chars: usize, tagged: &Tagged) -> Content {
+    let mut builder = Builder::new(max_chars, tagged);
+    builder.prose = true;
+    for run in markdown::runs_of_markdown(text.trim()) {
         builder.run(run);
     }
     builder.finish()
@@ -1656,7 +1681,7 @@ mod tests {
     use super::AsWritten;
     use super::{
         Attachment, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, Highlight, NoteImage, NoteVideo, Quote, Segment, Source, Tagged,
-        imeta, link_label, parse, parse_article, parse_highlight, parse_tagged,
+        imeta, inline, link_label, parse, parse_article, parse_highlight, parse_markdown, parse_tagged,
     };
 
     /// As [`parse_tagged`], of a note that says only `attached` of what
@@ -1801,6 +1826,72 @@ mod tests {
         assert_eq!(content.previews, ["https://two.example.com/", "https://three.example.com/"]);
         // Cut with the text, whole or not at all.
         assert_eq!(parse("see onlytrains.com now", 10).segments, [text("see\u{2026}")]);
+    }
+
+    #[test]
+    fn what_a_note_quotes_stands_apart_and_is_read_as_its_text_is() {
+        let quiet = Style { quiet: true, ..PLAIN };
+        let content = parse("he said\n> to be, or **not**\n> see https://example.com/a/page\nand left", 10_000);
+        assert_eq!(
+            content.segments,
+            [
+                text("he said"),
+                Segment::Block(Block::Quote(vec![
+                    styled("to be, or ", quiet),
+                    styled("not", Style { bold: true, ..quiet }),
+                    styled("\nsee ", quiet),
+                    link("https://example.com/a/page", "example.com/a/page"),
+                ])),
+                text("and left"),
+            ]
+        );
+        // What it links to is what the note links to: the first link
+        // there is to open, and a page that is previewed, under the
+        // text, since a quote has no lines to stand it under.
+        assert_eq!(content.first_link.as_deref(), Some("https://example.com/a/page"));
+        assert_eq!(content.previews, ["https://example.com/a/page"]);
+        assert!(!content.segments.iter().any(|segment| matches!(segment, Segment::Preview(_))));
+        // Its words are among the note's, and what is in it is in a line
+        // of text, as what is in a cell of a table is.
+        let words: String = content.segments.iter().map(|piece| piece.words(&|_| String::new())).collect();
+        assert_eq!(words, "he said to be, or not\nsee example.com/a/page and left");
+        assert!(inline(&content.segments).any(|piece| matches!(piece, Segment::Link { .. })));
+
+        // It is cut where text would be, and what is after it is gone.
+        let long = format!("> {}\nafter", "a word and another ".repeat(20));
+        let cut = parse(&long, 60);
+        let [Segment::Block(Block::Quote(quoted))] = cut.segments.as_slice() else {
+            panic!("a quote and nothing else: {:?}", cut.segments);
+        };
+        let shown: String = quoted.iter().map(|piece| piece.words(&|_| String::new())).collect();
+        assert!(shown.ends_with('\u{2026}') && shown.chars().count() <= 61, "{shown:?}");
+        assert!(cut.whole.is_some());
+        // Past the cut it is not shown at all.
+        let past = parse(&format!("{}\n> quoted", "a word and another ".repeat(20)), 60);
+        assert!(!past.segments.iter().any(|segment| matches!(segment, Segment::Block(_))), "{:?}", past.segments);
+    }
+
+    #[test]
+    fn what_is_known_to_be_markdown_is_read_as_that_and_previews_nothing() {
+        let content = parse_markdown(
+            "*previous*:\n\n* [the first](https://example.com/a/page)\n\nSupply\\&Demand",
+            10_000,
+            &Tagged::default(),
+        );
+        assert_eq!(
+            content.segments,
+            [
+                styled("previous", Style { italic: true, ..PLAIN }),
+                text(":\n\n\u{2022} "),
+                link("https://example.com/a/page", "the first (example.com)"),
+                text("\n\nSupply&Demand"),
+            ]
+        );
+        assert!(content.previews.is_empty() && content.whole.is_none());
+        // Cut where it is told to, with nothing kept of the rest.
+        let cut = parse_markdown(&"a word and another ".repeat(20), 60, &Tagged::default());
+        assert!(matches!(cut.segments.as_slice(), [Segment::Text(shown)] if shown.ends_with('\u{2026}')));
+        assert!(cut.whole.is_none());
     }
 
     #[test]

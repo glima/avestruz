@@ -273,6 +273,11 @@ const HIGHLIGHT_BAR_WIDTH: f32 = 3.0;
 const HIGHLIGHT_BAR_ALPHA: f32 = 0.6;
 const HIGHLIGHT_GAP: f32 = 10.0;
 
+/// How much of the text's colour the bar is that what a note quotes
+/// stands beside: it is as wide as a highlight's, and as far from what
+/// it is beside.
+const QUOTE_BAR_ALPHA: f32 = 0.35;
+
 /// A rule between two parts of a note: how thick, and how much of the
 /// text's colour.
 const RULE_HEIGHT: f32 = 1.0;
@@ -466,8 +471,9 @@ fn image_height(image: &NoteImage, width: f32) -> f32 {
 }
 
 /// How tall what stands apart from a note's text will be, near enough:
-/// lines of code wrapped at how many of its letters fit, a rule, and a
-/// table of rows a line of text tall each.
+/// lines of code wrapped at how many of its letters fit, a rule, a
+/// table of rows a line of text tall each, and what is quoted, its
+/// lines wrapped in the room beside its bar.
 fn block_height(block: &Block<Vec<Segment>>, sizes: RowSizes, width: f32) -> f32 {
     let line = line_height(sizes.text());
     match block {
@@ -505,7 +511,32 @@ fn block_height(block: &Block<Vec<Segment>>, sizes: RowSizes, width: f32) -> f32
             let rows = table.rows.len() as f32;
             lines * line + rows * 2.0 * TABLE_CELL_PADDING_Y + (rows - 1.0).max(0.0) * TABLE_LINE
         }
+        Block::Quote(quoted) => {
+            let room = (width - HIGHLIGHT_BAR_WIDTH - HIGHLIGHT_GAP).max(1.0);
+            let per_line = ((room / (f32::from(sizes.text()) * CHAR_WIDTH_PER_SIZE)) as usize).max(1);
+            let said: String = quoted.iter().map(|piece| piece.words(&|_| "@".repeat(MENTION_WIDTH_CHARS))).collect();
+            let lines: usize = said.split('\n').map(|line| line.chars().count().div_ceil(per_line).max(1)).sum();
+            lines as f32 * line
+        }
     }
+}
+
+/// `beside`, with a bar of `colour` down its left side, as tall as it
+/// is.
+fn beside_a_bar<'a>(beside: impl Into<Element<'a, Message>>, colour: Color) -> Element<'a, Message> {
+    // Of a width that is said, not found: a row gives what fills its
+    // height the height of the rest only if it knows how wide it is.
+    let bar = container(widget::Space::new()).width(Length::Fixed(HIGHLIGHT_BAR_WIDTH)).height(Length::Fill).class(
+        cosmic::theme::Container::custom(move |_| container::Style {
+            background: Some(Background::Color(colour)),
+            border: border::rounded(HIGHLIGHT_BAR_WIDTH / 2.0),
+            ..container::Style::default()
+        }),
+    );
+    // A row takes after its children, and the bar would fill any
+    // height: said after it is pushed, so the row is as tall as what
+    // it is beside.
+    widget::Row::new().push(bar).push(beside).spacing(HIGHLIGHT_GAP).height(Length::Shrink).into()
 }
 
 /// How tall a note's row will be, near enough, before it has been laid out,
@@ -791,7 +822,8 @@ fn lines<'a>(
 }
 
 /// What stands apart from a note's text: lines of code, on what stands
-/// behind code, from one edge to the other; a rule; a table.
+/// behind code, from one edge to the other; a rule; a table; what is
+/// quoted, beside a bar that runs down all of it.
 fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &LazyCell<Faces>) -> Element<'a, Message> {
     let sizes = context.sizes;
     match block {
@@ -836,6 +868,10 @@ fn block<'a>(block: &'a Block<Vec<Segment>>, context: &RowContext<'a>, faces: &L
             let line = faces.on_background;
             TableGrid::new(columns, cells, Color { a: TABLE_HEAD_LINE_ALPHA, ..line }, Color { a: TABLE_LINE_ALPHA, ..line })
                 .into()
+        }
+        Block::Quote(quoted) => {
+            let bar = Color { a: QUOTE_BAR_ALPHA, ..faces.on_background };
+            beside_a_bar(lines(quoted, context, faces, false, Length::Fill), bar)
         }
     }
 }
@@ -975,21 +1011,9 @@ fn highlighted<'a>(highlight: &'a Highlight, context: &RowContext<'a>) -> Elemen
     if !highlight.text.is_empty() {
         let mut slanted = cosmic::font::default();
         slanted.style = FontStyle::Italic;
-        // Of a width that is said, not found: a row gives what fills its
-        // height the height of the rest only if it knows how wide it is.
-        let bar = container(widget::Space::new()).width(Length::Fixed(HIGHLIGHT_BAR_WIDTH)).height(Length::Fill).class(
-            cosmic::theme::Container::custom(move |_| container::Style {
-                background: Some(Background::Color(Color { a: HIGHLIGHT_BAR_ALPHA, ..accent })),
-                border: border::rounded(HIGHLIGHT_BAR_WIDTH / 2.0),
-                ..container::Style::default()
-            }),
-        );
         let passage =
             text(highlight.text.as_str()).size(sizes.text()).font(slanted).wrapping(Wrapping::WordOrGlyph).width(Length::Fill);
-        // A row takes after its children, and the bar would fill any
-        // height: said after it is pushed, so the row is as tall as the
-        // passage.
-        column = column.push(widget::Row::new().push(bar).push(passage).spacing(HIGHLIGHT_GAP).height(Length::Shrink));
+        column = column.push(beside_a_bar(passage, Color { a: HIGHLIGHT_BAR_ALPHA, ..accent }));
     }
     let small = sizes.time();
     let from = |said: String| -> Element<'a, Message> {
@@ -4333,6 +4357,12 @@ mod tests {
              > notes and other stuff\n* a feed\n* threads\n---\n```\nfn main() {\n    println!(\"gm\");\n}\n```"
                 .to_string(),
             "**bold words all the way along the line and round to the next one, twice over** ".repeat(3),
+            // Something quoted that wraps, of several lines, between
+            // what is said before it and after.
+            format!(
+                "as they said:\n> {}\n>\n> and a second paragraph of it, shorter, with a [link](https://example.com/a).\nwhich is so.",
+                "what is quoted goes on for a good while, further than a line has room for. ".repeat(4)
+            ),
             // A table, alone and among text, and one with a cell that wraps.
             "|Category|Approximate count|\n|---|---|\n|Large dams in the U.S.|92,000+|\n|Large dams worldwide|~200,000|"
                 .to_string(),

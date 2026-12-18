@@ -44,9 +44,10 @@ const QUERY: &str = "query($id: ID!) { item(id: $id) { \
     comments(sort: \"top\") { comments { createdAt deletedAt text sats ncomments user { name photoId } } } \
     } }";
 
-/// How many characters of what an item says are kept, and of what each
-/// of the answers to it says: the rest is where the item is.
-const TEXT_MAX_CHARS: usize = 2_000;
+/// How many characters of what an item says are kept, as it was
+/// written, and of what each of the answers to it says: the rest is
+/// where the item is.
+const TEXT_MAX_CHARS: usize = 2_500;
 const REPLY_MAX_CHARS: usize = 400;
 
 /// How many characters of what an item is called are kept, of a name,
@@ -151,8 +152,7 @@ pub struct Item {
     pub territories: Vec<String>,
     /// The page it is about, of one that is a link to a page.
     pub link: Option<String>,
-    /// What it says, as far as it is kept: Markdown, read as a note's
-    /// text is.
+    /// What it says, as far as it is kept: Markdown, and read as that.
     pub said: Content,
     /// The start of what it says, on one line.
     pub gist: String,
@@ -256,14 +256,36 @@ fn uploaded(text: &str) -> Tagged {
     Tagged { attached, ..Tagged::default() }
 }
 
+/// What ends what was cut short: on a line of its own, apart from the
+/// last of what was kept.
+const CUT: &str = "\n\n\u{2026}";
+
+/// The start of `text`, as much as `max_chars` characters of it, ending
+/// where something of it ends: a paragraph, if one ends in the second
+/// half of that, or else a line, or else a word. With [`CUT`] after it
+/// if that is not all of `text`.
+fn start(text: &str, max_chars: usize) -> String {
+    let Some((end, _)) = text.char_indices().nth(max_chars) else {
+        return text.to_string();
+    };
+    let kept = text.get(..end).unwrap_or_default();
+    let half = kept.len() / 2;
+    let ends = |with: &str| kept.rfind(with).filter(|at| *at >= half);
+    // A word that ends where what is kept does is whole.
+    let word = || match text.get(end..).is_some_and(|rest| rest.starts_with(char::is_whitespace)) {
+        true => None,
+        false => kept.rfind(char::is_whitespace),
+    };
+    let at = ends("\n\n").or_else(|| ends("\n")).or_else(word).unwrap_or(kept.len());
+    format!("{}{CUT}", kept.get(..at).unwrap_or(kept).trim_end())
+}
+
 /// What `text` says, which is Markdown, as far as `max_chars`
-/// characters of it: read as a note's text is, with what is past the
-/// cut let go.
+/// characters of it (see [`start`]): read as what is known to be
+/// Markdown is.
 fn said(text: &str, max_chars: usize) -> Content {
-    let text = text.trim();
-    let mut said = content::parse_tagged(text, max_chars, &uploaded(text));
-    said.whole = None;
-    said
+    let text = start(text.trim(), max_chars);
+    content::parse_markdown(&text, usize::MAX, &uploaded(&text))
 }
 
 /// The start of what `said` says, on one line: its words, without what
@@ -371,8 +393,9 @@ pub fn read(answer: &[u8]) -> Option<Item> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ASKED_AT, Choice, MAX_REPLIES, item_at, read};
+    use super::{ASKED_AT, CUT, Choice, MAX_REPLIES, item_at, read, start};
     use crate::nostr::content::Segment;
+    use crate::nostr::markdown::Block;
 
     #[test]
     fn a_link_to_an_item_is_told_from_any_other() {
@@ -479,6 +502,50 @@ mod tests {
         let poll = [Choice { offered: "One".to_string(), chosen: 3 }, Choice { offered: "Other".to_string(), chosen: 29 }];
         assert_eq!(item.poll, poll);
         assert!(item.replies.is_empty() && item.face.is_none());
+    }
+
+    #[test]
+    fn what_an_item_says_is_read_as_the_markdown_it_is() {
+        let item = read(
+            br#"{"data": {"item": {"title": "In depth",
+                "text": "*previous issues*:\n\n* [In-Depth #1]: [\"Growth\"](https://stacker.news/items/1)\n\n---\n\n> Frequent readers know.\n> **I think so.**\n\n1. Supply\\&Demand",
+                "user": {"name": "somebody"}}}}"#,
+        )
+        .expect("an item");
+        // An item of a list is one though it is the only one; a number
+        // after a hash is a number; what is quoted is one quote, apart;
+        // and what was escaped is itself.
+        let said = &item.said.segments;
+        assert!(matches!(&said[1], Segment::Text(text) if text == ":\n\n\u{2022} [In-Depth #1]: "), "{said:?}");
+        assert!(matches!(&said[3], Segment::Block(Block::Rule)), "{said:?}");
+        let Segment::Block(Block::Quote(quoted)) = &said[4] else {
+            panic!("a quote: {said:?}");
+        };
+        let quoted: String = quoted.iter().map(|piece| piece.words(&|_| String::new())).collect();
+        assert_eq!(quoted, "Frequent readers know.\nI think so.");
+        assert!(matches!(said.last(), Some(Segment::Text(text)) if text == "1. Supply&Demand"), "{said:?}");
+        // No page it links to is previewed under it.
+        assert!(item.said.previews.is_empty());
+    }
+
+    #[test]
+    fn what_is_kept_of_a_long_text_ends_where_something_of_it_does() {
+        // All of it, if it is no longer than may be kept.
+        assert_eq!(start("short", 10), "short");
+        assert_eq!(start("just as long", 12), "just as long");
+        // Where a paragraph ends, if one does in the second half of
+        // what may be kept; else a line; else a word.
+        let paragraphs = "The first paragraph.\n\nThe second, which goes on.\n\n## A heading that is cut";
+        assert_eq!(start(paragraphs, 60), format!("The first paragraph.\n\nThe second, which goes on.{CUT}"));
+        assert_eq!(start("One line of it\nand another that is cut", 26), format!("One line of it{CUT}"));
+        assert_eq!(start("words and more words and more", 20), format!("words and more words{CUT}"));
+        assert_eq!(start("unbrokenunbrokenunbroken", 10), format!("unbrokenun{CUT}"));
+        // Not back to a paragraph that ended in its first half: most of
+        // what may be kept is.
+        let early = "Short.\n\nA long paragraph that goes on and on and on, well past the half of it";
+        assert_eq!(start(early, 60), format!("Short.\n\nA long paragraph that goes on and on and on, well{CUT}"));
+        // Counted in characters, whatever they are.
+        assert_eq!(start("ação ação ação", 8), format!("ação{CUT}"));
     }
 
     #[test]

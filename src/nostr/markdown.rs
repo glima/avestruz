@@ -19,13 +19,13 @@
 //!     fence -->|"yes"| block["Code, as written"]
 //!     fence -->|"no"| kind{"How the line starts"}
 //!     kind -->|"# "| heading["A heading: bold, larger"]
-//!     kind -->|"> "| quoted["Quoted: quiet, behind a bar"]
+//!     kind -->|"> "| quoted["Quoted: quiet, beside a bar, with the quoted lines after it"]
 //!     kind -->|"- "| item["An item: behind a dot or a box"]
 //!     kind -->|"--- alone"| rule["A rule"]
 //!     kind -->|"cells, and --- under them"| table["A table"]
 //!     kind -->|"anything else"| text["Text"]
 //!     heading --> inline["Within the line"]
-//!     quoted --> inline
+//!     quoted -->|"each line"| inline
 //!     item --> inline
 //!     text --> inline
 //!     inline --> runs["Runs: text in one style, code, links, blocks"]
@@ -44,8 +44,8 @@
 //! | `` `code` ``, with any number of backticks | Code | The same number does not close it on the line, or the backticks are inside a word (`don`t`) |
 //! | A fence of three backticks or tildes, alone at the start of a line, and what follows down to another | A block of code | No fence closes it |
 //! | `# Heading`, with up to six `#`, or a line with `===` under it | Bold, and the first three levels larger | There is no space after the `#`: that is a hashtag |
-//! | `> quoted`, `>quoted` | Quiet, behind a bar | What follows the `>` with no space is not a letter (`>_<`, `>100`) |
-//! | `- item`, `* item`, `+ item`, set in or not | The item, behind a dot | No other item stands on the line before or after: that is a dash, a footnote, a signature |
+//! | `> quoted`, `>quoted` | Quiet, beside a bar that runs down all of what is quoted: the quoted lines that follow one another are one quote, which stands apart | What follows the `>` with no space is not a letter (`>_<`, `>100`) |
+//! | `- item`, `* item`, `+ item`, set in or not | The item, behind a dot | No other item stands on the line before or after: that is a dash, a footnote, a signature. In what is known to be Markdown it is an item all the same |
 //! | `- [ ] to do`, `- [x] done` | The item, behind a box, ticked or not | |
 //! | `1. item` | As written: it reads as what it is | |
 //! | `---`, `***` or `___` alone on a line | A rule | |
@@ -55,6 +55,7 @@
 //! | `<https://…>` | The link | |
 //! | `<br>` | A line break | |
 //! | `\*`, and a `\` before any other mark | The mark, and no `\` | It is a shrug (`¯\_(ツ)_/¯`): a `\_` with no letter on either side |
+//! | A `\` before any other punctuation (`\&`, `\#`) | As written | In what is known to be Markdown, where it is the punctuation and no `\` |
 //!
 //! Not Markdown here, and left as written: a line with `---` under it (it
 //! is a line and a rule, not a heading), code set in by four spaces (notes
@@ -64,6 +65,11 @@
 //!
 //! A line break is a line break: lines are not joined into paragraphs, as
 //! Markdown would have it, since a note's lines are its author's.
+//!
+//! Some of what is read here is known to be Markdown, and is read as
+//! that (see [`Written`]): an article, whose paragraphs are joined
+//! ([`runs_of_prose`]), and what was written as Markdown somewhere else,
+//! whose lines are kept ([`runs_of_markdown`]).
 //!
 //! Web addresses are passed over whole: what is in one is not a mark. A
 //! mark at the very end of one can still close what was opened before it
@@ -124,6 +130,9 @@ pub enum Block<Cell> {
     /// A rule between two parts of a note.
     Rule,
     Table(Table<Cell>),
+    /// What is quoted: the quoted lines that follow one another, a line
+    /// break between each two.
+    Quote(Cell),
 }
 
 /// A table: its columns, and its rows of as many cells each, the first
@@ -153,12 +162,44 @@ impl<Cell> Block<Cell> {
                 columns,
                 rows: rows.into_iter().map(|row| row.into_iter().map(&mut read).collect()).collect(),
             }),
+            Self::Quote(quoted) => Block::Quote(read(quoted)),
         }
+    }
+
+    /// What is in it that is read as text is: the cells of a table,
+    /// and what is quoted. Nothing, of code and of a rule.
+    pub fn cells(&self) -> impl Iterator<Item = &Cell> {
+        let (cells, quoted) = match self {
+            Self::Code(_) | Self::Rule => (None, None),
+            Self::Table(table) => (Some(table.rows.iter().flatten()), None),
+            Self::Quote(quoted) => (None, Some(quoted)),
+        };
+        cells.into_iter().flatten().chain(quoted)
     }
 }
 
-/// What stands before what a note quotes.
-const QUOTE_BAR: &str = "\u{258e} ";
+/// How what is read was written, as far as that is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// As a note: plain text, or Markdown, in whole or in a word, with
+    /// nothing to say which. A mark is one where it could be nothing
+    /// else.
+    Note,
+    /// As Markdown, for sure, by what it came from: an item of a list is
+    /// one though it is the only one, and a `\` before any punctuation
+    /// is that punctuation and no `\`. Its lines are kept.
+    Markdown,
+    /// As Markdown proper (an article, NIP-23): the same, and a line
+    /// break in a paragraph is a space.
+    Prose,
+}
+
+impl Written {
+    /// Whether it is Markdown for sure.
+    fn known(self) -> bool {
+        self != Self::Note
+    }
+}
 
 /// What stands before an item of a list, and before one that is to be
 /// done or is.
@@ -274,11 +315,13 @@ struct Inline<'a> {
     /// The closing marks that were looked for to the end and not found:
     /// which character, how many times. There is none further on either.
     missing: HashSet<(char, usize)>,
+    /// Whether it is Markdown for sure (see [`Written`]).
+    known: bool,
 }
 
 impl<'a> Inline<'a> {
-    fn new(text: &'a str) -> Self {
-        Self { text, chars: text.char_indices().collect(), missing: HashSet::new() }
+    fn new(text: &'a str, known: bool) -> Self {
+        Self { text, chars: text.char_indices().collect(), missing: HashSet::new(), known }
     }
 
     /// The character at `at`, counted in characters.
@@ -299,8 +342,10 @@ impl<'a> Inline<'a> {
     }
 
     /// Whether the `\` at `at` stands before a mark: neither is one then.
+    /// In what is Markdown for sure, before any punctuation.
     fn escapes(&self, at: usize) -> bool {
-        self.char(at) == Some('\\') && self.char(at + 1).is_some_and(is_mark)
+        let kept = |c: char| is_mark(c) || (self.known && c.is_ascii_punctuation());
+        self.char(at) == Some('\\') && self.char(at + 1).is_some_and(kept)
     }
 
     /// Whether the `\` at `at`, which stands before a mark, is left out
@@ -475,7 +520,7 @@ impl<'a> Inline<'a> {
         let url = Url::parse(address).ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
         // What the label says, without the marks in it.
         let mut label = Runs::default();
-        Inline::new(self.slice(open + 1, label_end)).read(Style::default(), depth + 1, &mut label);
+        Inline::new(self.slice(open + 1, label_end), self.known).read(Style::default(), depth + 1, &mut label);
         Some((Run::Link { url, label: label.said().trim().to_string() }, end + 1))
     }
 
@@ -526,7 +571,7 @@ impl<'a> Inline<'a> {
                         continue;
                     };
                     runs.text(self.slice(pending, at), style);
-                    Inline::new(self.slice(at + marks, end)).read(stressed, depth + 1, runs);
+                    Inline::new(self.slice(at + marks, end), self.known).read(stressed, depth + 1, runs);
                     at = end + marks;
                     pending = at;
                     continue;
@@ -695,7 +740,7 @@ fn columns(line: &str) -> Option<Vec<Align>> {
 /// The table that starts at the first of `lines`, if one does, and how
 /// many lines it is: a line of cells, the line that says where its
 /// columns stand, and every line of cells after that.
-fn table<'a>(lines: &[&'a str]) -> Option<(Table<Vec<Run>>, usize)> {
+fn table<'a>(lines: &[&'a str], known: bool) -> Option<(Table<Vec<Run>>, usize)> {
     let unbroken = |line: &&'a str| -> &'a str { line.strip_suffix('\r').unwrap_or(line) };
     let (first, under) = (lines.first().map(unbroken)?, lines.get(1).map(unbroken)?);
     if !first.contains('|') {
@@ -708,7 +753,7 @@ fn table<'a>(lines: &[&'a str]) -> Option<(Table<Vec<Run>>, usize)> {
     }
     let read = |cell: String| {
         let mut runs = Runs::default();
-        Inline::new(&cell).read(Style::default(), 0, &mut runs);
+        Inline::new(&cell, known).read(Style::default(), 0, &mut runs);
         runs.0
     };
     let mut rows = vec![head.into_iter().map(read).collect::<Vec<_>>()];
@@ -724,19 +769,16 @@ fn table<'a>(lines: &[&'a str]) -> Option<(Table<Vec<Run>>, usize)> {
     Some((Table { columns, rows }, lines))
 }
 
-/// One line of a note, outside any block, read into `runs`. `listed`, it
-/// is an item of a list if it is written as one.
-fn line(line: &str, listed: bool, runs: &mut Runs) {
+/// One line of a note, outside any block and not quoted, read into
+/// `runs`. `listed`, it is an item of a list if it is written as one;
+/// `known`, it is Markdown for sure.
+fn line(line: &str, listed: bool, known: bool, runs: &mut Runs) {
     let plain = Style::default();
-    let quiet = Style { quiet: true, ..plain };
     // A line may end in the `\r` of a line break written as two
     // characters, which is no part of what it says.
     let said = line.strip_suffix('\r').unwrap_or(line);
     if let Some((level, title)) = heading(said) {
-        Inline::new(title).read(Style { bold: true, heading: level, ..plain }, 0, runs);
-    } else if let Some(quoted) = quoted(said) {
-        runs.text(QUOTE_BAR, quiet);
-        Inline::new(quoted).read(quiet, 0, runs);
+        Inline::new(title, known).read(Style { bold: true, heading: level, ..plain }, 0, runs);
     } else if let Some((room, said)) = item(said).filter(|(_, said)| listed || to_do(said).is_some()) {
         runs.text(room, plain);
         let said = match to_do(said) {
@@ -749,26 +791,59 @@ fn line(line: &str, listed: bool, runs: &mut Runs) {
                 said
             }
         };
-        Inline::new(said).read(plain, 0, runs);
+        Inline::new(said, known).read(plain, 0, runs);
     } else {
-        Inline::new(line).read(plain, 0, runs);
+        Inline::new(line, known).read(plain, 0, runs);
     }
+}
+
+/// What the lines `quoted` quote, each without its `>`, as one quote:
+/// quiet, a line break between each two. In prose (`joined`) a line
+/// goes on from the one before, as a line of a paragraph does, and an
+/// empty one parts two paragraphs. Empty lines at either end are left
+/// out.
+fn quote(quoted: &[&str], known: bool, joined: bool) -> Vec<Run> {
+    let quiet = Style { quiet: true, ..Style::default() };
+    let first = quoted.iter().position(|line| !line.trim().is_empty()).unwrap_or(quoted.len());
+    let last = quoted.iter().rposition(|line| !line.trim().is_empty()).map_or(first, |last| last + 1);
+    let mut runs = Runs::default();
+    let mut before: Option<&str> = None;
+    for said in quoted.get(first..last).unwrap_or_default() {
+        if let Some(before) = before {
+            let goes_on = joined && !before.trim().is_empty() && !said.trim().is_empty() && !breaks(before);
+            runs.text(if goes_on { " " } else { "\n" }, quiet);
+        }
+        // What asked for a line break is no part of what the line says.
+        let shown = if joined && breaks(said) { said.trim_end_matches('\\').trim_end() } else { said };
+        Inline::new(shown, known).read(quiet, 0, &mut runs);
+        before = Some(said);
+    }
+    runs.0
 }
 
 /// What `content` says, as runs: its text in the styles it marks, its
 /// code, the links it labels, and what stands apart from its text. Of a
 /// note that marks nothing, one run of text that is the note.
 pub fn runs(content: &str) -> Vec<Run> {
-    read(content, false)
+    read(content, Written::Note)
+}
+
+/// As [`runs`], of what is known to be Markdown, by where it was
+/// written, and keeps its lines as a note does: an item of a list is
+/// one though no other stands beside it, and a `\` before any
+/// punctuation is that punctuation.
+pub fn runs_of_markdown(content: &str) -> Vec<Run> {
+    read(content, Written::Markdown)
 }
 
 /// As [`runs`], of what is Markdown proper (an article, NIP-23): a line
 /// break in a paragraph is a space there, and not the end of a line. One
 /// stays a line break after a line that ends in two spaces or in a `\`,
 /// which is how such a text asks for one, and on either side of a
-/// heading, a quote, an item of a list, and an empty line.
+/// heading, a quote, an item of a list, and an empty line. It is
+/// Markdown for sure besides, as [`runs_of_markdown`] reads it.
 pub fn runs_of_prose(content: &str) -> Vec<Run> {
-    read(content, true)
+    read(content, Written::Prose)
 }
 
 /// Whether `line` is a line of a paragraph: text, and none of what
@@ -798,9 +873,9 @@ fn breaks(line: &str) -> bool {
     line.ends_with("  ") || line.ends_with('\\')
 }
 
-/// What `content` says, as runs. `prose`, its paragraphs are joined (see
-/// [`runs_of_prose`]).
-fn read(content: &str, prose: bool) -> Vec<Run> {
+/// What `content` says, as runs, read as what it was `written` as.
+fn read(content: &str, written: Written) -> Vec<Run> {
+    let (prose, known) = (written == Written::Prose, written.known());
     let lines: Vec<&str> = content.split('\n').collect();
     let unbroken = |at: usize| lines.get(at).map(|line| line.strip_suffix('\r').unwrap_or(line));
     let mut runs = Runs::default();
@@ -830,7 +905,7 @@ fn read(content: &str, prose: bool) -> Vec<Run> {
                 None => unclosed.push((mark, count)),
             }
         }
-        if let Some((table, lines_of_it)) = lines.get(at..).and_then(table) {
+        if let Some((table, lines_of_it)) = lines.get(at..).and_then(|lines| table(lines, known)) {
             runs.block(Block::Table(table));
             (after_text, at) = (false, at + lines_of_it);
             continue;
@@ -838,6 +913,20 @@ fn read(content: &str, prose: bool) -> Vec<Run> {
         if is_rule(said) {
             runs.block(Block::Rule);
             (after_text, at) = (false, at + 1);
+            continue;
+        }
+        // The quoted lines that follow one another are one quote.
+        if quoted(said).is_some() {
+            let lines_of_it = (at..).take_while(|at| unbroken(*at).is_some_and(|line| quoted(line).is_some())).count();
+            let said: Vec<&str> = (at..at + lines_of_it).filter_map(unbroken).filter_map(quoted).collect();
+            let said = quote(&said, known, prose);
+            at += lines_of_it;
+            // One that quotes nothing is nothing: the text goes on
+            // after it as if it were not there.
+            if !said.is_empty() {
+                runs.block(Block::Quote(said));
+                after_text = false;
+            }
             continue;
         }
         let after_block = matches!(runs.0.last(), Some(Run::Block(_)));
@@ -855,17 +944,17 @@ fn read(content: &str, prose: bool) -> Vec<Run> {
         // A line of text with `===` under it is a heading.
         let plainly_text = !said.trim().is_empty() && heading(said).is_none() && quoted(said).is_none() && item(said).is_none();
         if plainly_text && unbroken(at + 1).is_some_and(underlines) {
-            Inline::new(said.trim()).read(Style { bold: true, heading: 1, ..Style::default() }, 0, &mut runs);
+            Inline::new(said.trim(), known).read(Style { bold: true, heading: 1, ..Style::default() }, 0, &mut runs);
             at += 2;
             continue;
         }
         // An item of a list has another on the line before it or after.
         let is_item = |at: Option<usize>| at.and_then(unbroken).is_some_and(|line| item(line).is_some());
-        let listed = is_item(at.checked_sub(1)) || is_item(Some(at + 1));
-        let written = lines.get(at).copied().unwrap_or_default();
+        let listed = known || is_item(at.checked_sub(1)) || is_item(Some(at + 1));
+        let as_written = lines.get(at).copied().unwrap_or_default();
         // What asked for a line break is no part of what the line says.
-        let written = if prose && breaks(said) { said.trim_end_matches('\\').trim_end() } else { written };
-        line(written, listed, &mut runs);
+        let as_written = if prose && breaks(said) { said.trim_end_matches('\\').trim_end() } else { as_written };
+        line(as_written, listed, known, &mut runs);
         at += 1;
     }
     runs.0
@@ -873,7 +962,7 @@ fn read(content: &str, prose: bool) -> Vec<Run> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Align, Block, Run, Style, Table, runs, runs_of_prose};
+    use super::{Align, Block, Run, Style, Table, runs, runs_of_markdown, runs_of_prose};
 
     const PLAIN: Style = Style { bold: false, italic: false, strike: false, code: false, quiet: false, heading: 0 };
     const BOLD: Style = Style { bold: true, ..PLAIN };
@@ -892,6 +981,11 @@ mod tests {
 
     fn link(url: &str, label: &str) -> Run {
         Run::Link { url: url.parse().unwrap(), label: label.to_string() }
+    }
+
+    /// What is quoted: these runs, beside a bar.
+    fn quote(quoted: &[Run]) -> Run {
+        Run::Block(Block::Quote(quoted.to_vec()))
     }
 
     /// Lines of code that stand apart.
@@ -1053,24 +1147,74 @@ mod tests {
         assert_eq!(runs("The title\n=========\nand so on"), [text("The title", heading(1)), text("\nand so on", PLAIN)]);
         // Not what is something else already, and not two of them.
         untouched("a == b\n==\nc");
-        assert_eq!(runs("> said\n===="), [text("\u{258e} said", QUIET), text("\n====", PLAIN)]);
+        assert_eq!(runs("> said\n===="), [quote(&[text("said", QUIET)]), text("====", PLAIN)]);
     }
 
     #[test]
-    fn what_is_quoted_is_quiet_behind_a_bar() {
+    fn what_is_quoted_is_quiet_and_the_quoted_lines_that_follow_one_another_are_one_quote() {
+        // One quote of three lines, however deep each says it is and
+        // with a space after its mark or not; and the text goes on
+        // after it.
         assert_eq!(
-            runs("> to be, or *not*\n> > to be\n>be me\nsaid he"),
+            runs("he said\n> to be, or *not*\n> > to be\n>be me\nsaid he"),
             [
-                text("\u{258e} to be, or ", QUIET),
-                text("not", Style { italic: true, ..QUIET }),
-                text("\n", PLAIN),
-                text("\u{258e} to be", QUIET),
-                text("\n", PLAIN),
-                text("\u{258e} be me", QUIET),
-                text("\nsaid he", PLAIN),
+                text("he said", PLAIN),
+                quote(&[text("to be, or ", QUIET), text("not", Style { italic: true, ..QUIET }), text("\nto be\nbe me", QUIET)]),
+                text("said he", PLAIN),
             ]
         );
+        // A line that is not quoted ends it: the next is another.
+        assert_eq!(
+            runs("> one\n\n> two"),
+            [quote(&[text("one", QUIET)]), quote(&[text("two", QUIET)])],
+            "the empty line between two blocks is left out"
+        );
+        // An empty quoted line is one within it, and none at its ends;
+        // one that quotes nothing is nothing.
+        assert_eq!(runs(">\n> one\n>\n> two\n> "), [quote(&[text("one\n\ntwo", QUIET)])]);
+        assert_eq!(runs("a\n>\nb"), [text("a\nb", PLAIN)]);
+        // What it links to and marks is read as anywhere.
+        assert_eq!(
+            runs("> see [this](https://example.com/a) and `that`"),
+            [quote(&[
+                text("see ", QUIET),
+                link("https://example.com/a", "this"),
+                text(" and ", QUIET),
+                Run::Code { text: "that".to_string(), style: Style { quiet: true, ..CODE } }
+            ])]
+        );
         untouched("-> not this\n2 > 1");
+    }
+
+    #[test]
+    fn the_lines_of_a_quote_are_joined_in_prose_as_those_of_a_paragraph_are() {
+        let written = "> One line\n> and the next.\n>\n> Another  \n> of two.";
+        assert_eq!(runs_of_prose(written), [quote(&[text("One line and the next.\n\nAnother\nof two.", QUIET)])]);
+        // Kept as they are where lines are.
+        for kept in [runs(written), runs_of_markdown(written)] {
+            assert_eq!(kept, [quote(&[text("One line\nand the next.\n\nAnother  \nof two.", QUIET)])]);
+        }
+    }
+
+    #[test]
+    fn what_is_known_to_be_markdown_is_read_as_that_with_its_lines_kept() {
+        // An item is one though no other stands beside it, and a `\`
+        // before any punctuation is that punctuation: neither is so of
+        // a note, which may be no Markdown at all.
+        let written = "*previous*:\n\n* the first\n\nSupply\\&Demand, \\#1\nand a path\\to";
+        assert_eq!(
+            runs_of_markdown(written),
+            [text("previous", ITALIC), text(":\n\n\u{2022} the first\n\nSupply&Demand, #1\nand a path\\to", PLAIN),]
+        );
+        assert_eq!(
+            runs(written),
+            [text("previous", ITALIC), text(":\n\n* the first\n\nSupply\\&Demand, \\#1\nand a path\\to", PLAIN)]
+        );
+        // In prose too, where the lines of a paragraph are joined.
+        assert_eq!(
+            runs_of_prose(written),
+            [text("previous", ITALIC), text(":\n\n\u{2022} the first\n\nSupply&Demand, #1 and a path\\to", PLAIN),]
+        );
     }
 
     #[test]

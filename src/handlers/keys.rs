@@ -99,7 +99,6 @@ use crate::handlers::navigation::{scroll_list_by_a_page, scroll_list_to, scroll_
 use crate::messages::Message;
 use crate::nostr::content::Segment;
 use crate::nostr::engagement::Mark;
-use crate::nostr::markdown::Block;
 use crate::nostr::models::Note;
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
@@ -266,10 +265,11 @@ fn site_pressed(note: &Note) -> Option<String> {
         match segment {
             Segment::Site(which) => return note.content.sites.get(*which)?.host_label(),
             Segment::Link { .. } | Segment::Video(_) => return None,
-            // A table with a link in it: the link comes first.
-            Segment::Block(Block::Table(table)) => {
+            // A table or a quote with a link in it: the link comes
+            // first.
+            Segment::Block(block) => {
                 let links = |piece: &Segment| matches!(piece, Segment::Link { .. } | Segment::Video(_));
-                if table.rows.iter().flatten().flatten().any(links) {
+                if block.cells().flatten().any(links) {
                     return None;
                 }
             }
