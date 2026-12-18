@@ -66,6 +66,7 @@
 //! | 10089 | Trusted relays | Yes | Yes | [`crate::nostr::relay_lists`] |
 //! | 5128, 15128, 35128 | A website kept on Nostr (NIP-5A): a snapshot of one, the one of an author's that has no name, and those that have | Yes: as a card, in the feed and under a note that names it | No | [`crate::nostr::site`] |
 //! | 24242 | An authorization to send a file to media servers (BUD-11) | No | Signed, and sent to no relay: it goes to the media servers, with the file | [`crate::nostr::blossom`] |
+//! | 30311 | A live stream (NIP-53): what it is called, whether it is on, and where it is to be had | Yes: as a card under a note that names it, which plays it | No | [`crate::nostr::stream`] |
 //! | 30402 | A classified listing (NIP-99): something offered | Yes: as an article is, with what it asks and where it is | No | [`crate::nostr::article`] |
 //! | 30382 | A trust provider's card about one person (NIP-85) | Its rank, from the provider the account named | No | [`crate::nostr::trust`] |
 //! | 31234 | A draft wrap | Yes | Yes, to the relay it runs itself alone | [`crate::nostr::kept_drafts`] |

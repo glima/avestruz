@@ -128,6 +128,9 @@ pub(super) fn cut_line<'a>(line: impl Into<Element<'a, Message>>) -> Element<'a,
 pub(super) struct Page<'a> {
     /// The small line over its title: where it is, what it is.
     pub over: Cow<'a, str>,
+    /// What stands before that line, bold and in the colour of what is
+    /// urgent: that it is on now, of what is live.
+    pub badge: Option<Cow<'a, str>>,
     pub title: Cow<'a, str>,
     pub description: Option<Cow<'a, str>>,
     /// What stands at the card's left end, where its picture would: in
@@ -211,6 +214,27 @@ pub(super) fn page_card<'a>(page: Page<'a>, context: &RowContext<'a>) -> Element
     let text_color: Color = cosmic::theme::active().cosmic().on_bg_color().into();
     let dim = cosmic::theme::Text::Color(Color { a: PREVIEW_DIM, ..text_color });
     let over = cut_line(text(page.over).size(sizes.preview_site()).class(dim).wrapping(Wrapping::None));
+    let over: Element<'a, Message> = match page.badge {
+        // In the size of the line it starts, and no taller: the card is
+        // as tall with it as without.
+        Some(badge) => {
+            let size = sizes.preview_site();
+            let urgent: Color = cosmic::theme::active().cosmic().destructive_text_color().into();
+            let badge = text(badge)
+                .size(size)
+                .font(cosmic::font::bold())
+                .class(cosmic::theme::Text::Color(urgent))
+                .wrapping(Wrapping::None);
+            widget::Row::new()
+                .push(badge)
+                .push(over)
+                .spacing(MORE_GAP)
+                .height(Length::Fixed(line_height(size)))
+                .align_y(Alignment::Center)
+                .into()
+        }
+        None => over,
+    };
     let over: Element<'a, Message> = if page.more {
         // In the size of the line it is at the end of, and no taller:
         // the card is as tall with it as without.
@@ -407,6 +431,7 @@ fn item_gist<'a>(item: &'a Item, context: &RowContext<'a>) -> Element<'a, Messag
     page_card(
         Page {
             over: over.into(),
+            badge: None,
             title: item_title(item),
             description: Some(description.into()),
             leading: Some(badge.into()),
@@ -587,6 +612,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
             let card = page_card(
                 Page {
                     over: format!("@{} \u{b7} {POST_SITE}", post.handle).into(),
+                    badge: None,
                     title: post.name.as_str().into(),
                     description: Some(post.gist.as_str()).filter(|gist| !gist.is_empty()).map(Cow::Borrowed),
                     leading: None,
@@ -622,6 +648,7 @@ pub fn link_preview<'a>(note: EventId, which: usize, url: &'a str, context: &Row
     let card = page_card(
         Page {
             over: preview.site.as_str().into(),
+            badge: None,
             title: preview.title.as_str().into(),
             description: preview.description.as_deref().map(Cow::Borrowed),
             leading: None,

@@ -61,6 +61,7 @@ fn card<'a>(
     let card = page_card(
         Page {
             over: over.into(),
+            badge: None,
             title,
             description: site.and_then(|site| site.description.as_deref()).map(Into::into),
             leading: None,

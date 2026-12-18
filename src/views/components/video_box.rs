@@ -46,7 +46,7 @@ use crate::fl;
 use crate::helpers::truncate_chars;
 use crate::images::{ImageShape, ImageState};
 use crate::messages::Message;
-use crate::video::{Loudness, Playback, SKIP_BACK_SECONDS, SKIP_ON_SECONDS, Speed, box_size, clock};
+use crate::video::{Loudness, Playback, SKIP_BACK_SECONDS, SKIP_ON_SECONDS, Speed, box_size, clock, is_playlist};
 use crate::views::components::note_row::RowContext;
 use crate::views::components::{CARD_BORDER, CARD_RADIUS, MENU_GAP, Picture, card_style, choice_menu, skip_icon, spinner};
 
@@ -272,12 +272,15 @@ fn on_dark<'a>(shown: impl Into<Element<'a, Message>>, radius: f32) -> Element<'
 /// What a video that has been on its way for too long says of itself,
 /// and under that the button that has all of it fetched and played from
 /// that: in a line each, and no taller than the smallest room a video
-/// has.
-fn stalled<'a>(url: &str, context: &RowContext<'a>) -> Element<'a, Message> {
+/// has. One that can't be fetched whole, `whole` not being so, which is
+/// a live stream, says that it is not starting, and no more.
+fn stalled<'a>(url: &str, whole: bool, context: &RowContext<'a>) -> Element<'a, Message> {
     let small = context.sizes.time();
-    let said = text(fl!("video-stalled")).size(small).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
-    let fetch = button::text(fl!("video-fetch-whole")).font_size(small).on_press(Message::VideoWhole(url.to_string()));
-    let shown = widget::Column::new().push(said).push(fetch).spacing(STALLED_SPACING).align_x(Alignment::Center);
+    let said = if whole { fl!("video-stalled") } else { fl!("video-stalled-stream") };
+    let said = text(said).size(small).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
+    let fetch =
+        whole.then(|| button::text(fl!("video-fetch-whole")).font_size(small).on_press(Message::VideoWhole(url.to_string())));
+    let shown = widget::Column::new().push(said).push_maybe(fetch).spacing(STALLED_SPACING).align_x(Alignment::Center);
     on_dark(shown, CARD_RADIUS)
 }
 
@@ -318,7 +321,7 @@ fn screen<'a>(
             let why = truncate_chars(why.lines().next().unwrap_or_default(), VIDEO_REASON_MAX_CHARS);
             Some(container(said(fl!("video-failed", error = why.as_ref()))).padding(PLAY_PADDING).into())
         }
-        Some(playback) if playback.stalled() => Some(stalled(url, context)),
+        Some(playback) if playback.stalled() => Some(stalled(url, playback.fetched_whole(), context)),
         Some(playback) if playback.loading() => Some(on_dark(said(fl!("video-loading")), CARD_RADIUS)),
         Some(playback) if playback.playing => None,
         _ if awaited => Some(spinner()),
@@ -429,8 +432,10 @@ fn speed<'a>(context: &RowContext<'a>) -> Element<'a, Message> {
 /// played, some seconds back and more on, how far in it is, a slider
 /// to go elsewhere in it, its sound, and how fast it plays; all but the
 /// time and the sound only once it is known how long it is: a live one
-/// has no length, and nowhere else to be; of one that
-/// wasn't, the link it came as. At the end, opening that link in the browser.
+/// has no length, and nowhere else to be, and says that it is live
+/// where the time would be; of one that
+/// wasn't, the link it came as. At the end, opening that link in the
+/// browser, unless it is a playlist, which is nothing a browser shows.
 ///
 /// The bar of sound alone (`sound_alone`) is all there is of it: that it is on its
 /// way is said there, where the time will be, and so is why it can't be
@@ -461,6 +466,8 @@ fn bar<'a>(
             let time = match playback.duration {
                 _ if sound_alone && playback.loading() => fl!("video-loading"),
                 Some(all) => format!("{} / {}", clock(at), clock(all)),
+                // How far into a live one it is says nothing.
+                None if playback.live() => fl!("stream-live"),
                 None => clock(at),
             };
             bar = bar.push(text(time).size(small).wrapping(Wrapping::None));
@@ -491,7 +498,11 @@ fn bar<'a>(
         }
     }
 
-    bar.push(bar_button("window-pop-out-symbolic", fl!("video-open"), Message::OpenUrl(url.to_string())))
+    // A playlist is nothing a browser shows: it is played here or not
+    // at all.
+    let open =
+        (!is_playlist(url)).then(|| bar_button("window-pop-out-symbolic", fl!("video-open"), Message::OpenUrl(url.to_string())));
+    bar.push_maybe(open)
         .spacing(VIDEO_BAR_SPACING)
         .padding([0, VIDEO_BAR_PADDING])
         .height(Length::Fixed(VIDEO_BAR_HEIGHT))

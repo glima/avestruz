@@ -1144,6 +1144,7 @@ mod tests {
                 site: None,
                 sites: Vec::new(),
                 apps: Vec::new(),
+                streams: Vec::new(),
             })
             .collect()
     }

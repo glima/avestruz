@@ -913,6 +913,7 @@ mod tests {
             site: None,
             sites: Vec::new(),
             apps: Vec::new(),
+            streams: Vec::new(),
         };
         // Whoever it names stays named by key: that is what is shown as
         // their pill, where the line is.

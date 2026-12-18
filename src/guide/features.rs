@@ -138,7 +138,7 @@
 //! | Page Down, Page Up | A page down what is on show, and up: most of what is in view, in any view that scrolls, the settings and the like too |
 //! | Enter | Open the marked note: its thread; a folded answer in a thread, in full |
 //! | `y` | Offer the ways to share the marked note: the arrows up and down choose one, Enter takes it, Esc puts them away |
-//! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: if that is not a video, it is opened in the browser, a website kept on Nostr as a click on its card opens it |
+//! | Space | Play the marked note's video, or hold it. It is for the first thing the note links to, pictures apart: a live stream that is on is played as a video is; if that is not a video, it is opened in the browser, a website kept on Nostr as a click on its card opens it |
 //! | → and ← | Show more of the marked note, a step at each press: all of it, if it is a long one, and then all that each card under it has to show, top to bottom (an app, a post on X, an item on Stacker News; those of a note it quotes too). And less again, back through the same, the last first |
 //! | Shift+→ and Shift+← | Above the feed or a profile's notes: the choice beside the one made, of **Notes**, **+ Replies** and **Articles**, as a click on it. They go round: after the last is the first |
 //! | `h` or Backspace | Back, as the arrow at the top left does: out of a thread, a profile, the settings |
@@ -976,6 +976,50 @@
 //! Where: [`crate::nostr::site`], [`crate::handlers::site`],
 //! [`crate::views::components::site_card`](mod@crate::views::components::site_card).
 //!
+//! # Live streams
+//!
+//! Something streamed live says so on Nostr in an event of its own
+//! (NIP-53, kind 30311), which whoever sends the stream out replaces as
+//! it goes on: what the stream is called and about, a picture that
+//! stands for it, whether it is to come, on or over, when it started,
+//! how many are there, and where it is to be had. A note that names such
+//! an event by its address (`nostr:naddr1…`) shows the stream as a card
+//! where it was named, as tall as the preview of a link, before its
+//! event is found and after: the picture, what it is called, what it is
+//! about or else whose it is, and over those **LIVE**, with how many are
+//! watching and how long ago it started, or that it is yet to start, or
+//! over. One whose event says it is on and was not replaced for an hour
+//! is taken to be over, as NIP-53 has it: whatever sent it out stopped
+//! without saying so. The event is asked for afresh with the note:
+//! what the store has of it is what it said when it was last looked at.
+//!
+//! Pressing the card of a stream that is on plays it where the card
+//! was, and so does Space on the marked note, if the card comes before
+//! anything else the note links to. It plays in the room and with the
+//! bar a video has (see [Videos](#videos)), less what a live stream has
+//! no use for: there is no slider, no going back or on and no speed, the
+//! bar says **LIVE** where the time would be, and nothing is kept of
+//! where it was left. That is the one time the row changes height, at
+//! its reader's pressing. A stream that is over plays what was kept of
+//! it, if its event says where that is, as any video; one that is over
+//! with nothing kept, or yet to come, has a card that takes no press.
+//!
+//! What is played is what the event gives as an HLS playlist
+//! (`.m3u8`), or as a video file; of several addresses the first of
+//! those is taken. A stream that is only given some other way over
+//! `https`, as a page that shows it, is opened in the browser, and what
+//! is not `https` is not asked for at all. Playing is GStreamer's, with
+//! its `hls` plugin, and how many streams play is up to it: one that
+//! has shown nothing for twenty seconds says it is not starting, which
+//! is all there is to say of it. A stream whose pictures and sound come
+//! as separate playlists that do not line up in time is one such; those
+//! of zap.stream are. The chat of a stream (kind 1311) is not read, and
+//! nothing is published to one.
+//!
+//! Where: [`crate::nostr::stream`],
+//! [`crate::views::components::stream_card`](mod@crate::views::components::stream_card),
+//! [`crate::video::is_playlist`].
+//!
 //! # Apps
 //!
 //! An app says what it is in an event of its own (NIP-89, kind 31990):
@@ -1566,7 +1610,9 @@
 //! fetched by GStreamer, over `https` only, and not before it is played;
 //! one that brings no picture is read as far as its first when the note
 //! comes into view, and no further. Its
-//! server sees those requests, and no other. Of a YouTube video, YouTube is
+//! server sees those requests, and no other. A live stream is fetched
+//! the same way, for as long as it plays, and not before its card is
+//! pressed; the picture on its card is asked for as any picture is. Of a YouTube video, YouTube is
 //! asked what it is called and for its picture when the note comes into view,
 //! as any linked page is; and when it is played, yt-dlp asks YouTube for it
 //! and GStreamer fetches the stream from there. Lightning

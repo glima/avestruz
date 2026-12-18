@@ -43,6 +43,7 @@ use crate::nostr::domains;
 use crate::nostr::markdown::{self, Block, Run, Style};
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::site::SiteLink;
+use crate::nostr::stream::StreamLink;
 use crate::youtube;
 
 /// How much of a note a feed row shows, in characters, until it is asked
@@ -160,6 +161,9 @@ pub enum Segment {
     /// A website kept on Nostr (NIP-5A), where it was named, likewise:
     /// which of [`Content::sites`] it is.
     Site(usize),
+    /// A live stream (NIP-53), where it was named, likewise: which of
+    /// [`Content::streams`] it is.
+    Stream(usize),
     /// The preview of a web page, under the line that links to the page:
     /// which of [`Content::previews`] it is. The link itself stays in
     /// that line.
@@ -183,6 +187,7 @@ impl Segment {
                 | Self::Quote(_)
                 | Self::Article(_)
                 | Self::Site(_)
+                | Self::Stream(_)
                 | Self::Preview(_)
         )
     }
@@ -204,6 +209,7 @@ impl Segment {
             | Self::Quote(_)
             | Self::Article(_)
             | Self::Site(_)
+            | Self::Stream(_)
             | Self::Preview(_) => " ".to_string(),
             Self::Block(block @ (Block::Table(_) | Block::Quote(_))) => {
                 let cells = block.cells().map(|cell| cell.iter().map(|piece| piece.words(named)).collect::<String>());
@@ -476,6 +482,10 @@ pub struct Content {
     /// The websites kept on Nostr (NIP-5A) it names by their addresses,
     /// likewise ([`Segment::Site`]).
     pub sites: Vec<SiteLink>,
+    /// The live streams it names by their addresses, each once, in the
+    /// order they are named: shown as cards where they were named,
+    /// likewise ([`Segment::Stream`]).
+    pub streams: Vec<StreamLink>,
     /// The apps (NIP-89) it names by their addresses, each once, and no
     /// more than [`MAX_NOTE_QUOTES`] of them: those its row shows. Each
     /// stands in `segments` as a [`Segment::App`], where it was named, as
@@ -581,6 +591,13 @@ fn is_image(url: &Url, said: Option<&Attachment>) -> bool {
     url.scheme() == "https" && (has_extension(url, &IMAGE_EXTENSIONS) || called_one)
 }
 
+/// Whether `address` is that of something played here, going by the
+/// address alone: a video (see [`is_video`]), or a playlist, which is
+/// what a live stream is had as (see [`crate::video::is_playlist`]).
+pub fn is_played(address: &str) -> bool {
+    Url::parse(address).is_ok_and(|url| url.scheme() == "https" && (is_video(&url, None) || crate::video::is_playlist(address)))
+}
+
 /// Whether `url` is a video this client can fetch and play: an `https`
 /// address (nothing else is fetched) whose path ends like a video's, that
 /// the note calls one (`said`), or that is a YouTube video's.
@@ -636,6 +653,8 @@ enum Named {
     Article(ArticleLink),
     /// A website kept on Nostr, likewise.
     Site(SiteLink),
+    /// A live stream, likewise.
+    Stream(StreamLink),
     /// An app, likewise.
     App(AppLink),
 }
@@ -654,6 +673,9 @@ fn named(uri: Nip21) -> Named {
             }
             if let Some(app) = AppLink::at(&coordinate, label.clone()) {
                 return Named::App(app);
+            }
+            if let Some(stream) = StreamLink::at(coordinate.clone(), label.clone()) {
+                return Named::Stream(stream);
             }
             match ArticleLink::at(coordinate, label.clone()) {
                 Some(article) => Named::Article(article),
@@ -819,6 +841,15 @@ impl<'a> Builder<'a> {
         if !self.content.sites.iter().any(same) {
             self.content.sites.push(site);
             self.place_shown(self.content.sites.len() - 1, Segment::Site);
+        }
+    }
+
+    /// Set a live stream aside, as a website is.
+    fn stream(&mut self, stream: StreamLink) {
+        let same = |known: &StreamLink| known.author == stream.author && known.identifier == stream.identifier;
+        if !self.content.streams.iter().any(same) {
+            self.content.streams.push(stream);
+            self.place_shown(self.content.streams.len() - 1, Segment::Stream);
         }
     }
 
@@ -1111,6 +1142,10 @@ impl<'a> Builder<'a> {
                     }
                     Named::Site(site) => {
                         self.site(site);
+                        self.gap = true;
+                    }
+                    Named::Stream(stream) => {
+                        self.stream(stream);
                         self.gap = true;
                     }
                     Named::App(app) => self.app(app),
@@ -1597,6 +1632,12 @@ impl Content {
     /// shows under the text, likewise.
     pub fn site_is_under(&self, which: usize, in_full: bool) -> bool {
         !self.text(in_full).0.iter().any(|segment| matches!(segment, Segment::Site(placed) if *placed == which))
+    }
+
+    /// Whether the `which`th of the [live streams it names](Self::streams)
+    /// shows under the text, likewise.
+    pub fn stream_is_under(&self, which: usize, in_full: bool) -> bool {
+        !self.text(in_full).0.iter().any(|segment| matches!(segment, Segment::Stream(placed) if *placed == which))
     }
 
     /// The previews that show under the text, as
@@ -2865,6 +2906,15 @@ mod tests {
         assert_eq!(named, [(author, Some("on-birds"), Some(&relay)), (author, None, None)]);
         assert!(content.articles.is_empty());
         assert_eq!(content.segments, [text("my paper"), Segment::Site(0), text("and , and my page"), Segment::Site(1)]);
+
+        // And so is a live stream.
+        let stream = naddr(Kind::LiveEvent, vec![relay.clone()]);
+        let content = parse(&format!("on now nostr:{stream} and nostr:{stream}"), 10_000);
+        let named: Vec<_> =
+            content.streams.iter().map(|stream| (stream.author, stream.identifier.as_str(), stream.relay.as_ref())).collect();
+        assert_eq!(named, [(author, "on-birds", Some(&relay))]);
+        assert!(content.articles.is_empty() && content.sites.is_empty());
+        assert_eq!(content.segments, [text("on now"), Segment::Stream(0), text("and")]);
 
         // What is no article stands in the text, as the short form of
         // its address.

@@ -133,6 +133,16 @@ const UNSEEN_VIEWS: u64 = 3;
 /// once it has what it needs.
 pub(crate) const STALLED: Duration = Duration::from_secs(6);
 
+/// How long a playlist may have nothing to show before it is said not
+/// to be starting: a live stream is some pieces in before it shows
+/// anything, each of them seconds long, and takes longer than a file
+/// does.
+pub(crate) const STALLED_PLAYLIST: Duration = Duration::from_secs(20);
+
+/// How far in anything is at the most, in seconds: past that, what a
+/// player says of where it is means that it does not know.
+const POSITION_MAX_SECONDS: f64 = 1e9;
+
 /// How often a video is asked whether its sound is off, and how loud it
 /// is. That is not the mute button's alone to say: the system may start a
 /// video's sound as it left this app's last, off included, and a mixer
@@ -222,6 +232,15 @@ const STREAM_BITRATE_MAX: u32 = 3_500_000;
 /// The proportions a video is given room for when its note doesn't say
 /// its own: what most videos have.
 const USUAL_ASPECT: (u32, u32) = (16, 9);
+
+/// Whether `url` is the address of a playlist (HLS, `.m3u8`): a list of
+/// the pieces something is had in, which is how a live stream is had,
+/// and goes on for as long as the stream does. It is played as it
+/// comes and can't be fetched whole.
+pub fn is_playlist(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .is_ok_and(|url| url.path().rsplit_once('.').is_some_and(|(_, ends)| ends.eq_ignore_ascii_case("m3u8")))
+}
 
 /// The room a video takes in a row `width` wide, when its note says it is
 /// `size` pixels, or doesn't say: the whole width, as tall as its
@@ -819,7 +838,8 @@ impl Player {
 
     /// How far in it is, in seconds, if it knows.
     fn position(&self) -> Option<f64> {
-        self.playbin.query_position::<gst::ClockTime>().map(|at| at.mseconds() as f64 / 1000.0)
+        let at = self.playbin.query_position::<gst::ClockTime>().map(|at| at.mseconds() as f64 / 1000.0);
+        at.filter(|at| *at < POSITION_MAX_SECONDS)
     }
 
     /// How long it is, in seconds, if it knows yet.
@@ -925,8 +945,12 @@ pub struct Playback {
     awaited: bool,
     /// It is a file read as it comes, which could be fetched whole
     /// instead (see [`Playback::stalled`]): not sound, which is; not what
-    /// was found to play of a page; and not one that was already.
+    /// was found to play of a page; not one that was already; and not a
+    /// playlist, which is a list of files with no end to it while what
+    /// it is of is live (see [`is_playlist`]).
     as_it_comes: bool,
+    /// It is a playlist: what a live stream is had as.
+    playlist: bool,
     /// Since when it has had nothing to show and was not filling up, if
     /// it was meant to play all that time.
     waiting_since: Instant,
@@ -979,7 +1003,10 @@ impl Playback {
     /// that can't be started says why, where it would have played.
     pub fn start(url: &str, sound: bool) -> Self {
         match Player::open(url, sound) {
-            Ok(player) => Self { as_it_comes: !sound, ..Self::new(url, Some(player), None) },
+            Ok(player) => {
+                let playlist = is_playlist(url);
+                Self { as_it_comes: !sound && !playlist, playlist, ..Self::new(url, Some(player), None) }
+            }
             Err(e) => {
                 tracing::warn!("a video could not be played: {e}");
                 Self::new(url, None, Some(e))
@@ -1001,6 +1028,7 @@ impl Playback {
             player,
             awaited: false,
             as_it_comes: false,
+            playlist: false,
             waiting_since: Instant::now(),
             frame: None,
             ended: false,
@@ -1097,11 +1125,27 @@ impl Playback {
         self.playing && !self.started() && self.error.is_none()
     }
 
-    /// Whether it has been on its way for too long to be merely slow,
-    /// and could be fetched whole instead (see [`STALLED`]): what its
-    /// reader is then offered.
+    /// Whether it has been on its way for too long to be merely slow:
+    /// a file that could be fetched whole instead (see [`STALLED`]),
+    /// which its reader is then offered ([`Self::fetched_whole`]), or a
+    /// playlist (see [`STALLED_PLAYLIST`]), of which that is said and
+    /// no more.
     pub fn stalled(&self) -> bool {
-        self.as_it_comes && self.loading() && self.waiting_since.elapsed() >= STALLED
+        let waited = self.waiting_since.elapsed();
+        self.loading() && ((self.as_it_comes && waited >= STALLED) || (self.playlist && waited >= STALLED_PLAYLIST))
+    }
+
+    /// Whether it is live: a playlist with no length, which goes on for
+    /// as long as what it is of does. There is nowhere else in it to
+    /// be, and how far in it is says nothing.
+    pub fn live(&self) -> bool {
+        self.playlist && self.duration.is_none()
+    }
+
+    /// Whether it is one that could be fetched whole, and played from
+    /// that, in place of being read as it comes.
+    pub fn fetched_whole(&self) -> bool {
+        self.as_it_comes
     }
 
     /// Fetch all of it and play it from that, from its start: for one
@@ -1858,6 +1902,34 @@ mod tests {
         // A folder that is not there is nothing to clear.
         std::fs::remove_dir_all(&cache).unwrap();
         clear_left_over(&cache, program);
+    }
+
+    #[test]
+    fn a_playlist_is_live_while_it_has_no_length_and_is_only_said_not_to_start() {
+        use super::{STALLED_PLAYLIST, is_playlist};
+        let url = "https://example.com/live/index.m3u8";
+        assert!(is_playlist(url) && is_playlist("https://example.com/hls/LIVE.M3U8?vt=1#now"));
+        for other in ["https://example.com/a.mp4", "https://example.com/m3u8", "https://example.com/a.m3u8/page", "live.m3u8"] {
+            assert!(!is_playlist(other), "{other}");
+        }
+
+        // It is not a file to fetch whole, however long it takes; that
+        // it is not starting is said later than of a file, a live one
+        // being some pieces in before it shows anything.
+        let waiting = |since: Duration| {
+            let mut playback = Playback::held(url);
+            (playback.playing, playback.playlist) = (true, true);
+            playback.waiting_since = Instant::now().checked_sub(since).unwrap();
+            playback
+        };
+        assert!(waiting(STALLED).loading() && !waiting(STALLED).stalled());
+        let stalled = waiting(STALLED_PLAYLIST);
+        assert!(stalled.stalled() && !stalled.fetched_whole());
+        // With no length it is live: there is nowhere in it it was left.
+        assert!(stalled.live() && stalled.left().is_none());
+        let kept = Playback { duration: Some(120.0), ..waiting(Duration::ZERO) };
+        assert!(!kept.live(), "what was kept of one has a length");
+        assert!(!Playback::held("https://example.com/a.mp4").live());
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::nostr::content::{
     self, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label,
 };
 use crate::nostr::site::{Site, SiteLink};
+use crate::nostr::stream::{Stream, StreamLink};
 use crate::nostr::video_event;
 
 /// How much of what someone says about themselves is kept. It is theirs to
@@ -224,6 +225,10 @@ pub struct Note {
     /// [apps it names](Content::apps) show by what their address calls
     /// them.
     pub apps: Vec<App>,
+    /// The live streams it names, of those its row shows, as their
+    /// events said when it was put together (NIP-53, see [`Stream`]).
+    /// One that was not at hand shows as a card that says so.
+    pub streams: Vec<Stream>,
 }
 
 /// A repost: who passed a note on as it is, and when. It is what a note
@@ -304,6 +309,7 @@ impl Note {
             site: Site::of(event),
             sites: Vec::new(),
             apps: Vec::new(),
+            streams: Vec::new(),
         }
     }
 
@@ -445,6 +451,32 @@ impl Note {
         self
     }
 
+    /// The live streams it names that its row shows, by their
+    /// addresses: the first few.
+    pub fn streams_shown(&self) -> impl Iterator<Item = &StreamLink> + '_ {
+        self.content.streams.iter().take(MAX_NOTE_QUOTES)
+    }
+
+    /// This, with those of the live streams its row shows it naming
+    /// that are among `found`.
+    #[must_use]
+    pub fn with_streams(mut self, found: &[Stream]) -> Self {
+        let named: Vec<Stream> = self
+            .streams_shown()
+            .filter(|link| self.stream_named(link).is_none())
+            .filter_map(|link| found.iter().find(|stream| link.names(stream)))
+            .cloned()
+            .collect();
+        self.streams.extend(named);
+        self
+    }
+
+    /// The live stream `link` names, if it is one this names and its
+    /// event was at hand.
+    pub fn stream_named(&self, link: &StreamLink) -> Option<&Stream> {
+        self.streams.iter().find(|stream| link.names(stream))
+    }
+
     /// The app `link` names, if it is one this names and it was at
     /// hand.
     pub fn app_named(&self, link: &AppLink) -> Option<&App> {
@@ -483,6 +515,7 @@ impl Note {
             site: None,
             sites: Vec::new(),
             apps: Vec::new(),
+            streams: Vec::new(),
         }
     }
 
@@ -507,10 +540,11 @@ impl Note {
 
     /// Whether this names anything that is shown as more than its
     /// address once it is found: a note it quotes, an article, a
-    /// website or an app.
+    /// website, a live stream or an app.
     pub fn names_something(&self) -> bool {
         let said = &self.content;
-        !(said.quotes.is_empty() && said.articles.is_empty() && said.sites.is_empty() && said.apps.is_empty())
+        let named = [said.quotes.is_empty(), said.articles.is_empty(), said.sites.is_empty(), said.streams.is_empty()];
+        named.contains(&false) || !said.apps.is_empty()
     }
 
     /// As [`Self::being_written`], of a highlight: `highlighted`, the
@@ -537,9 +571,9 @@ impl Note {
     }
 
     /// Everyone whose profile showing this note needs: its author, who
-    /// reposted it, the people it mentions, those whose websites and
-    /// apps it is shown naming, and those of the notes it is shown
-    /// quoting, as deep as they go.
+    /// reposted it, the people it mentions, those whose websites,
+    /// live streams and apps it is shown naming, and those of the notes
+    /// it is shown quoting, as deep as they go.
     pub fn people(&self) -> impl Iterator<Item = PublicKey> + '_ {
         let reposters = self.repost.iter().flat_map(Repost::everyone);
         // Whoever wrote the article a highlight is from is named under it.
@@ -549,12 +583,15 @@ impl Note {
         };
         let sites = self.sites_shown().map(|site| site.author);
         let apps = self.apps_shown().map(|app| app.address.author);
+        // Whose stream it is, which is not always who published it.
+        let hosts = self.streams.iter().map(|stream| stream.host);
         let mut people: Vec<PublicKey> = std::iter::once(self.author)
             .chain(reposters)
             .chain(self.content.mentions())
             .chain(read)
             .chain(sites)
             .chain(apps)
+            .chain(hosts)
             .collect();
         for quoted in &self.quoted {
             people.extend(quoted.people());

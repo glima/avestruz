@@ -83,6 +83,7 @@ pub mod search;
 pub mod share;
 pub mod sightings;
 pub mod site;
+pub mod stream;
 pub mod sweep;
 pub mod thread;
 pub mod trust;

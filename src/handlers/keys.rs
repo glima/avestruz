@@ -11,7 +11,7 @@
 //! | Page Down, Page Up | A page further down what is on show, or up: most of what is in view, in any view that scrolls |
 //! | Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
 //! | `y` | Offer the ways to share the marked note, as the chain link under it does: the arrows up and down choose one, Enter takes it |
-//! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; a website kept on Nostr is opened, as a click on its card does; any other link is opened in the browser |
+//! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays, and so is a live stream that is on; a website kept on Nostr is opened, as a click on its card does; any other link is opened in the browser |
 //! | →, ← | Show more of the marked note, a step at each press, and less again: all of it, if it is a long one, as the button under its text does; then all that each card under it has to show, top to bottom (see [`cards`]). The other way goes back through the same, the last first |
 //! | `h`, Backspace | Back: what the arrow at the top left of the view does |
 //! | Backspace | Out of the composer too, where `h` is a letter: with something written, it asks first whether to keep it as a draft (see [`crate::handlers::compose`]) |
@@ -96,12 +96,14 @@ use cosmic::prelude::*;
 use nostr_sdk::prelude::{EventId, PublicKey};
 
 use crate::handlers::navigation::{scroll_list_by_a_page, scroll_list_to, scroll_list_within};
+use crate::helpers::unix_now;
 use crate::messages::Message;
 use crate::nostr::content::Segment;
 use crate::nostr::engagement::Mark;
 use crate::nostr::models::Note;
 use crate::nostr::outbox::Whereabouts;
 use crate::nostr::search::SearchFor;
+use crate::nostr::stream::Had;
 use crate::nostr::thread::ShownRow;
 use crate::previews::PreviewState;
 use crate::state::{
@@ -267,6 +269,36 @@ fn site_pressed(note: &Note) -> Option<String> {
             Segment::Link { .. } | Segment::Video(_) => return None,
             // A table or a quote with a link in it: the link comes
             // first.
+            Segment::Block(block) => {
+                let links = |piece: &Segment| matches!(piece, Segment::Link { .. } | Segment::Video(_));
+                if block.cells().flatten().any(links) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What Space does to the live stream `note` names before it links to
+/// anything, whose card comes first in its row, at `now`: the stream,
+/// while it is on, or what was kept of it, is played, or opened in the
+/// browser if it is not had as something played here, as a press on
+/// its card does (see [`Stream::had`](crate::nostr::stream::Stream::had)).
+/// `None` if a link, a video or a website comes first, or if there is
+/// nothing of the stream to be had, whose card takes no click either.
+fn stream_pressed(note: &Note, now: u64) -> Option<Pressed> {
+    for segment in &note.content.segments {
+        match segment {
+            Segment::Stream(which) => {
+                let link = note.content.streams.get(*which)?;
+                return Some(match note.stream_named(link)?.had(now)? {
+                    Had::Played(address) => Pressed::Play(address.to_string()),
+                    Had::Opened(address) => Pressed::Open(address.to_string()),
+                });
+            }
+            Segment::Link { .. } | Segment::Video(_) | Segment::Site(_) => return None,
             Segment::Block(block) => {
                 let links = |piece: &Segment| matches!(piece, Segment::Link { .. } | Segment::Video(_));
                 if block.cells().flatten().any(links) {
@@ -740,11 +772,15 @@ impl AppModel {
     /// sound, is played, or held if it plays, as a press of its play button does;
     /// a website kept on Nostr is looked for and opened, as a click on
     /// its card does; any other link is opened in the browser, as a
-    /// click on it does.
+    /// click on it does. A live stream the note names first is played,
+    /// or held, or opened, as a press on its card does (see
+    /// [`stream_pressed`]).
     pub fn handle_play_marked(&mut self) -> Task<cosmic::Action<Message>> {
         let note = self.row_at_the_keys().and_then(|row| row.note).and_then(|note| self.note_at_hand(note));
         let pressed = note.as_ref().and_then(|note| {
-            pressed(note, |page| self.videos.opened.contains(page) || matches!(self.previews.get(page), PreviewState::Video))
+            stream_pressed(note, unix_now()).or_else(|| {
+                pressed(note, |page| self.videos.opened.contains(page) || matches!(self.previews.get(page), PreviewState::Video))
+            })
         });
         match pressed {
             Some(Pressed::Play(url)) => self.handle_video_press(url),
@@ -1055,7 +1091,7 @@ impl AppModel {
 mod tests {
     use super::{
         Card, Folded, Leads, Pressed, Row, cards, folded, folds, mark_for_view, marked_row, pressed, row_at_top, stepped,
-        stepped_way, under,
+        stepped_way, stream_pressed, under,
     };
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
     use crate::nostr::models::Note;
@@ -1078,6 +1114,7 @@ mod tests {
             site: None,
             sites: Vec::new(),
             apps: Vec::new(),
+            streams: Vec::new(),
         }
     }
 
@@ -1211,6 +1248,41 @@ mod tests {
         let unasked = naming("Not A Host's Name");
         assert_eq!(pressed(&note(&format!("{unasked} or {page}")), |_| false), open);
         assert_eq!(pressed(&note(&unasked), |_| false), None);
+    }
+
+    #[test]
+    fn space_plays_a_live_stream_as_a_press_on_its_card_does() {
+        use crate::nostr::stream::Stream;
+        use nostr_sdk::prelude::{Event, EventBuilder, FinalizeEvent, Nip19Coordinate, Tag, ToBech32};
+        let keys = Keys::generate();
+        let event = |status: &str, streaming: &str| {
+            EventBuilder::new(Kind::LiveEvent, "")
+                .tags([Tag::identifier("music"), Tag::custom("status", [status]), Tag::custom("streaming", [streaming])])
+                .finalize(&keys)
+                .unwrap()
+        };
+        let (playlist, page) = ("https://example.com/live/index.m3u8", "https://example.com/watch/this");
+        let live = event("live", playlist);
+        let named = format!("nostr:{}", Nip19Coordinate::new(live.coordinate().unwrap(), []).to_bech32().unwrap());
+        let naming = |text: &str, event: &Event| note(text).with_streams(&[Stream::of(event).unwrap()]);
+        let now = live.created_at.as_secs();
+        let play = Some(Pressed::Play(playlist.to_string()));
+        let open = Some(Pressed::Open(page.to_string()));
+
+        // One that is on is played; one that is had as a page is opened.
+        assert_eq!(stream_pressed(&naming(&format!("on now {named}"), &live), now), play);
+        assert_eq!(stream_pressed(&naming(&format!("on now {named} and {page}"), &live), now), play);
+        assert_eq!(stream_pressed(&naming(&named, &event("live", page)), now), open);
+        // A link before it comes first, and is none of this.
+        assert_eq!(stream_pressed(&naming(&format!("read {page} then {named}"), &live), now), None);
+        // One that is over with nothing kept, one that is to come, and
+        // one whose event is not at hand take no key, as they take no
+        // click.
+        assert_eq!(stream_pressed(&naming(&named, &event("ended", playlist)), now), None);
+        assert_eq!(stream_pressed(&naming(&named, &event("planned", playlist)), now), None);
+        assert_eq!(stream_pressed(&naming(&named, &live), now + 2 * 60 * 60), None, "not said to be on for too long");
+        assert_eq!(stream_pressed(&note(&named), now), None);
+        assert_eq!(stream_pressed(&note("only words"), now), None);
     }
 
     #[test]

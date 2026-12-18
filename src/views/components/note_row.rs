@@ -57,7 +57,8 @@ use crate::views::components::table_grid::{TABLE_CELL_PADDING_X, TABLE_CELL_PADD
 use crate::views::components::{
     MENU_GAP, MENU_WIDTH, Marked, MediaPlaceholder, POPUP_MAX_WIDTH, Picture, ScrollPosition, avatar, bookmark_icon, fold_icon,
     like_icon, link_icon, link_preview, link_preview_height, menu_at, quote_link, quoted_note, quoted_note_height, reaction_menu,
-    relays_icon, reply_icon, repost_icon, shown_size, sound_box, sound_height, video_box, video_height, waiting, zap_icon,
+    relays_icon, reply_icon, repost_icon, shown_size, sound_box, sound_height, stream_card, stream_card_height, video_box,
+    video_height, waiting, zap_icon,
 };
 
 /// The sizes a row is set in, all from one: the size of a note's text,
@@ -418,6 +419,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
             Segment::Quote(which) => note.content.quotes.get(*which).map(quote),
             Segment::Article(which) => note.content.articles.get(*which).map(article),
             Segment::Site(_) => Some(site_card_height(sizes)),
+            Segment::Stream(_) => Some(stream_card_height(sizes)),
             Segment::Preview(_) => Some(link_preview_height(sizes)),
             _ => None,
         })
@@ -446,6 +448,10 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
         .sum();
     let sites_under = note.sites_shown().enumerate().filter(|(which, _)| under(which, Content::site_is_under)).count();
     let sites = (sites_under + usize::from(note.site.is_some())) as f32 * (spacing + site_card_height(sizes));
+    // The live streams, each a card as tall as a website's until it is
+    // played.
+    let streams_under = note.streams_shown().enumerate().filter(|(which, _)| under(which, Content::stream_is_under)).count();
+    let streams = streams_under as f32 * (spacing + stream_card_height(sizes));
     // And the apps that do not stand in the text, likewise.
     let apps = note.content.apps_under(in_full).count() as f32 * (spacing + app_card_height(sizes, width));
     // An article itself: its card, where it is listed; and where it is
@@ -460,7 +466,7 @@ pub(super) fn said_height(note: &Note, sizes: RowSizes, width: f32, reading: Rea
     // And the previews that do not.
     let preview = note.content.previews_under(in_full).count() as f32 * (spacing + link_preview_height(sizes));
     let highlight = note.content.highlight.as_ref().map_or(0.0, |highlight| spacing + highlight_height(highlight, sizes, width));
-    article + text + fold + highlight + images + videos + quotes + named + sites + apps + preview
+    article + text + fold + highlight + images + videos + quotes + named + sites + streams + apps + preview
 }
 
 /// How tall the picture `image` is shown in room `width` wide: as tall as
@@ -632,6 +638,7 @@ impl NoteLink {
             | Segment::Quote(_)
             | Segment::Article(_)
             | Segment::Site(_)
+            | Segment::Stream(_)
             | Segment::Preview(_)
             | Segment::Block(_) => None,
         }
@@ -793,6 +800,7 @@ fn spanned<'a>(segments: &'a [Segment], context: &RowContext<'a>, faces: &LazyCe
             | Segment::Quote(_)
             | Segment::Article(_)
             | Segment::Site(_)
+            | Segment::Stream(_)
             | Segment::Preview(_) => span(""),
         };
         said.spans.push(linked(shown));
@@ -920,6 +928,9 @@ fn text_of<'a>(
             }
             [Segment::Site(which)] => {
                 note.zip(content.sites.get(*which)).map(|(note, link)| site_card(link, note.site_named(link), context))
+            }
+            [Segment::Stream(which)] => {
+                note.zip(content.streams.get(*which)).map(|(note, link)| stream_card(link, note.stream_named(link), context))
             }
             [Segment::Preview(which)] => {
                 note.zip(content.previews.get(*which)).and_then(|(note, page)| note_preview(note, *which, page, context))
@@ -1586,6 +1597,10 @@ pub(super) fn said<'a>(
     for (_, link) in note.sites_shown().enumerate().filter(|(which, _)| note.content.site_is_under(*which, in_full)) {
         column = column.push(site_card(link, note.site_named(link), context));
     }
+    // The live streams that do not stand in the text, likewise.
+    for (_, link) in note.streams_shown().enumerate().filter(|(which, _)| note.content.stream_is_under(*which, in_full)) {
+        column = column.push(stream_card(link, note.stream_named(link), context));
+    }
     // The apps that do not stand in the text, as the pictures that
     // don't.
     for (which, link) in note.content.apps_under(in_full) {
@@ -1856,6 +1871,7 @@ mod tests {
             site: None,
             sites: Vec::new(),
             apps: Vec::new(),
+            streams: Vec::new(),
         }
     }
 
@@ -4537,6 +4553,57 @@ mod tests {
         let came = pressed_down(&naming, None, mouse::Button::Left, 20.0);
         let link = &naming.content.articles[0];
         assert!(came.iter().any(|message| matches!(message, Message::OpenArticle(sought) if sought == link)), "{came:?}");
+    }
+
+    #[test]
+    fn a_live_stream_a_note_names_is_a_card_as_tall_with_its_event_as_without_that_plays_it() {
+        use crate::nostr::stream::Stream;
+        use crate::views::components::stream_card_height;
+
+        let keys = Keys::generate();
+        let event = |status: &str, streaming: &str| {
+            EventBuilder::new(Kind::LiveEvent, "")
+                .tags([
+                    Tag::identifier("music"),
+                    Tag::custom("title", ["Friday music"]),
+                    Tag::custom("summary", ["What is played on a Friday, said at more length than fits in two lines of a card, so that it is cut where the card ends and not a line further down."]),
+                    Tag::custom("image", ["https://example.com/poster.jpg"]),
+                    Tag::custom("status", [status]),
+                    Tag::custom("streaming", [streaming]),
+                    Tag::custom("current_participants", ["7"]),
+                ])
+                .finalize(&keys)
+                .unwrap()
+        };
+        let (playlist, page) = ("https://example.com/live/index.m3u8", "https://example.com/watch");
+        let live = event("live", playlist);
+        let address = Nip19Coordinate::new(live.coordinate().unwrap(), []).to_bech32().unwrap();
+        let naming = note(&format!("on now nostr:{address}"));
+        assert_eq!(naming.content.streams.len(), 1);
+        let at_hand = |event: &nostr_sdk::prelude::Event| naming.clone().with_streams(&[Stream::of(event).unwrap()]);
+
+        // The row is as tall either way, and whatever the stream is
+        // said to be: nothing moves when its event is found.
+        let plain = measured_height(&note("on now"));
+        let card = f32::from(NOTE_SPACING) + stream_card_height(RowSizes::new(SIZE));
+        for note in [&naming, &at_hand(&live), &at_hand(&event("ended", playlist)), &at_hand(&event("planned", playlist))] {
+            assert_eq!(measured_height(note), plain + card);
+            let estimated = estimated_note_height(note, RowSizes::new(SIZE), WIDTH, false);
+            assert!((estimated - (plain + card)).abs() <= (plain + card) * 0.3, "estimated {estimated}");
+        }
+
+        // One that is on is played where its card is, at a press; one
+        // that is had as a page is opened in the browser.
+        let came = pressed_down(&at_hand(&live), None, mouse::Button::Left, 300.0);
+        assert!(came.iter().any(|message| matches!(message, Message::VideoPress(url) if url == playlist)), "{came:?}");
+        let came = pressed_down(&at_hand(&event("live", page)), None, mouse::Button::Left, 300.0);
+        assert!(came.iter().any(|message| matches!(message, Message::OpenUrl(url) if url == page)), "{came:?}");
+        // One that is over with nothing kept of it, one that is to
+        // come, and one whose event was not found take no press.
+        for note in [&naming, &at_hand(&event("ended", playlist)), &at_hand(&event("planned", playlist))] {
+            let came = pressed_down(note, None, mouse::Button::Left, 300.0);
+            assert!(!came.iter().any(|message| matches!(message, Message::VideoPress(_) | Message::OpenUrl(_))), "{came:?}");
+        }
     }
 
     #[test]

@@ -98,6 +98,7 @@ use crate::nostr::relay_lists::{self, Kept, ListedRelays, RelayLists, Section};
 use crate::nostr::search::{self, Found, SearchFor};
 use crate::nostr::sightings::Sightings;
 use crate::nostr::site::{NAMED_SITE_KIND, ROOT_SITE_KIND, SNAPSHOT_KIND, Site, SiteLink};
+use crate::nostr::stream::{STREAM_KIND, Stream, StreamLink};
 use crate::nostr::sweep;
 use crate::nostr::trust::{self, Asking, Provider, Ranks, Unranked};
 use crate::nostr::video_event::VIDEO_KINDS;
@@ -561,6 +562,12 @@ impl From<&AppLink> for Addressed {
 impl From<&SiteLink> for Addressed {
     fn from(link: &SiteLink) -> Self {
         Self { kind: link.kind(), author: link.author, identifier: link.identifier.clone(), relay: link.relay.clone() }
+    }
+}
+
+impl From<&StreamLink> for Addressed {
+    fn from(link: &StreamLink) -> Self {
+        Self { kind: STREAM_KIND, author: link.author, identifier: Some(link.identifier.clone()), relay: link.relay.clone() }
     }
 }
 
@@ -2031,6 +2038,16 @@ impl NostrService {
         self.addressed_at(&addresses, source, wait, true).await.iter().filter_map(App::of).collect()
     }
 
+    /// The live streams `links` are the addresses of, as the newest
+    /// event of each says (NIP-53), as far as `source` has them (see
+    /// [`Self::addressed_at`]). Asked for afresh, as apps are: the
+    /// event of a stream is replaced as it goes on, and says it is over
+    /// when it is.
+    async fn streams_at(&self, links: &[StreamLink], source: Source, wait: Duration) -> Vec<Stream> {
+        let addresses: Vec<Addressed> = links.iter().map(Addressed::from).collect();
+        self.addressed_at(&addresses, source, wait, true).await.iter().filter_map(Stream::of).collect()
+    }
+
     /// The article `link` is the address of, as the event it is now: the
     /// newest version there is of it, on the relays or else in the store.
     /// What opens an article that was not at hand where it was named.
@@ -2041,9 +2058,10 @@ impl NostrService {
     /// `notes`, each with the notes its row shows it quoting, and those
     /// with the notes they quote in turn, [`QUOTE_DEPTH`] notes deep and no
     /// deeper, as far as `source` has them (see [`Self::notes_by_id`]);
-    /// and each, quoted ones too, with the articles, the websites and
-    /// the apps its row shows it naming (see [`Self::articles_at`],
-    /// [`Self::sites_at`], [`Self::apps_at`]).
+    /// and each, quoted ones too, with the articles, the websites, the
+    /// live streams and the apps its row shows it naming (see
+    /// [`Self::articles_at`], [`Self::sites_at`], [`Self::streams_at`],
+    /// [`Self::apps_at`]).
     async fn with_quotes(&self, notes: Vec<Note>, source: Source) -> Vec<Note> {
         // With where each is, as far as the address that names it says.
         let quoted_by = |notes: &mut dyn Iterator<Item = &Note>| -> HashMap<EventId, Whereabouts> {
@@ -2087,8 +2105,18 @@ impl NostrService {
             }
         }
         let apps = self.apps_at(&apps, source, QUOTES_WAIT).await;
+        // And the live streams.
+        let mut streams: Vec<StreamLink> = Vec::new();
+        for note in notes.iter().chain(levels.iter().flat_map(HashMap::values)) {
+            for link in note.streams_shown() {
+                if !streams.contains(link) {
+                    streams.push(link.clone());
+                }
+            }
+        }
+        let streams = self.streams_at(&streams, source, QUOTES_WAIT).await;
         let named = |note: Note, quoted: &HashMap<EventId, Note>| {
-            note.with_quoted(quoted).with_articles(&articles).with_sites(&sites).with_apps(&apps)
+            note.with_quoted(quoted).with_articles(&articles).with_sites(&sites).with_apps(&apps).with_streams(&streams)
         };
         // And put together from the deepest up: each note with the notes
         // it quotes, which have theirs already.

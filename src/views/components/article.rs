@@ -102,6 +102,7 @@ pub fn article_card<'a>(note: &'a Note, article: &'a Article, pressed: bool, con
     let card = page_card(
         Page {
             over: over.into(),
+            badge: None,
             title: if article.title.is_empty() { fl!("article-untitled").into() } else { article.title.as_str().into() },
             description: article.summary.as_deref().map(Into::into),
             leading: None,

@@ -61,6 +61,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 - **Highlights** — passages highlighted by people you follow (NIP-84), with their source; and your own, of what you paste from the web.
 - **Classified listings** — things offered for sale or hire (NIP-99) by people you follow, and listings a note links to, shown as a card with what is asked and where; opened, the whole listing with its pictures and the comments under it. Nothing is bought here.
 - **Websites on Nostr** — a static site kept on Nostr (NIP-5A), or a snapshot of one, shows as a card: in the feed when someone you follow publishes it, and under a note that names it. Pressing the card, or Space on the marked note, opens the site in your browser, on the first of the hosts that serve such sites that has it.
+- **Live streams** — a live stream a note names by its address (NIP-53) shows as a card: its picture, what it is called and about, and whether it is on, with how many are watching and how long ago it started, or yet to start, or over. Pressing the card of one that is on, or Space on the marked note, plays the stream where the card is, in the player videos have, with no seeking: there is nowhere else in a live stream to be. One that is over plays what was kept of it, if its event says where that is. Streams sent out as HLS playlists are played; one whose pictures and sound come as separate playlists that don't line up in time says it is not starting.
 - **Apps** — an app a note names by the address in which it says what it is (NIP-89) shows where it was named, as a card laid out like a profile: its banner and picture, its name, who speaks for it, what it says it is, and its categories, the kinds of event it handles, the NIPs it implements and where it runs as rounded labels. A NIP's label opens that NIP; the label that counts what didn't fit shows the rest in place; the card itself opens the app's website.
 - **Articles** — long-form writing (NIP-23) by people you follow, in the feed and in a list of its own, and articles a note links to, shown as a card with picture, title and summary; opened, the whole article with its comments under it.
 - **Quoted notes** — shown as cards where the note that quotes them names them, two deep.
@@ -145,7 +146,8 @@ no such name is a link.
 Videos play with whatever GStreamer plugins are installed. The good, bad
 and libav sets (`gstreamer1.0-plugins-good`, `gstreamer1.0-plugins-bad`,
 `gstreamer1.0-libav`, or what your distribution calls them) cover fetching
-over `https` and the formats notes commonly link to. Without them the
+over `https` and the formats notes commonly link to; live streams are
+read by the bad set's `hls` plugin. Without them the
 applet runs all the same, and a video says why it can't be played.
 The sound files notes link to are played by the same plugins.
 
