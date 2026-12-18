@@ -12,7 +12,7 @@
 //! | Enter | Open the marked row: a note's thread; for something told of with no note to it, whose it is; a folded answer in a thread, in full where it is |
 //! | `y` | Offer the ways to share the marked note, as the chain link under it does: the arrows up and down choose one, Enter takes it |
 //! | Space | The first thing the marked note links to, pictures apart: a video is played, or held if it plays; a website kept on Nostr is opened, as a click on its card does; any other link is opened in the browser |
-//! | →, ← | Show all of the marked note, if it is a long one, and cut it again: what the button under its text does |
+//! | →, ← | Show more of the marked note, a step at each press, and less again: all of it, if it is a long one, as the button under its text does; then all that each card under it has to show, top to bottom (see [`cards`]). The other way goes back through the same, the last first |
 //! | `h`, Backspace | Back: what the arrow at the top left of the view does |
 //! | Backspace | Out of the composer too, where `h` is a letter: with something written, it asks first whether to keep it as a draft (see [`crate::handlers::compose`]) |
 //! | `c` | Write a new note, as the pencil above the feed does |
@@ -95,7 +95,7 @@ use std::cell::Cell;
 use cosmic::prelude::*;
 use nostr_sdk::prelude::{EventId, PublicKey};
 
-use crate::handlers::navigation::{scroll_list_by_a_page, scroll_list_to};
+use crate::handlers::navigation::{scroll_list_by_a_page, scroll_list_to, scroll_list_within};
 use crate::messages::Message;
 use crate::nostr::content::Segment;
 use crate::nostr::engagement::Mark;
@@ -305,6 +305,86 @@ fn pressed(note: &Note, is_video: impl Fn(&str) -> bool) -> Option<Pressed> {
 /// if it does not show so already.
 fn folds(note: &Note, shown_in_full: bool, in_full: bool) -> bool {
     note.content.whole.is_some() && shown_in_full != in_full
+}
+
+/// A card under a note that shows more of what it is of when it is asked
+/// to, and as much as a card first does when it is asked again: which
+/// note it is under, and which of that note's it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Card {
+    /// The card of an app the note names.
+    App(EventId, usize),
+    /// The card of a page previewed under it that is a post on X, or an
+    /// item on Stacker News.
+    Post(EventId, usize),
+}
+
+/// The cards in the row of `note` that show more when they are asked
+/// to, in the order the row has them, top to bottom, when the note
+/// shows `in_full` or cut: those that stand in its text, where each was
+/// named, and those under it; and where it quotes a note that is at
+/// hand, the cards of that one, which is in a card itself. `unfolds`
+/// says whether the card of a page is one of them.
+///
+/// The card of an app is one if the app is at hand, and has anything to
+/// say: how much of that its card has room for is told when it is laid
+/// out, and not here.
+fn cards(note: &Note, in_full: bool, unfolds: &dyn Fn(&str) -> bool) -> Vec<Card> {
+    let content = &note.content;
+    let app = |which: usize| {
+        let named = content.apps.get(which).and_then(|link| note.app_named(link));
+        named.map(|_| Card::App(note.id, which))
+    };
+    let post = |which: usize| content.previews.get(which).filter(|page| unfolds(page)).map(|_| Card::Post(note.id, which));
+    // A note that is quoted shows cut, in its card.
+    let quoted = |which: usize| -> Vec<Card> {
+        let quoted = content.quotes.get(which).and_then(|quote| note.quoted(quote.id));
+        quoted.map(|quoted| cards(quoted, false, unfolds)).unwrap_or_default()
+    };
+    let mut found = Vec::new();
+    for segment in content.text(in_full).0 {
+        match segment {
+            Segment::App(which) => found.extend(app(*which)),
+            Segment::Quote(which) => found.extend(quoted(*which)),
+            Segment::Preview(which) => found.extend(post(*which)),
+            _ => {}
+        }
+    }
+    // Under the text, as the row has them there: the notes it quotes,
+    // the apps it names, and the pages it links to.
+    for which in (0..note.quotes_shown().count()).filter(|which| content.quote_is_under(*which, in_full)) {
+        found.extend(quoted(which));
+    }
+    found.extend(content.apps_under(in_full).filter_map(|(which, _)| app(which)));
+    found.extend(content.previews_under(in_full).filter_map(|(which, _)| post(which)));
+    found
+}
+
+/// What an arrow to the side folds or unfolds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Folded {
+    /// The note itself, which is a long one.
+    Note,
+    /// One of its cards.
+    Card(Card),
+}
+
+/// What an arrow to the side does to `note`, which shows in full or cut
+/// (`shown_in_full`) and whose cards that show more are `cards`, top to
+/// bottom, each showing all it has or not as `unfolded` says: the next
+/// thing to show more of, if it asks for that (`in_full`), and the last
+/// thing that was, to show less of, if not.
+///
+/// More is all of the note first, and then all of each card, top to
+/// bottom; less is the same the other way, the card furthest down
+/// first and the note last. `None` where nothing is left to do.
+fn folded(note: &Note, shown_in_full: bool, cards: &[Card], unfolded: impl Fn(&Card) -> bool, in_full: bool) -> Option<Folded> {
+    let of_the_note = || folds(note, shown_in_full, in_full).then_some(Folded::Note);
+    if in_full {
+        of_the_note().or_else(|| cards.iter().find(|card| !unfolded(card)).copied().map(Folded::Card))
+    } else {
+        cards.iter().rev().find(|card| unfolded(card)).copied().map(Folded::Card).or_else(of_the_note)
+    }
 }
 
 /// The rows of a page whose list is `top` down the page, under something
@@ -691,11 +771,24 @@ impl AppModel {
         self.handle_compose_note()
     }
 
-    /// An arrow to the side was pressed: show all of the long note the
-    /// keyboard is at (the one to the right), or cut it again (the one to
-    /// the left), as the button under its text does, and with what that
-    /// does to where the list is. Nothing, of a note that is not long, or
-    /// that shows so already (see [`folds`]).
+    /// An arrow to the side was pressed: show more of the note the
+    /// keyboard is at (the one to the right), or less again (the one to
+    /// the left), a step at each press.
+    ///
+    /// To the right, the first of these that does not show so already:
+    /// all of the note, if it is a long one, as the button under its
+    /// text does; then all that each of its cards has to show, top to
+    /// bottom, as a press on the card does (see [`cards`]). To the left,
+    /// back through the same, the last first: the card furthest down
+    /// that shows all it has, and when none does, the note cut again.
+    /// Nothing, where there is nothing of the kind left to do (see
+    /// [`folded`]).
+    ///
+    /// What grows does so down from where it is, and nothing is
+    /// scrolled. What shrinks may leave the row's top above what is in
+    /// view, and what is in view further down the list: the list is
+    /// then scrolled back to the top of the row, as for a note that is
+    /// cut again (see [`Self::handle_collapse_note`]).
     ///
     /// With what to react with on offer, which is a row, the arrows go
     /// along it.
@@ -704,18 +797,45 @@ impl AppModel {
             self.step_reaction(in_full);
             return Task::none();
         }
-        let Some(id) = self.row_at_the_keys().and_then(|row| row.note) else {
+        let Some(row) = self.row_at_the_keys() else {
             return Task::none();
         };
-        let shown_in_full = self.rows_on_show().0.has(&id);
-        if !self.note_at_hand(id).is_some_and(|note| folds(&note, shown_in_full, in_full)) {
+        let Some(note) = row.note.and_then(|id| self.note_at_hand(id)) else {
             return Task::none();
+        };
+        let shown_in_full = self.rows_on_show().0.has(&note.id);
+        let cards = cards(&note, shown_in_full, &|page| self.previews.unfolds(page));
+        let (expanded, _, position) = self.rows_on_show();
+        let unfolded = |card: &Card| match card {
+            Card::App(note, which) => expanded.has_app(note, *which),
+            Card::Post(note, which) => expanded.has_post(note, *which),
+        };
+        match (folded(&note, shown_in_full, &cards, unfolded, in_full), in_full) {
+            (Some(Folded::Note), true) => {
+                self.handle_expand_note(note.id);
+                Task::none()
+            }
+            (Some(Folded::Note), false) => self.handle_collapse_note(note.id),
+            (Some(Folded::Card(card)), true) => {
+                self.toggle_card(card);
+                Task::none()
+            }
+            (Some(Folded::Card(card)), false) => {
+                self.toggle_card(card);
+                // Where the list is, within what is left of it: at the
+                // top of the row, if that was above what is in view.
+                scroll_list_within(position.min(row.start))
+            }
+            (None, _) => Task::none(),
         }
-        if in_full {
-            self.handle_expand_note(id);
-            Task::none()
-        } else {
-            self.handle_collapse_note(id)
+    }
+
+    /// Have `card` show all it has, or as much as a card first does if
+    /// it shows all: as a press on it does.
+    fn toggle_card(&mut self, card: Card) {
+        match card {
+            Card::App(note, which) => self.handle_toggle_app_card(note, which),
+            Card::Post(note, which) => self.handle_toggle_post_card(note, which),
         }
     }
 
@@ -933,7 +1053,10 @@ impl AppModel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leads, Pressed, Row, folds, mark_for_view, marked_row, pressed, row_at_top, stepped, stepped_way, under};
+    use super::{
+        Card, Folded, Leads, Pressed, Row, cards, folded, folds, mark_for_view, marked_row, pressed, row_at_top, stepped,
+        stepped_way, under,
+    };
     use crate::nostr::content::{self, FEED_NOTE_MAX_CHARS};
     use crate::nostr::models::Note;
     use crate::state::{Passing, Sharing, Step};
@@ -1103,6 +1226,108 @@ mod tests {
         for (shown, asked) in [(false, true), (true, false), (true, true), (false, false)] {
             assert!(!folds(&short, shown, asked));
         }
+    }
+
+    #[test]
+    fn the_cards_of_a_note_that_show_more_are_told_in_the_order_its_row_has_them() {
+        use crate::nostr::app::App;
+        use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Nip19Coordinate, Tag, ToBech32};
+        use std::collections::HashMap;
+
+        let event = EventBuilder::new(Kind::Custom(31990), r#"{"name":"An app"}"#)
+            .tag(Tag::identifier("app"))
+            .finalize(&Keys::generate())
+            .unwrap();
+        let app = App::of(&event).unwrap();
+        let named = format!("nostr:{}", Nip19Coordinate::new(event.coordinate().unwrap(), []).to_bech32().unwrap());
+        let (post, item, page) =
+            ("https://x.com/somebody/status/20", "https://stacker.news/items/42", "https://example.com/a/page");
+        // The card of a page shows more if it is of a post or an item
+        // that answered: these two did.
+        let unfolds = |page: &str| page == post || page == item;
+        let told = |note: &Note, in_full: bool| cards(note, in_full, &unfolds);
+
+        // Where each stands in the text, top to bottom. A page as any
+        // other has a card that is all there.
+        let naming =
+            note(&format!("first\n{post}\nthen {named}\nand\n{page}\nand\n{item}")).with_apps(std::slice::from_ref(&app));
+        assert_eq!(naming.content.previews, [page, item], "the last two pages are previewed");
+        assert_eq!(told(&naming, false), [Card::App(id(7), 0), Card::Post(id(7), 1)]);
+        let both = note(&format!("first\n{post}\nthen {named}\nand\n{item}")).with_apps(std::slice::from_ref(&app));
+        assert_eq!(told(&both, false), [Card::Post(id(7), 0), Card::App(id(7), 0), Card::Post(id(7), 1)]);
+        // An app that is not at hand has a card that says so, and no
+        // more; and a page that has not answered has none yet.
+        let unknown = note(&format!("first\n{post}\nthen {named}"));
+        assert_eq!(told(&unknown, false), [Card::Post(id(7), 0)]);
+        assert_eq!(cards(&both, false, &|_| false), [Card::App(id(7), 0)]);
+
+        // Past where a long note is cut they are under its text, the
+        // apps before the pages; in full, where they stand again.
+        let filler = "a word and another ".repeat(200);
+        let long = note(&format!("{filler}\n{post}\nthen {named}\nand\n{item}")).with_apps(std::slice::from_ref(&app));
+        assert!(long.content.whole.is_some());
+        assert_eq!(told(&long, false), [Card::App(id(7), 0), Card::Post(id(7), 0), Card::Post(id(7), 1)]);
+        assert_eq!(told(&long, true), [Card::Post(id(7), 0), Card::App(id(7), 0), Card::Post(id(7), 1)]);
+
+        // A note that is quoted is in a card of its own, where it was
+        // named: its cards are told there, by the note they are of.
+        let quoted = Note { id: id(8), ..note(&format!("quoted\n{item}")) };
+        let address = nostr_sdk::prelude::EventId::to_bech32(&quoted.id).unwrap();
+        let quoting = note(&format!("{post}\nsee nostr:{address}\nand {named}")).with_apps(std::slice::from_ref(&app));
+        assert_eq!(told(&quoting, false), [Card::Post(id(7), 0), Card::App(id(7), 0)], "one that is not at hand is a link");
+        let quoting = quoting.with_quoted(&HashMap::from([(quoted.id, quoted)]));
+        assert_eq!(told(&quoting, false), [Card::Post(id(7), 0), Card::Post(id(8), 0), Card::App(id(7), 0)]);
+    }
+
+    #[test]
+    fn the_arrows_to_the_side_go_through_a_note_and_its_cards_and_back_the_last_first() {
+        use std::collections::HashSet;
+
+        let (first, second) = (Card::Post(id(7), 0), Card::App(id(7), 0));
+        // What each press does, of a note that starts cut and with its
+        // cards as they first are: told, and done.
+        let pressed = |note: &Note, keys: &[bool]| -> Vec<Option<Folded>> {
+            let (mut in_full, mut unfolded) = (false, HashSet::new());
+            let mut done = Vec::new();
+            for to_the_right in keys {
+                let does = folded(note, in_full, &[first, second], |card| unfolded.contains(card), *to_the_right);
+                match does {
+                    Some(Folded::Note) => in_full = *to_the_right,
+                    Some(Folded::Card(card)) if *to_the_right => assert!(unfolded.insert(card)),
+                    Some(Folded::Card(card)) => assert!(unfolded.remove(&card)),
+                    None => {}
+                }
+                done.push(does);
+            }
+            assert!(!in_full && unfolded.is_empty(), "all is as it was");
+            done
+        };
+        let (more, less) = (true, false);
+        let (note_itself, one, other) = (Some(Folded::Note), Some(Folded::Card(first)), Some(Folded::Card(second)));
+
+        // A long one: all of it, then each card down the row, and no
+        // further; and back, the last first, and no further.
+        let long = note(&"a word and another ".repeat(200));
+        assert_eq!(
+            pressed(&long, &[more, more, more, more, less, less, less, less]),
+            [note_itself, one, other, None, other, one, note_itself, None]
+        );
+        // Back from anywhere on the way.
+        assert_eq!(pressed(&long, &[more, more, less, more, less, less]), [note_itself, one, one, one, one, note_itself]);
+        // One that is all there: its cards alone.
+        let short = note("only words");
+        assert_eq!(pressed(&short, &[more, more, more, less, less, less]), [one, other, None, other, one, None]);
+
+        // Whatever was pressed by hand, more is the first that does not
+        // show all, and less the last that does.
+        let only = |card: Card| move |asked: &Card| *asked == card;
+        assert_eq!(folded(&short, false, &[first, second], only(second), more), one);
+        assert_eq!(folded(&short, false, &[first, second], only(second), less), other);
+        assert_eq!(folded(&long, true, &[first, second], only(first), less), one);
+        // And with no cards it is the note alone, as it was.
+        assert_eq!(folded(&long, false, &[], |_| false, more), note_itself);
+        assert_eq!(folded(&long, true, &[], |_| false, less), note_itself);
+        assert_eq!(folded(&short, false, &[], |_| false, more), None);
     }
 
     fn id(byte: u8) -> EventId {

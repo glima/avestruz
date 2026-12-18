@@ -443,6 +443,13 @@ impl PreviewStore {
         }
     }
 
+    /// Whether the card of the page at `url` is one that shows more of
+    /// what it is of when it is asked to: a post on X, or an item on
+    /// Stacker News, that answered. Nothing is asked for it.
+    pub fn unfolds(&self, url: &str) -> bool {
+        matches!(self.known.get(url), Some(Some(Linked::Post(_) | Linked::Item(_))))
+    }
+
     /// Have the pages nobody answered for asked again, by the next view
     /// that links to one. Returns how many there were. For when their
     /// reader takes a new look, and not otherwise: a preview that turns
