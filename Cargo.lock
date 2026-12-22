@@ -4319,9 +4319,9 @@ dependencies = [
 
 [[package]]
 name = "nostr-lmdb"
-version = "0.45.3"
+version = "0.45.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79727470014fb64cd1e03bf52f82bc46b69cc7ac0a9298a517498a0e84239f2a"
+checksum = "13929233f914d9aae8d2aa9e0d474448d065900f428947b5bd8ea40e70cdb9b9"
 dependencies = [
  "async-utility",
  "flatbuffers",
