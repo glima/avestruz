@@ -3490,11 +3490,14 @@ mod tests {
         assert_eq!(clicked_down_the_repost_action(&said, false, false), ["thread", "profile", "thread", "menu", "thread", ""]);
 
         // With it open: under the action, reposting and then quoting. The
-        // action puts the menu away, and so does a click anywhere else. On
-        // the row that is all a click does: the thread is not opened. What
-        // leads somewhere of its own, as the author's name does, still does.
+        // action puts the menu away, and so does a click anywhere off the
+        // menu; one on the menu's own ground, around what it offers, does
+        // nothing. On the row that is all a click does: the thread is not
+        // opened. What leads somewhere of its own, as the author's name
+        // does, still does.
         let open = clicked_down_the_repost_action(&said, true, false);
-        let beside_closing: Vec<&str> = open.iter().map(String::as_str).filter(|came| !came.ends_with("close")).collect();
+        let beside_closing: Vec<&str> =
+            open.iter().map(String::as_str).filter(|came| !came.is_empty() && !came.ends_with("close")).collect();
         assert_eq!(beside_closing, ["menu", "repost", "quote"], "{open:?}");
         assert_eq!(open[..3], ["close", "profile+close", "close"], "{open:?}");
         assert_eq!(open.last().map(String::as_str), Some("close"), "under the menu, as beside it: {open:?}");
@@ -3980,10 +3983,12 @@ mod tests {
 
         // On offer: the like first, then the emoji used most, then the
         // way to the others. The heart puts the offer away, and so does a
-        // click anywhere else, which does nothing more.
+        // click anywhere off what is offered, which does nothing more; one
+        // on its own ground, around what it offers, does nothing at all.
         let menu = ReactionMenu::new(said.id);
         let offered = |x: f32| clicked_down_reacting(&said, None, Some(&menu), x);
-        let pressed = |x: f32| offered(x).into_iter().filter(|came| !came.ends_with("close")).collect::<Vec<_>>();
+        let pressed =
+            |x: f32| offered(x).into_iter().filter(|came| !came.is_empty() && !came.ends_with("close")).collect::<Vec<_>>();
         assert_eq!(pressed(cell(0.0)), ["reactions", "like"]);
         assert_eq!(pressed(cell(1.0)), ["emoji"]);
         assert_eq!(pressed(cell(3.0)), ["emoji"]);
