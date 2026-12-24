@@ -606,6 +606,10 @@ pub struct Profile {
     /// The name to show: `display_name`, or else `name`. `None` when both are
     /// missing or blank.
     pub name: Option<String>,
+    /// The short name they go by beside the one that shows: `name`, of
+    /// one whose `display_name` is another. Without the `@` some write
+    /// before it.
+    pub handle: Option<String>,
     /// Where their picture is, if it is somewhere it can be fetched from: an
     /// `https` address.
     pub picture: Option<String>,
@@ -624,6 +628,18 @@ pub struct Profile {
     /// The emoji of their own (NIP-30) that their name or what they say
     /// about themselves is written with.
     pub emoji: Vec<CustomEmoji>,
+}
+
+/// How long a short name is at the most, in characters: it is theirs to
+/// write, at any length, and stands on a line of its own.
+const HANDLE_MAX_CHARS: usize = 40;
+
+/// The short name `given` is, as it is kept: on one line, without the
+/// `@` before it, and no longer than a short name is. `None` if that
+/// leaves nothing.
+fn handle_of(given: &str) -> Option<String> {
+    let plain: String = given.trim_start_matches('@').chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    Some(truncate_chars(plain.trim(), HANDLE_MAX_CHARS).into_owned()).filter(|handle| !handle.is_empty())
 }
 
 /// A web address someone gives as theirs.
@@ -653,11 +669,14 @@ impl Profile {
         let Ok(metadata) = Metadata::from_json(content) else {
             return Self::default();
         };
-        let name = [metadata.display_name, metadata.name]
-            .into_iter()
-            .flatten()
-            .map(|name| name.trim().to_string())
-            .find(|name| !name.is_empty());
+        let said = |name: Option<String>| name.map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
+        let (shown, short) = (said(metadata.display_name), said(metadata.name));
+        // A short name that is the one shown over again says nothing.
+        let handle = short
+            .as_deref()
+            .filter(|short| shown.as_deref().is_some_and(|shown| shown.to_lowercase() != short.to_lowercase()))
+            .and_then(handle_of);
+        let name = shown.or(short);
         let fetchable = |address: Option<String>| {
             address
                 .and_then(|address| Url::parse(address.trim()).ok())
@@ -672,7 +691,7 @@ impl Profile {
             .map(|about| truncate_chars(about.trim(), ABOUT_MAX_CHARS).into_owned())
             .filter(|about| !about.is_empty());
         let website = metadata.website.as_deref().and_then(Website::parse);
-        Self { name, picture, banner, nip05, lightning, about, website, emoji: Vec::new() }
+        Self { name, handle, picture, banner, nip05, lightning, about, website, emoji: Vec::new() }
     }
 
     /// The profile in the kind-0 event `event`: what its content says
@@ -1034,6 +1053,24 @@ mod tests {
         assert_eq!(name(r#"{"name":"fiatjaf","display_name":"  "}"#).as_deref(), Some("fiatjaf"));
         assert_eq!(name(r#"{"name":" padded "}"#).as_deref(), Some("padded"));
         assert_eq!(name(r#"{"about":"no name here"}"#), None);
+    }
+
+    #[test]
+    fn a_profile_keeps_the_short_name_that_is_not_the_one_shown() {
+        let handle = |content: &str| Profile::from_content(content).handle;
+        assert_eq!(handle(r#"{"name":"fiatjaf","display_name":"Fiat Jaf"}"#).as_deref(), Some("fiatjaf"));
+        // Without the sign some write before it, on one line, and no
+        // longer than a short name is.
+        assert_eq!(handle(r#"{"name":" @fiat\njaf ","display_name":"Fiat Jaf"}"#).as_deref(), Some("fiat jaf"));
+        let long = handle(&format!(r#"{{"name":"{}","display_name":"Fiat Jaf"}}"#, "x".repeat(200))).unwrap();
+        assert!(long.chars().count() <= super::HANDLE_MAX_CHARS + 1 && long.ends_with('\u{2026}'), "{long}");
+        // The one shown over again says nothing, however it is written;
+        // and one that is what shows is no short name beside it.
+        assert_eq!(handle(r#"{"name":"reed","display_name":"Reed"}"#), None);
+        assert_eq!(handle(r#"{"name":"fiatjaf"}"#), None);
+        assert_eq!(handle(r#"{"name":"fiatjaf","display_name":"  "}"#), None);
+        assert_eq!(handle(r#"{"display_name":"Fiat Jaf"}"#), None);
+        assert_eq!(handle(r#"{"name":"@","display_name":"Fiat Jaf"}"#), None);
     }
 
     #[test]

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 
-//! Zapping a note (NIP-57): asking its author's Lightning address for an
-//! invoice that, once paid, their wallet service announces as a zap.
+//! Zapping a note, or somebody (NIP-57): asking their Lightning address
+//! for an invoice that, once paid, their wallet service announces as a
+//! zap.
 //!
 //! It takes two requests over `https` (LNURL-pay, LUD-06 and LUD-16). The
 //! first asks the address what it accepts: how little, how much, and
 //! whether it knows about zaps. The second asks for an invoice of an amount,
-//! and carries a signed *zap request* naming the note and the relays the
+//! and carries a signed *zap request* naming who is zapped, the note it
+//! is for if it is for one, and the relays the
 //! receipt should go to. Paying the invoice is left to a wallet: the invoice
 //! is all this client produces.
 //!
@@ -65,6 +67,16 @@ pub struct Invoice {
     /// Whether paying it is a zap: announced by the wallet service, and
     /// counted under the note. If not, it is a payment and nothing more.
     pub is_zap: bool,
+}
+
+/// What is zapped: somebody, for a note of theirs or for nothing in
+/// particular, as from their profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Zapped {
+    /// Who is paid.
+    pub recipient: PublicKey,
+    /// The note of theirs it is for, if it is for one.
+    pub note: Option<EventId>,
 }
 
 /// Who a zap is from.
@@ -148,11 +160,16 @@ fn parse_pay_info(answer: &[u8]) -> Result<PayInfo, ZapError> {
     Ok(PayInfo { callback, min_millisats, max_millisats, zapper, comment_chars })
 }
 
-/// The zap request for `millisats` to the author of `note`, yet to be
-/// signed: what the wallet service copies into its receipt, which is to go
-/// to `relays`.
-fn zap_request(recipient: PublicKey, note: EventId, millisats: u64, comment: &str, relays: Vec<RelayUrl>) -> EventBuilder {
-    ZapRequestData::new(recipient, relays).amount(millisats).event_id(note).message(comment).into_event_builder()
+/// The zap request for `millisats` to `zapped`, yet to be signed: what
+/// the wallet service copies into its receipt, which is to go to
+/// `relays`. It names a note only if the zap is for one.
+fn zap_request(zapped: Zapped, millisats: u64, comment: &str, relays: Vec<RelayUrl>) -> EventBuilder {
+    let request = ZapRequestData::new(zapped.recipient, relays).amount(millisats).message(comment);
+    match zapped.note {
+        Some(note) => request.event_id(note),
+        None => request,
+    }
+    .into_event_builder()
 }
 
 /// Where an invoice for `millisats` is asked for: `pay_info`'s callback,
@@ -195,10 +212,8 @@ fn parse_invoice(answer: &[u8], millisats: u64) -> Result<String, ZapError> {
 pub struct ZapOrder {
     /// The Lightning address of the one zapped, from their profile.
     pub address: String,
-    /// The one zapped: the author of the note.
-    pub recipient: PublicKey,
-    /// The note zapped.
-    pub note: EventId,
+    /// Who is zapped, and the note it is for, if it is for one.
+    pub zapped: Zapped,
     /// How much, in sats.
     pub sats: u64,
     /// What is said with it. May be empty.
@@ -225,7 +240,7 @@ pub async fn zapper_key(http: reqwest::Client, address: &str) -> Result<Option<P
 /// An address that doesn't do zaps is asked for a plain invoice instead:
 /// the money arrives all the same, and the result says which it is.
 pub async fn request_invoice(http: reqwest::Client, signer: Signer, order: ZapOrder) -> Result<Invoice, ZapError> {
-    let ZapOrder { address, recipient, note, sats, comment, relays, zapper } = order;
+    let ZapOrder { address, zapped, sats, comment, relays, zapper } = order;
     let get = |url: Url| {
         let http = http.clone();
         async move { http::get(&http, url.as_str(), MAX_ANSWER_BYTES).await.map_err(ZapError::Unreachable) }
@@ -240,7 +255,7 @@ pub async fn request_invoice(http: reqwest::Client, signer: Signer, order: ZapOr
 
     let request = match pay_info.zapper {
         Some(_) => {
-            let unsigned = zap_request(recipient, note, millisats, &comment, relays);
+            let unsigned = zap_request(zapped, millisats, &comment, relays);
             Some(match zapper {
                 Zapper::Account(account) => signer.sign(account, unsigned).await.map_err(ZapError::Sign)?,
                 Zapper::Anonymous => {
@@ -257,7 +272,9 @@ pub async fn request_invoice(http: reqwest::Client, signer: Signer, order: ZapOr
 
 #[cfg(test)]
 mod tests {
-    use super::{PayInfo, ZapError, invoice_millisats, invoice_url, parse_invoice, parse_pay_info, pay_info_url, zap_request};
+    use super::{
+        PayInfo, ZapError, Zapped, invoice_millisats, invoice_url, parse_invoice, parse_pay_info, pay_info_url, zap_request,
+    };
     use nostr_sdk::prelude::{Event, EventId, FinalizeEvent, Keys, Kind, RelayUrl, Url};
 
     #[test]
@@ -335,7 +352,8 @@ mod tests {
     fn signed_request(comment: &str) -> Event {
         let (me, them) = (Keys::generate(), Keys::generate());
         let relay = RelayUrl::parse("wss://relay.example.com").unwrap();
-        zap_request(them.public_key(), EventId::from_byte_array([7; 32]), 21_000, comment, vec![relay]).finalize(&me).unwrap()
+        let zapped = Zapped { recipient: them.public_key(), note: Some(EventId::from_byte_array([7; 32])) };
+        zap_request(zapped, 21_000, comment, vec![relay]).finalize(&me).unwrap()
     }
 
     #[test]
@@ -349,6 +367,13 @@ mod tests {
         assert_eq!(request.tags.public_keys().count(), 1);
         assert_eq!(tag("amount"), Some(vec!["amount".to_string(), "21000".to_string()]));
         assert_eq!(tag("relays"), Some(vec!["relays".to_string(), "wss://relay.example.com".to_string()]));
+
+        // One for somebody, and for no note of theirs, names no note.
+        let (me, them) = (Keys::generate(), Keys::generate().public_key());
+        let person = zap_request(Zapped { recipient: them, note: None }, 21_000, "", Vec::new()).finalize(&me).unwrap();
+        assert_eq!(person.kind, Kind::ZapRequest);
+        assert_eq!(person.tags.event_ids().count(), 0);
+        assert_eq!(person.tags.public_keys().collect::<Vec<_>>(), [them]);
     }
 
     /// The query of `url`, as pairs.

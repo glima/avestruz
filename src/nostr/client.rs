@@ -103,6 +103,7 @@ use crate::nostr::sweep;
 use crate::nostr::trust::{self, Asking, Provider, Ranks, Unranked};
 use crate::nostr::video_event::VIDEO_KINDS;
 use crate::nostr::watched::Watched;
+use crate::nostr::zap::Zapped;
 
 /// How many notes one page of a feed asks for.
 pub const FEED_PAGE: usize = 50;
@@ -1692,12 +1693,17 @@ impl NostrService {
         self.gather(Pool::Others, asks, REACH_TIMEOUT).await.0
     }
 
-    /// Listen on the connected relays for the receipts of `note` until one
-    /// of them `is_it`. Returns whether one was; `false` when the relays
-    /// stopped sending first.
-    async fn receipts_until(&self, note: EventId, is_it: &impl Fn(&Event) -> bool) -> bool {
+    /// Listen on the connected relays for the receipts of `zapped` until
+    /// one of them `is_it`: those of the note, if a note was zapped, and
+    /// otherwise those of whoever was. Returns whether one was; `false`
+    /// when the relays stopped sending first.
+    async fn receipts_until(&self, zapped: Zapped, is_it: &impl Fn(&Event) -> bool) -> bool {
         let relays = self.reachable_relays().await;
-        let filter = Filter::new().kind(Kind::ZapReceipt).event(note).limit(RECEIPT_LIMIT);
+        let receipts = Filter::new().kind(Kind::ZapReceipt).limit(RECEIPT_LIMIT);
+        let filter = match zapped.note {
+            Some(note) => receipts.event(note),
+            None => receipts.pubkey(zapped.recipient),
+        };
         let targets: HashMap<RelayUrl, Vec<Filter>> = relays.into_iter().map(|url| (url, vec![filter.clone()])).collect();
         if targets.is_empty() {
             return false;
@@ -1722,11 +1728,11 @@ impl NostrService {
     }
 
     /// Wait for the receipt that says the invoice `bolt11`, which zaps
-    /// `note`, was paid. Returns whether it came within [`RECEIPT_WAIT`].
+    /// `zapped`, was paid. Returns whether it came within [`RECEIPT_WAIT`].
     ///
     /// The receipt is kept in the store as everything a relay sends is, so
-    /// the note's count has it afterwards.
-    pub async fn await_zap_receipt(&self, note: EventId, bolt11: String) -> bool {
+    /// the count of a note that was zapped has it afterwards.
+    pub async fn await_zap_receipt(&self, zapped: Zapped, bolt11: String) -> bool {
         let is_it = |receipt: &Event| {
             receipt
                 .tags
@@ -1735,7 +1741,7 @@ impl NostrService {
         };
         let waiting = async {
             // Relays drop connections; a wait this long outlives some.
-            while !self.receipts_until(note, &is_it).await {
+            while !self.receipts_until(zapped, &is_it).await {
                 tokio::time::sleep(RECEIPT_RETRY).await;
             }
         };
@@ -3702,6 +3708,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let about = note("it starts", 100, &[]);
+        let zapped = crate::nostr::zap::Zapped { recipient: about.pubkey, note: Some(about.id) };
         let receipt = |invoice: &str| {
             EventBuilder::new(Kind::ZapReceipt, "")
                 .tags([Tag::event(about.id), Tag::custom("bolt11", [invoice])])
@@ -3716,7 +3723,7 @@ mod tests {
             let service = NostrService::open(path.clone(), vec![relay.url().await.to_string()]).await.unwrap();
 
             let waiting =
-                tokio::time::timeout(Duration::from_secs(10), service.await_zap_receipt(about.id, "lnbc210n1mine".into()));
+                tokio::time::timeout(Duration::from_secs(10), service.await_zap_receipt(zapped, "lnbc210n1mine".into()));
             let paying = async {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 // As a wallet service may write it: in capitals.
@@ -3724,6 +3731,25 @@ mod tests {
             };
             let (paid, ()) = tokio::join!(waiting, paying);
             let counted = service.standing(Source::Store, vec![about.id], None).await.unwrap().engagement;
+
+            // A zap of somebody, for no note of theirs: its receipt
+            // names them alone, and is told by its invoice likewise.
+            let person = crate::nostr::zap::Zapped { recipient: about.pubkey, note: None };
+            let theirs = |invoice: &str| {
+                EventBuilder::new(Kind::ZapReceipt, "")
+                    .tags([Tag::public_key(about.pubkey), Tag::custom("bolt11", [invoice])])
+                    .finalize(&Keys::generate())
+                    .unwrap()
+            };
+            relay.add_event(theirs("lnbc10u1another")).await.unwrap();
+            let waiting =
+                tokio::time::timeout(Duration::from_secs(10), service.await_zap_receipt(person, "lnbc500n1tothem".into()));
+            let paying = async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert!(relay.notify_event(theirs("lnbc500n1tothem")));
+            };
+            let (paid_them, ()) = tokio::join!(waiting, paying);
+            assert_eq!(paid_them, Ok(true), "the receipt of a zap that is for no note");
             relay.shutdown();
             (paid, counted)
         });

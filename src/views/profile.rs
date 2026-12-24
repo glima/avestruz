@@ -6,6 +6,20 @@
 //! All of it is in one scroller, so that reading on into the notes leaves
 //! the rest behind, as wide as the popup is.
 //!
+//! Under the picture across its top are their picture and, at the other
+//! end of the line, what can be done about them: showing their key as a
+//! code to scan, zapping them if they say where, and following them.
+//! Then their name; under it the short name they go by beside it
+//! (`@name`), or else their website; and a line of where they are to be
+//! had, each after a sign of what it is: the name at a domain that the
+//! domain says is theirs (NIP-05), their website, and their Lightning
+//! address.
+//!
+//! Their key as a code is laid over the profile as their picture
+//! enlarged is: a QR code of a link to them (`nostr:npub1…`, NIP-21),
+//! for a client on another device to scan, with the key written under
+//! it and a button that copies it.
+//!
 //! A click on their picture shows it enlarged: whole, as it came and not
 //! its round middle, as large as it is and no larger than the popup has
 //! room for, over the profile, which is dimmed under it and is where it
@@ -17,21 +31,22 @@ use cosmic::iced::widget::Stack;
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{Alignment, Background, Border, Color, ContentFit, Length, Size, mouse};
 use cosmic::widget::{self, button, container, text};
+use nostr_sdk::prelude::{PublicKey, ToBech32};
 
 use crate::fl;
 use crate::images::{ImageShape, ImageState, ImageStore, LARGEST_AVATAR, STRIP_ASPECT};
 use crate::messages::Message;
 use crate::nostr::feed::FeedMode;
-use crate::nostr::models::{display_name, short_npub};
+use crate::nostr::models::{Profile, Website, display_name};
 use crate::nostr::nip05;
 use crate::nostr::outbox::ListedRelay;
-use crate::state::{AppModel, FollowProblem, Nip05State, ProfileState};
+use crate::state::{AppModel, Enlarged, FollowProblem, Nip05State, ProfileState};
 use crate::views::components::app_card::{AppShown, Showing, app_card, app_chip};
 use crate::views::components::emoji_text;
 use crate::views::components::note_row::relay_name;
 use crate::views::components::{
-    MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, avatar, link_line, list_scroller_holding, note_said,
-    said_copied, waiting, zap_icon,
+    MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, at_icon, avatar, code_icon, link_icon, list_scroller_holding,
+    note_said, qr_picture, said_copied, waiting, zap_icon,
 };
 
 /// How wide the picture on a profile is: the largest an avatar is shown,
@@ -64,13 +79,57 @@ fn enlarged_width(size: Size, room: Size) -> f32 {
     width.min(room.width).min(room.height * width / height).max(0.0)
 }
 
-/// The picture at `url` enlarged, for over a profile: the picture as it
-/// came, in the middle of the profile, which is dimmed. A click anywhere
-/// puts it away; one with the right button on the picture copies it, as
-/// it does a picture in a note, and it says so if it was `copied`.
+/// How wide the code of somebody's key is shown over their profile, the
+/// white around it included: what fits a popup at its narrowest with
+/// the key and the button under it.
+const KEY_CODE_SIZE: f32 = 240.0;
+
+/// `shown`, for over a profile: in the middle of the profile, which is
+/// dimmed. A click anywhere that `shown` does not take puts it away.
 ///
 /// It has the pointer to itself: nothing under it is pressed, scrolled
 /// or pointed at while it is there.
+fn laid_over<'a>(shown: Element<'a, Message>) -> Element<'a, Message> {
+    let dimmed =
+        container(shown).center(Length::Fill).padding(ENLARGED_MARGIN).class(cosmic::theme::Container::custom(|theme| {
+            container::Style {
+                background: Some(Background::Color(Color { a: ENLARGED_DIMMED, ..Color::BLACK })),
+                text_color: Some(Color::WHITE),
+                border: Border { radius: theme.cosmic().corner_radii.radius_m.into(), ..Border::default() },
+                ..container::Style::default()
+            }
+        }));
+    widget::mouse_area(dimmed).on_press(Message::CloseEnlarged).interaction(mouse::Interaction::Idle).into()
+}
+
+/// The key of `person` as a code, for over their profile: the QR code
+/// `code` is, of a link to them, or word that there is none; under it
+/// the key itself, whole; and a button that copies it, which says so
+/// once it was `copied`.
+fn key_code<'a>(person: PublicKey, code: Option<&'a cosmic::widget::image::Handle>, copied: bool) -> Element<'a, Message> {
+    let Ok(npub) = person.to_bech32();
+    let small = |said: String| text(said).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::WordOrGlyph).align_x(Alignment::Center);
+    let code: Element<'a, Message> = match code {
+        Some(code) => qr_picture(code, KEY_CODE_SIZE),
+        None => small(fl!("profile-no-code")).into(),
+    };
+    let copy = button::standard(if copied { fl!("profile-npub-copied") } else { fl!("profile-copy-npub") })
+        .on_press(Message::CopyNpub(person));
+    let shown = widget::Column::new()
+        .push(code)
+        .push(small(fl!("profile-code-scan")))
+        .push(small(npub))
+        .push(copy)
+        .spacing(8)
+        .align_x(Alignment::Center)
+        .max_width(KEY_CODE_SIZE);
+    laid_over(shown.into())
+}
+
+/// The picture at `url` enlarged, for over a profile (see [`laid_over`]):
+/// the picture as it came. A click anywhere puts it away; one with the
+/// right button on the picture copies it, as it does a picture in a
+/// note, and it says so if it was `copied`.
 fn enlarged<'a>(images: &'a ImageStore, url: &'a str, copied: bool) -> Element<'a, Message> {
     let shown: Element<'a, Message> = match images.get(url, ImageShape::Original) {
         ImageState::Ready(loaded) => widget::responsive(move |room| {
@@ -86,16 +145,7 @@ fn enlarged<'a>(images: &'a ImageStore, url: &'a str, copied: bool) -> Element<'
             .into(),
         ImageState::Failed => text(fl!("profile-picture-failed")).size(PROFILE_TEXT_SIZE).into(),
     };
-    let dimmed =
-        container(shown).center(Length::Fill).padding(ENLARGED_MARGIN).class(cosmic::theme::Container::custom(|theme| {
-            container::Style {
-                background: Some(Background::Color(Color { a: ENLARGED_DIMMED, ..Color::BLACK })),
-                text_color: Some(Color::WHITE),
-                border: Border { radius: theme.cosmic().corner_radii.radius_m.into(), ..Border::default() },
-                ..container::Style::default()
-            }
-        }));
-    widget::mouse_area(dimmed).on_press(Message::CloseEnlarged).interaction(mouse::Interaction::Idle).into()
+    laid_over(shown)
 }
 
 /// Text sizes of a profile: the name, what the person says of themselves,
@@ -135,6 +185,68 @@ fn banner<'a>(images: &'a ImageStore, url: &str) -> Option<Element<'a, Message>>
 /// A line of small print, wrapped.
 fn small_print<'a>(message: String) -> Element<'a, Message> {
     text(message).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::WordOrGlyph).width(Length::Fill).into()
+}
+
+/// How much of the start and of the end of something long shows where
+/// it is to be had, in characters: an address is told by its ends.
+const IDENTITY_ENDS_CHARS: usize = 16;
+
+/// `said`, with its middle left out if it is longer than its two ends
+/// (see [`IDENTITY_ENDS_CHARS`]).
+fn ends_of(said: &str) -> String {
+    let long = said.chars().count();
+    if long <= 2 * IDENTITY_ENDS_CHARS + 1 {
+        return said.to_string();
+    }
+    let start = said.chars().take(IDENTITY_ENDS_CHARS);
+    let end = said.chars().skip(long - IDENTITY_ENDS_CHARS);
+    start.chain(std::iter::once('\u{2026}')).chain(end).collect()
+}
+
+/// What stands under the name on the profile `profile`: the short name
+/// they go by beside the one that shows, as `@name`; or else their
+/// website, as links show. `None` of one that says neither.
+fn profile_subtitle(profile: &Profile) -> Option<String> {
+    let handle = profile.handle.as_deref().map(|handle| format!("@{handle}"));
+    handle.or_else(|| profile.website.as_ref().map(|website| website.label.clone()))
+}
+
+/// Where somebody is to be had, each after a sign of what it is, on a
+/// line that goes on to the next where the popup is narrow: the name at
+/// a domain that the domain says is theirs (`verified`), which says so
+/// when it is pointed at; their `website`, which a press opens; and
+/// their `lightning` address. `None` of one who gives none of them.
+fn profile_identity<'a>(
+    verified: Option<&'a str>,
+    website: Option<&'a Website>,
+    lightning: Option<&'a str>,
+) -> Option<Element<'a, Message>> {
+    let accent: Color = cosmic::theme::active().cosmic().accent_text_color().into();
+    let said = |sign: widget::icon::Handle, said: String, color: Option<Color>| {
+        let said = text(said).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::None);
+        let said = match color {
+            Some(color) => said.class(cosmic::theme::Text::Color(color)),
+            None => said,
+        };
+        widget::Row::new()
+            .push(widget::icon::icon(sign).size(PROFILE_SMALL_SIZE + 2))
+            .push(said)
+            .spacing(4)
+            .align_y(Alignment::Center)
+    };
+    let verified = verified.map(|name| -> Element<'a, Message> {
+        let name = said(at_icon(), ends_of(&nip05::shown(name)), Some(accent));
+        widget::tooltip(name, text(fl!("profile-verified")), widget::tooltip::Position::Bottom).into()
+    });
+    let website = website.map(|website| -> Element<'a, Message> {
+        widget::mouse_area(said(link_icon(), ends_of(&website.label), Some(accent)))
+            .on_press(Message::OpenUrl(website.url.clone()))
+            .interaction(mouse::Interaction::Pointer)
+            .into()
+    });
+    let lightning = lightning.map(|address| -> Element<'a, Message> { said(zap_icon(), ends_of(address), None).into() });
+    let given: Vec<Element<'a, Message>> = [verified, website, lightning].into_iter().flatten().collect();
+    (!given.is_empty()).then(|| widget::Row::with_children(given).spacing(16).wrap().vertical_spacing(4).into())
 }
 
 /// How many the person of `state` follows (`following`, if that is
@@ -185,6 +297,16 @@ fn profile_counts<'a>(state: &'a ProfileState, following: Option<usize>) -> Elem
     said.into()
 }
 
+/// What can be done about `person`, in a line: showing their key as a
+/// code to scan; zapping them, if they are one to zap (`zapped`); and
+/// `follow`, the button that follows them or no longer does, if there
+/// is one.
+fn profile_actions<'a>(person: PublicKey, zapped: bool, follow: Option<Element<'a, Message>>) -> Element<'a, Message> {
+    let code = button::icon(code_icon()).tooltip(fl!("profile-show-code")).on_press(Message::ShowProfileCode(person));
+    let zap = zapped.then(|| button::standard(fl!("profile-zap")).leading_icon(zap_icon()).on_press(Message::ZapPerson(person)));
+    widget::Row::new().push(code).push_maybe(zap).push_maybe(follow).spacing(8).align_y(Alignment::Center).into()
+}
+
 impl AppModel {
     /// The line above a profile: the way back, and what this is.
     fn view_profile_header(&self) -> Element<'_, Message> {
@@ -200,36 +322,22 @@ impl AppModel {
             .into()
     }
 
-    /// The key of the profile `state`, short, with a button that copies it
-    /// whole.
-    fn view_profile_key(&self, state: &ProfileState) -> Element<'_, Message> {
-        let copy = button::icon(widget::icon::from_name("edit-copy-symbolic").size(12))
-            .tooltip(if state.npub_copied { fl!("profile-npub-copied") } else { fl!("profile-copy-npub") })
-            .on_press(Message::CopyNpub(state.public_key))
-            .padding(2);
-        widget::Row::new()
-            .push(text(short_npub(&state.public_key)).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::None))
-            .push(copy)
-            .spacing(4)
-            .align_y(Alignment::Center)
-            .into()
-    }
-
     /// The name at a domain the person of `state` gives as theirs, if the
     /// domain said it is: a name nobody vouched for is not shown.
-    fn view_profile_nip05(&self, state: &ProfileState) -> Option<Element<'_, Message>> {
+    fn verified_name(&self, state: &ProfileState) -> Option<&str> {
         let check = self.nip05.get(&state.public_key).filter(|check| check.state == Nip05State::Verified)?;
-        let verified = widget::Row::new()
-            .push(widget::icon::from_name("emblem-ok-symbolic").size(PROFILE_SMALL_SIZE + 1))
-            .push(
-                text(nip05::shown(&check.name))
-                    .size(PROFILE_SMALL_SIZE)
-                    .class(cosmic::theme::Text::Accent)
-                    .wrapping(Wrapping::None),
-            )
-            .spacing(4)
-            .align_y(Alignment::Center);
-        Some(widget::tooltip(verified, text(fl!("profile-verified")), widget::tooltip::Position::Bottom).into())
+        Some(check.name.as_str())
+    }
+
+    /// What can be done about the person of `state` (see
+    /// [`profile_actions`]): they are one to zap if they say where, on
+    /// a profile that is not the account's own; and following them is
+    /// as [`Self::view_follow_button`] has it.
+    fn view_profile_actions(&self, state: &ProfileState) -> Element<'_, Message> {
+        let person = state.public_key;
+        let own = self.account.as_ref().is_some_and(|account| account.public_key == person);
+        let zapped = self.profiles.get(&person).is_some_and(|profile| profile.lightning.is_some()) && !own;
+        profile_actions(person, zapped, self.view_follow_button(state))
     }
 
     /// Following the person of `state`, or no longer: for an account that
@@ -250,10 +358,10 @@ impl AppModel {
         Some(button.on_press_maybe(self.follow_pending.is_none().then_some(follow)).into())
     }
 
-    /// Who the profile `state` is of: the picture across its top, their
-    /// picture, their name and key, following them, and, as far as they
-    /// said, something about themselves, their website and where they can
-    /// be zapped.
+    /// Who the profile `state` is of: the picture across its top; their
+    /// picture, and what can be done about them; their name, and what
+    /// stands under it; where they are to be had; and, as far as they
+    /// said, something about themselves.
     fn view_profile_person<'a>(&'a self, state: &'a ProfileState) -> Element<'a, Message> {
         let profile = self.profiles.get(&state.public_key);
         let name = display_name(&self.profiles, &state.public_key);
@@ -270,8 +378,21 @@ impl AppModel {
             picture
         };
 
-        // The name is cut rather than wrapped when it doesn't fit.
-        let mut who = widget::Column::new()
+        // Their picture, and at the other end of the line what can be
+        // done about them.
+        let top = widget::Row::new()
+            .push(picture)
+            .push(widget::space::horizontal())
+            .push(self.view_profile_actions(state))
+            .spacing(12)
+            .align_y(Alignment::End);
+        // The name is cut rather than wrapped when it doesn't fit, and
+        // so is what stands under it.
+        let dim = cosmic::theme::Text::Color(Color { a: PROFILE_DIM, ..cosmic::theme::active().cosmic().on_bg_color().into() });
+        let subtitle = profile
+            .and_then(profile_subtitle)
+            .map(|said| container(text(said).size(PROFILE_TEXT_SIZE).class(dim).wrapping(Wrapping::None)).clip(true));
+        let who = widget::Column::new()
             .push(
                 container(emoji_text::name(
                     &self.profiles,
@@ -282,22 +403,20 @@ impl AppModel {
                 ))
                 .clip(true),
             )
-            .push(self.view_profile_key(state))
+            .push_maybe(subtitle)
             .spacing(2)
             .width(Length::Fill);
-        if let Some(verified) = self.view_profile_nip05(state) {
-            who = who.push(verified);
-        }
-        let mut identity = widget::Row::new().push(picture).push(who).spacing(12).align_y(Alignment::Center);
-        if let Some(follow) = self.view_follow_button(state) {
-            identity = identity.push(follow);
-        }
+        let identity = profile_identity(
+            self.verified_name(state),
+            profile.and_then(|profile| profile.website.as_ref()),
+            profile.and_then(|profile| profile.lightning.as_deref()),
+        );
 
         let mut person = widget::Column::new().spacing(8).padding([12, 0]).width(Length::Fill);
         if let Some(banner) = profile.and_then(|profile| profile.banner.as_deref()).and_then(|url| banner(&self.images, url)) {
             person = person.push(banner);
         }
-        person = person.push(identity);
+        person = person.push(top).push(who).push_maybe(identity);
         match &state.follow_problem {
             Some(FollowProblem::NoList) => person = person.push(small_print(fl!("profile-follow-no-list", name = name.as_ref()))),
             Some(FollowProblem::Failed(error)) => {
@@ -318,18 +437,6 @@ impl AppModel {
             // its card.
             let context = self.row_context(&state.notes.expanded, None);
             person = person.push(note_said(about, &context));
-        }
-        if let Some(website) = profile.and_then(|profile| profile.website.as_ref()) {
-            let accent = cosmic::theme::active().cosmic().accent_text_color().into();
-            person = person.push(link_line(&website.url, &website.label, accent, PROFILE_TEXT_SIZE));
-        }
-        if let Some(lightning) = profile.and_then(|profile| profile.lightning.as_deref()) {
-            let address = widget::Row::new()
-                .push(widget::icon::icon(zap_icon()).size(PROFILE_SMALL_SIZE + 1))
-                .push(text(lightning).size(PROFILE_SMALL_SIZE).wrapping(Wrapping::WordOrGlyph))
-                .spacing(4)
-                .align_y(Alignment::Center);
-            person = person.push(address);
         }
         // How many they follow: the account's own follows on its own
         // profile, which are the ones it has now.
@@ -391,18 +498,20 @@ impl AppModel {
             )
             .into();
 
-        // Their picture enlarged, if it was clicked: over the page, which
-        // is as it was under it.
-        let over = self
-            .enlarged
-            .filter(|person| *person == state.public_key)
-            .and_then(|person| self.profiles.get(&person))
-            .and_then(|profile| profile.picture.as_deref());
-        match over {
-            Some(url) => {
-                let copied = self.picture_copied.as_deref() == Some(url);
-                Stack::new().push(page).push(enlarged(&self.images, url, copied)).into()
+        // Their picture enlarged, or their key as a code, if either was
+        // asked for: over the page, which is as it was under it.
+        let over = match self.enlarged.as_ref().filter(|(person, _)| *person == state.public_key) {
+            Some((person, Enlarged::Picture)) => {
+                self.profiles.get(person).and_then(|profile| profile.picture.as_deref()).map(|url| {
+                    let copied = self.picture_copied.as_deref() == Some(url);
+                    enlarged(&self.images, url, copied)
+                })
             }
+            Some((person, Enlarged::Code(code))) => Some(key_code(*person, code.as_ref(), state.npub_copied)),
+            None => None,
+        };
+        match over {
+            Some(over) => Stack::new().push(page).push(over).into(),
             None => page,
         }
     }
@@ -487,6 +596,130 @@ mod tests {
         assert!(across.abs_diff(400 - margin) <= 2 && down.abs_diff(400 - margin) <= 2, "{across} by {down}");
         let ((across, down), _) = drawn((300, 1200), room);
         assert!(down.abs_diff(500 - margin) <= 2 && across.abs_diff((500 - margin) / 4) <= 2, "{across} by {down}");
+    }
+
+    /// Who somebody is, and what can be done about them.
+    mod who {
+        use super::super::{IDENTITY_ENDS_CHARS, ends_of, key_code, profile_actions, profile_identity, profile_subtitle};
+        use crate::messages::Message;
+        use crate::nostr::models::Profile;
+        use crate::views::components::qr_code;
+        use cosmic::Element;
+        use cosmic::iced::core::{Event, Point, Size, clipboard, mouse};
+        use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+        use nostr_sdk::prelude::Keys;
+
+        /// What comes of pressing the left button at points all over
+        /// `shown`, in room `width` by `height`.
+        fn pressed(shown: Element<'_, Message>, (width, height): (u16, u16)) -> Vec<Message> {
+            let mut renderer = crate::views::components::testing::renderer();
+            let room = Size::new(f32::from(width), f32::from(height));
+            let mut interface = UserInterface::build(shown, room, Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            for y in (0..height).step_by(4) {
+                for x in (0..width).step_by(4) {
+                    let point = Point::new(f32::from(x), f32::from(y));
+                    for event in [
+                        mouse::Event::CursorMoved { position: point },
+                        mouse::Event::ButtonPressed(mouse::Button::Left),
+                        mouse::Event::ButtonReleased(mouse::Button::Left),
+                    ] {
+                        let _ = interface.update(
+                            &[Event::Mouse(event)],
+                            mouse::Cursor::Available(point),
+                            &mut renderer,
+                            &mut clipboard::Null,
+                            &mut messages,
+                        );
+                    }
+                }
+            }
+            messages
+        }
+
+        fn profile(content: &str) -> Profile {
+            Profile::from_content(content)
+        }
+
+        #[test]
+        fn under_a_name_is_the_short_name_beside_it_or_else_the_website() {
+            let both = profile(r#"{"name":"fiatjaf","display_name":"Fiat Jaf","website":"https://fiatjaf.com/"}"#);
+            assert_eq!(profile_subtitle(&both).as_deref(), Some("@fiatjaf"));
+            // One whose short name is the one that shows: their website,
+            // as links show.
+            let site = profile(r#"{"name":"Reed","display_name":"Reed","website":"https://bitcoinreed.com/"}"#);
+            assert_eq!(profile_subtitle(&site).as_deref(), Some("bitcoinreed.com"));
+            // And nothing, of one that says neither.
+            assert_eq!(profile_subtitle(&profile(r#"{"name":"Reed","about":"hello"}"#)), None);
+        }
+
+        #[test]
+        fn something_long_shows_by_its_two_ends() {
+            assert_eq!(ends_of("reed@getalby.com"), "reed@getalby.com");
+            let just = "x".repeat(2 * IDENTITY_ENDS_CHARS + 1);
+            assert_eq!(ends_of(&just), just);
+            let long = format!("{}middle{}", "a".repeat(IDENTITY_ENDS_CHARS), "z".repeat(IDENTITY_ENDS_CHARS));
+            let shown = ends_of(&long);
+            assert_eq!(shown, format!("{}\u{2026}{}", "a".repeat(IDENTITY_ENDS_CHARS), "z".repeat(IDENTITY_ENDS_CHARS)));
+            // By characters, not bytes.
+            assert_eq!(ends_of(&"\u{e9}".repeat(40)).chars().count(), 2 * IDENTITY_ENDS_CHARS + 1);
+        }
+
+        #[test]
+        fn where_somebody_is_to_be_had_is_a_line_that_opens_their_website_and_is_not_there_for_nothing() {
+            let said = profile(r#"{"name":"Reed","website":"https://bitcoinreed.com/","lud16":"reed@getalby.com"}"#);
+            let line = |verified: Option<&'static str>| {
+                profile_identity(verified, said.website.as_ref(), said.lightning.as_deref()).expect("a line")
+            };
+            // A press on the website opens it, and nothing else on the
+            // line does anything: with a name the domain vouched for,
+            // and without.
+            for verified in [None, Some("reed@nostrplebs.com")] {
+                let came = pressed(line(verified), (400, 60));
+                assert!(!came.is_empty(), "{verified:?}");
+                assert!(
+                    came.iter().all(|message| matches!(message, Message::OpenUrl(url) if url == "https://bitcoinreed.com/")),
+                    "{came:?}"
+                );
+            }
+            // Where the popup is narrow the line goes on to the next,
+            // and is all there.
+            let came = pressed(line(Some("reed@nostrplebs.com")), (160, 120));
+            assert!(came.iter().any(|message| matches!(message, Message::OpenUrl(_))), "{came:?}");
+            // Each alone is a line; none is none.
+            assert!(profile_identity(Some("reed@nostrplebs.com"), None, None).is_some());
+            assert!(profile_identity(None, None, Some("reed@getalby.com")).is_some());
+            assert!(profile_identity(None, None, None).is_none());
+        }
+
+        #[test]
+        fn what_can_be_done_about_somebody_shows_their_key_and_zaps_them_if_they_are_one_to_zap() {
+            let person = Keys::generate().public_key();
+            let is_code = |message: &Message| matches!(message, Message::ShowProfileCode(of) if *of == person);
+            let is_zap = |message: &Message| matches!(message, Message::ZapPerson(of) if *of == person);
+            let came = pressed(profile_actions(person, true, None), (400, 60));
+            assert!(came.iter().any(is_code) && came.iter().any(is_zap), "{came:?}");
+            // One who says nowhere to be zapped at has the code alone.
+            let came = pressed(profile_actions(person, false, None), (400, 60));
+            assert!(came.iter().any(is_code) && !came.iter().any(is_zap), "{came:?}");
+        }
+
+        #[test]
+        fn the_code_of_a_key_copies_the_key_at_its_button_and_is_put_away_by_a_press_anywhere_else() {
+            let person = Keys::generate().public_key();
+            let code = qr_code("nostr:npub1example");
+            assert!(code.is_some());
+            for (code, copied) in [(code.as_ref(), false), (code.as_ref(), true), (None, false)] {
+                let came = pressed(key_code(person, code, copied), (400, 500));
+                let copies = came.iter().filter(|message| matches!(message, Message::CopyNpub(of) if *of == person)).count();
+                let closes = came.iter().filter(|message| matches!(message, Message::CloseEnlarged)).count();
+                assert!(copies > 0 && closes > 0, "{copies} copies, {closes} closes");
+                assert_eq!(copies + closes, came.len(), "{came:?}");
+                // The button takes its press for itself: what copies
+                // the key does not put the code away under it.
+                assert!(closes < (400 / 4) * (500 / 4), "{closes}");
+            }
+        }
     }
 
     /// What is said of how many somebody follows and lists.

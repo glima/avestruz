@@ -72,7 +72,7 @@ use crate::nostr::relay_lists::{RelayLists, RelaySets, Section};
 use crate::nostr::search::SearchFor;
 use crate::nostr::thread::{ShownRow, Thread, ThreadRow};
 use crate::nostr::trust::{Network, Provider, Ranks};
-use crate::nostr::zap::Invoice;
+use crate::nostr::zap::{Invoice, Zapped};
 use crate::previews::PreviewStore;
 use crate::requests::Inbox;
 use crate::screen::Screen;
@@ -816,6 +816,17 @@ pub enum BookmarkState {
     Unreadable(String),
 }
 
+/// What shows over a profile, laid over it and taking no room in it.
+#[derive(Debug, Clone)]
+pub enum Enlarged {
+    /// Their picture, whole and as large as it came.
+    Picture,
+    /// Their key as a QR code, for another device to scan, with the key
+    /// written under it. `None` if no code could be made of it, which
+    /// leaves the key.
+    Code(Option<image::Handle>),
+}
+
 /// How far finding out whether a name is someone's has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nip05State {
@@ -1023,7 +1034,7 @@ impl Preview {
     }
 }
 
-/// How far the zap of a note has got.
+/// How far a zap has got.
 pub enum ZapStage {
     /// How much, and what to say, is being chosen.
     Choosing,
@@ -1046,13 +1057,11 @@ pub enum ZapStage {
     Paid { sats: u64 },
 }
 
-/// A note being zapped.
+/// A zap being made: of a note, or of somebody.
 pub struct ZapState {
-    /// The note.
-    pub note: EventId,
-    /// Its author, who is paid.
-    pub recipient: PublicKey,
-    /// The author's Lightning address.
+    /// Who is paid, and the note of theirs it is for, if it is for one.
+    pub zapped: Zapped,
+    /// Their Lightning address.
     pub address: String,
     /// How much, in sats, as typed: digits only.
     pub amount: String,
@@ -1526,8 +1535,8 @@ pub struct AppModel {
     pub site_opening: Option<String>,
     /// The picture that was copied just now, if one was: where it is.
     pub picture_copied: Option<String>,
-    /// Whose picture shows enlarged, over their profile, if one does.
-    pub enlarged: Option<PublicKey>,
+    /// What shows enlarged, over whose profile, if anything does.
+    pub enlarged: Option<(PublicKey, Enlarged)>,
 
     /// What the account has bookmarked.
     pub bookmarks: BookmarkState,

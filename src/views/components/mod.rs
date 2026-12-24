@@ -64,8 +64,8 @@ pub use constants::{
 };
 pub use folded_reply::{folded_reply, folded_reply_height};
 pub use icons::{
-    app_icon, bell_icon, bookmark_icon, fold_icon, like_icon, link_icon, relays_icon, reply_icon, repost_icon, shield_icon,
-    skip_icon, zap_icon,
+    app_icon, at_icon, bell_icon, bookmark_icon, code_icon, fold_icon, like_icon, link_icon, relays_icon, reply_icon,
+    repost_icon, shield_icon, skip_icon, zap_icon,
 };
 pub use link_preview::{link_preview, link_preview_height};
 pub use mark_bar::Marked;
@@ -77,7 +77,7 @@ pub use note_row::{
 };
 pub use notification_row::{Showing, estimated_notification_height, notification_row};
 pub use picture::Picture;
-pub use qr_code::qr_code;
+pub use qr_code::{qr_code, qr_picture};
 pub use quoted_note::{quote_link, quoted_note, quoted_note_height};
 pub use reaction_menu::{emoji_search_id, reaction_menu};
 pub use scroll_position::{PlaceInScroller, Restoring, ScrollPosition, list_scroller, list_scroller_holding, page_scroller};

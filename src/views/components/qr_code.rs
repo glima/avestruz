@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
 
-//! A QR code, as a picture: for a wallet on another device to scan.
+//! A QR code, as a picture, for another device to scan: an invoice, for
+//! a wallet; somebody's key, for a client.
 //!
 //! Always dark on white, whatever the theme: that is what scanners expect,
 //! and a code in the theme's colours may not have the contrast.
 
+use cosmic::Element;
+use cosmic::iced::widget::image::FilterMethod;
+use cosmic::iced::{Background, Border, Length};
+use cosmic::widget::container;
 use cosmic::widget::image::Handle;
 use qrcode::{Color, QrCode};
+
+/// How round the corners of the white a code stands on are.
+const QR_RADIUS: f32 = 8.0;
 
 /// How many pixels a side each module of the code is in the picture. The
 /// view scales the picture; this only has to be enough for the edges to
@@ -45,6 +53,23 @@ pub fn qr_code(data: &str) -> Option<Handle> {
     let (side, pixels) = pixels(data)?;
     let side = u32::try_from(side).ok()?;
     Some(Handle::from_rgba(side, side, pixels))
+}
+
+/// The code `code` is, `size` across, the white around it included: on
+/// white whatever the theme, with round corners.
+pub fn qr_picture<'a, Message: 'a>(code: &Handle, size: f32) -> Element<'a, Message> {
+    // Scaled without smoothing: the edges of the modules stay edges.
+    let picture = cosmic::widget::image(code.clone())
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .filter_method(FilterMethod::Nearest);
+    container(picture)
+        .class(cosmic::theme::Container::custom(|_theme| container::Style {
+            background: Some(Background::Color(cosmic::iced::Color::WHITE)),
+            border: Border { radius: QR_RADIUS.into(), ..Default::default() },
+            ..Default::default()
+        }))
+        .into()
 }
 
 #[cfg(test)]

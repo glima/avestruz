@@ -32,8 +32,8 @@ use crate::nostr::app::App;
 use crate::nostr::client::{FetchError, FollowError, PersonLists};
 use crate::nostr::models::Note;
 use crate::nostr::nip05;
-use crate::state::{AppModel, AppOnShow, FollowProblem, Nip05Check, Nip05State, Page, ProfileState, ViewState};
-use crate::views::components::Held;
+use crate::state::{AppModel, AppOnShow, Enlarged, FollowProblem, Nip05Check, Nip05State, Page, ProfileState, ViewState};
+use crate::views::components::{Held, qr_code};
 
 /// Which of the apps somebody recommends shows as its card, now that
 /// they are `after` and were `before`, if the one at `shown` did: the
@@ -64,14 +64,30 @@ impl AppModel {
     /// enlarged, over that profile, until it is clicked again or Escape
     /// is pressed. Not if that profile is not what is on show.
     pub fn handle_enlarge_picture(&mut self, person: PublicKey) {
-        self.enlarged = self.profile_on_show(person).then_some(person);
+        self.enlarged = self.profile_on_show(person).then_some((person, Enlarged::Picture));
     }
 
-    /// A picture shows enlarged only over the profile it is on, while
+    /// The code on the profile of `person` was pressed: their key shows
+    /// as a QR code, over that profile, as a link to them that another
+    /// device takes (`nostr:npub1…`, NIP-21), with the key under it to
+    /// copy, until it is clicked away or Escape is pressed. Not if that
+    /// profile is not what is on show.
+    pub fn handle_show_profile_code(&mut self, person: PublicKey) {
+        if !self.profile_on_show(person) {
+            return;
+        }
+        for state in self.profiles_mut().filter(|state| state.public_key == person) {
+            state.npub_copied = false;
+        }
+        let Ok(npub) = person.to_bech32();
+        self.enlarged = Some((person, Enlarged::Code(qr_code(&format!("nostr:{npub}")))));
+    }
+
+    /// What shows enlarged shows only over the profile it is on, while
     /// that is on show: whatever led elsewhere, by a key or otherwise, it
     /// is not there to come back to.
     pub(crate) fn enlarged_stays_on_its_profile(&mut self) {
-        if self.enlarged.is_some_and(|person| !self.profile_on_show(person)) {
+        if self.enlarged.as_ref().is_some_and(|(person, _)| !self.profile_on_show(*person)) {
             self.enlarged = None;
         }
     }

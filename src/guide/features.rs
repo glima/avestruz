@@ -329,11 +329,29 @@
 //!
 //! a note's author, by their picture or name, and the
 //! account's own picture above the feed, open a profile: the picture across
-//! its top, who they are, what they say of themselves, their website and
-//! Lightning address, and under that their notes. The key can be copied. A
-//! name at a domain (NIP-05) shows only once that domain has said it is
-//! theirs, which it is asked when the profile opens. A note there opens its
+//! its top, who they are, what they say of themselves, and under that
+//! their notes. A note there opens its
 //! thread, and Back returns to the profile where it was left.
+//!
+//! Under the picture across the top is their own, and at the other end
+//! of that line what can be done about them: a button that shows their
+//! key as a code, **Zap** if they give a Lightning address and the
+//! profile is not the account's own (see [Zapping](#zapping)), and
+//! **Follow** or **Unfollow**. Then their name, and under it the short
+//! name they go by beside it, as `@name`, where their profile gives one
+//! that is not the name shown over again; or else their website. Under
+//! those is a line of where they are to be had, each after a sign of
+//! what it is: the name at a domain they give as theirs (NIP-05), which
+//! shows only once that domain has said it is, as it is asked when the
+//! profile opens; their website, which a press opens in the browser;
+//! and their Lightning address. Where the popup is narrow the line goes
+//! on to the next, and what is long shows by its two ends.
+//!
+//! Their key as a code is a QR code of a link to them (`nostr:npub1…`,
+//! NIP-21), for a client on another device to scan, laid over the
+//! profile as their picture enlarged is, with the key written whole
+//! under it and a button that copies it. A click beside it, or Escape,
+//! puts it away.
 //!
 //! What they say of themselves is read as what a note says is (see
 //! **Note content**): whoever it names by an `npub` or an `nprofile`
@@ -1229,7 +1247,9 @@
 //! it as a QR code, to scan with a wallet, or to copy. Avestruz holds no
 //! money and pays nothing itself. While the invoice is on show it waits for
 //! the receipt, and says when the zap went through. With full access the
-//! zap is the account's; without, it is anonymous.
+//! zap is the account's; without, it is anonymous. **Zap** on somebody's
+//! profile does the same for no note of theirs: the request names them
+//! alone, and the zap shows under no note.
 //!
 //! Where: [`crate::nostr::zap`], [`crate::handlers::zap`].
 //!

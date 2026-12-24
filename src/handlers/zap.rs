@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: MIT
 
-//! Zapping a note: asking for the invoice, and waiting for its receipt.
+//! Zapping a note, or somebody: asking for the invoice, and waiting for
+//! its receipt.
 //!
 //! Zapping a note opens a view of its own: how much, and a word to go with
 //! it. The author's Lightning address is then asked for an invoice, which
 //! shows as a QR code for a wallet to scan; this client holds no money and
-//! pays nothing itself.
+//! pays nothing itself. Zapping somebody from their profile is the same,
+//! for no note of theirs (see [`Zapped`]).
 //!
 //! While the invoice is on show the relays are listened to for the receipt
 //! the author's wallet service publishes once it is paid. When it comes the
-//! view says so, and the note's count has it. The listening stops when the
-//! view is left.
+//! view says so, and the count of a note that was zapped has it. The
+//! listening stops when the view is left.
 //!
 //! Anyone can zap. With a secret key the zap is the account's; without one
 //! the request is signed with a key made for it, and the zap is anonymous.
 
 use cosmic::iced::clipboard;
 use cosmic::prelude::*;
-use nostr_sdk::prelude::{EventId, RelayUrl};
+use nostr_sdk::prelude::{EventId, PublicKey, RelayUrl};
 
 use crate::fl;
 use crate::handlers::auth::sign_error_text;
 use crate::messages::Message;
-use crate::nostr::zap::{self, Invoice, ZapError, ZapOrder, Zapper};
+use crate::nostr::zap::{self, Invoice, ZapError, ZapOrder, Zapped, Zapper};
 use crate::state::{AppModel, ViewState, ZapStage, ZapState};
 use crate::views::components::qr_code;
 
@@ -65,16 +67,28 @@ impl AppModel {
     /// author has a Lightning address. A zap of the same note that was left
     /// open comes back as it was.
     pub fn handle_zap_note(&mut self, id: EventId) -> Task<cosmic::Action<Message>> {
-        if self.zap.as_ref().is_none_or(|zap| zap.note != id) {
-            let Some(note) = self.note_at_hand(id) else {
-                return Task::none();
-            };
-            let Some(address) = self.profiles.get(&note.author).and_then(|profile| profile.lightning.clone()) else {
+        let Some(author) = self.note_at_hand(id).map(|note| note.author) else {
+            return Task::none();
+        };
+        self.open_zap(Zapped { recipient: author, note: Some(id) })
+    }
+
+    /// Open the zap view for `person`, who has a Lightning address, and
+    /// for no note of theirs: what the bolt on their profile does. A zap
+    /// of theirs that was left open comes back as it was.
+    pub fn handle_zap_person(&mut self, person: PublicKey) -> Task<cosmic::Action<Message>> {
+        self.open_zap(Zapped { recipient: person, note: None })
+    }
+
+    /// Open the zap view for `zapped`, if whoever is to be paid has a
+    /// Lightning address. The same zap, left open, comes back as it was.
+    fn open_zap(&mut self, zapped: Zapped) -> Task<cosmic::Action<Message>> {
+        if self.zap.as_ref().is_none_or(|zap| zap.zapped != zapped) {
+            let Some(address) = self.profiles.get(&zapped.recipient).and_then(|profile| profile.lightning.clone()) else {
                 return Task::none();
             };
             self.zap = Some(ZapState {
-                note: id,
-                recipient: note.author,
+                zapped,
                 address,
                 amount: DEFAULT_ZAP_SATS.to_string(),
                 comment: String::new(),
@@ -115,30 +129,23 @@ impl AppModel {
         };
         zap.stage = ZapStage::Requesting;
         zap.error = None;
-        let note = zap.note;
-        let order = ZapOrder {
-            address: zap.address.clone(),
-            recipient: zap.recipient,
-            note,
-            sats,
-            comment: zap.comment.trim().to_string(),
-            relays,
-            zapper,
-        };
+        let zapped = zap.zapped;
+        let order =
+            ZapOrder { address: zap.address.clone(), zapped, sats, comment: zap.comment.trim().to_string(), relays, zapper };
         Task::perform(zap::request_invoice(self.http.clone(), self.signer.clone(), order), move |result| {
-            cosmic::Action::App(Message::ZapInvoiceReady { note, result })
+            cosmic::Action::App(Message::ZapInvoiceReady { zapped, result })
         })
     }
 
-    /// The invoice for the zap of `note` came, or didn't. One that comes
+    /// The invoice for the zap of `zapped` came, or didn't. One that comes
     /// after the view was left, or for another zap, is let go.
     pub fn handle_zap_invoice_ready(
         &mut self,
-        note: EventId,
+        zapped: Zapped,
         result: Result<Invoice, ZapError>,
     ) -> Task<cosmic::Action<Message>> {
         let service = self.nostr.clone();
-        let Some(zap) = self.zap.as_mut().filter(|zap| zap.note == note && matches!(zap.stage, ZapStage::Requesting)) else {
+        let Some(zap) = self.zap.as_mut().filter(|zap| zap.zapped == zapped && matches!(zap.stage, ZapStage::Requesting)) else {
             return Task::none();
         };
         match result {
@@ -155,8 +162,8 @@ impl AppModel {
                     Some(service) => {
                         let bolt11 = invoice.bolt11.clone();
                         let (waiting, handle) = Task::perform(
-                            async move { service.await_zap_receipt(note, bolt11.clone()).await.then_some(bolt11) },
-                            move |paid| cosmic::Action::App(Message::ZapReceiptAwaited { note, paid }),
+                            async move { service.await_zap_receipt(zapped, bolt11.clone()).await.then_some(bolt11) },
+                            move |paid| cosmic::Action::App(Message::ZapReceiptAwaited { zapped, paid }),
                         )
                         .abortable();
                         (waiting, Some(handle.abort_on_drop()))
@@ -186,10 +193,10 @@ impl AppModel {
         }
     }
 
-    /// The wait for the receipt of `note`'s zap ended: with the invoice
-    /// that was paid, or with nothing when the time ran out.
-    pub fn handle_zap_receipt_awaited(&mut self, note: EventId, paid: Option<String>) -> Task<cosmic::Action<Message>> {
-        let Some(zap) = self.zap.as_mut().filter(|zap| zap.note == note) else {
+    /// The wait for the receipt of the zap of `zapped` ended: with the
+    /// invoice that was paid, or with nothing when the time ran out.
+    pub fn handle_zap_receipt_awaited(&mut self, zapped: Zapped, paid: Option<String>) -> Task<cosmic::Action<Message>> {
+        let Some(zap) = self.zap.as_mut().filter(|zap| zap.zapped == zapped) else {
             return Task::none();
         };
         let ZapStage::Invoice { invoice, waiting, .. } = &mut zap.stage else {
@@ -199,7 +206,11 @@ impl AppModel {
             Some(bolt11) if bolt11 == invoice.bolt11 => {
                 tracing::info!("zap of {} sats paid", invoice.sats);
                 zap.stage = ZapStage::Paid { sats: invoice.sats };
-                // The receipt is in the store now: count the note again.
+                // The receipt is in the store now: a note that was
+                // zapped is counted again.
+                let Some(note) = zapped.note else {
+                    return Task::none();
+                };
                 self.engagement_asked.remove(&note);
                 self.look_up_engagement([note])
             }

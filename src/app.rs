@@ -924,6 +924,10 @@ impl AppModel {
                 self.enlarged = None;
                 Task::none()
             }
+            Message::ShowProfileCode(person) => {
+                self.handle_show_profile_code(person);
+                Task::none()
+            }
             Message::Nip05Checked { person, name, verified } => {
                 self.handle_nip05_checked(person, &name, verified);
                 Task::none()
@@ -1015,6 +1019,7 @@ impl AppModel {
 
             // Zap handlers
             Message::ZapNote(id) => self.handle_zap_note(id),
+            Message::ZapPerson(person) => self.handle_zap_person(person),
             Message::ZapAmountChanged(amount) => {
                 self.handle_zap_amount_changed(&amount);
                 Task::none()
@@ -1024,9 +1029,9 @@ impl AppModel {
                 Task::none()
             }
             Message::RequestZapInvoice => self.handle_request_zap_invoice(),
-            Message::ZapInvoiceReady { note, result } => self.handle_zap_invoice_ready(note, result),
+            Message::ZapInvoiceReady { zapped, result } => self.handle_zap_invoice_ready(zapped, result),
             Message::CopyZapInvoice => self.handle_copy_zap_invoice(),
-            Message::ZapReceiptAwaited { note, paid } => self.handle_zap_receipt_awaited(note, paid),
+            Message::ZapReceiptAwaited { zapped, paid } => self.handle_zap_receipt_awaited(zapped, paid),
             Message::CloseZap => self.handle_close_zap(),
 
             // Composer handlers

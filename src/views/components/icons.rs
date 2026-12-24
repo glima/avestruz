@@ -20,6 +20,12 @@ const ZAP_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/zap-symboli
 const RELAYS_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/relays-symbolic.svg");
 const LINK_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/link-symbolic.svg");
 
+/// What stands before what somebody says of themselves on a profile,
+/// and for the code of their key. The icon theme has neither an at
+/// sign nor a code to scan.
+const AT_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/at-symbolic.svg");
+const CODE_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/code-symbolic.svg");
+
 /// A bell: what the account is told of. The icon theme's are filled or
 /// outlined as the theme likes, and this one goes with the others here.
 const BELL_ICON_SVG: &[u8] = include_bytes!("../../../resources/icons/bell-symbolic.svg");
@@ -84,6 +90,16 @@ pub fn bookmark_icon(bookmarked: bool) -> icon::Handle {
 /// Two links of a chain: a link to a note, to give to someone.
 pub fn link_icon() -> icon::Handle {
     symbolic(LINK_ICON_SVG)
+}
+
+/// An at sign: a name at a domain.
+pub fn at_icon() -> icon::Handle {
+    symbolic(AT_ICON_SVG)
+}
+
+/// The corners of a QR code: somebody's key, for another device to scan.
+pub fn code_icon() -> icon::Handle {
+    symbolic(CODE_ICON_SVG)
 }
 
 /// Two arrowheads: pointing apart, for showing more of a long note, or at

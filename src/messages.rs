@@ -63,7 +63,7 @@ use crate::nostr::relay_info::RelayInfo;
 use crate::nostr::relay_lists::{ListedRelays, RelayLists, Section};
 use crate::nostr::search::{Found, SearchFor};
 use crate::nostr::trust::{Provider, Ranks};
-use crate::nostr::zap::{Invoice, ZapError};
+use crate::nostr::zap::{Invoice, ZapError, Zapped};
 use crate::previews::Linked;
 use crate::screen::Screen;
 use crate::spelling::{Missing, Speller};
@@ -276,8 +276,10 @@ pub enum Message {
     CopyNpub(PublicKey),
     /// The picture on this person's profile was clicked: show it enlarged, over their profile
     EnlargePicture(PublicKey),
-    /// The enlarged picture was clicked: put it away
+    /// The enlarged picture, or the code of a key, was clicked: put it away
     CloseEnlarged,
+    /// Show this person's key as a QR code, over their profile
+    ShowProfileCode(PublicKey),
     /// The domain in the name this person gives as theirs was asked whether it is
     Nip05Checked { person: PublicKey, name: String, verified: bool },
     /// Follow this person, or stop following them. `first_list` when the account
@@ -530,18 +532,20 @@ pub enum Message {
     // Zapping
     /// Zap this note
     ZapNote(EventId),
+    /// Zap this person, for no note of theirs: from their profile
+    ZapPerson(PublicKey),
     /// The amount to zap was typed, or a preset chosen
     ZapAmountChanged(String),
     /// The comment to go with a zap was typed
     ZapCommentChanged(String),
     /// Ask the author's Lightning address for an invoice of the amount chosen
     RequestZapInvoice,
-    /// The invoice for the zap of this note came, or why it didn't
-    ZapInvoiceReady { note: EventId, result: Result<Invoice, ZapError> },
+    /// The invoice for this zap came, or why it didn't
+    ZapInvoiceReady { zapped: Zapped, result: Result<Invoice, ZapError> },
     /// Copy the invoice on show to the clipboard
     CopyZapInvoice,
-    /// The wait for the receipt of this note's zap ended: with the invoice paid, or with nothing
-    ZapReceiptAwaited { note: EventId, paid: Option<String> },
+    /// The wait for the receipt of this zap ended: with the invoice paid, or with nothing
+    ZapReceiptAwaited { zapped: Zapped, paid: Option<String> },
     /// Leave the zap view
     CloseZap,
 

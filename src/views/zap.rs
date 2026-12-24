@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-//! The zap view for Avestruz: how much to zap a note, and then the invoice
-//! to pay, as a QR code for a wallet to scan.
+//! The zap view for Avestruz: how much to zap a note, or somebody, and
+//! then the invoice to pay, as a QR code for a wallet to scan.
 
 use cosmic::Element;
-use cosmic::iced::widget::image::FilterMethod;
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Alignment, Background, Border, Color, Length};
+use cosmic::iced::{Alignment, Length};
 use cosmic::widget::{self, button, container, text, text_input};
 
 use crate::fl;
@@ -15,14 +14,13 @@ use crate::messages::Message;
 use crate::nostr::models::display_name;
 use crate::nostr::zap::{Invoice, Zapper};
 use crate::state::{AppModel, ZapStage, ZapState};
-use crate::views::components::chip;
+use crate::views::components::{chip, qr_picture};
 
 /// The amounts offered, in sats: Vega's.
 const ZAP_PRESETS: [u64; 5] = [21, 100, 500, 1_000, 5_000];
 
 /// How wide the QR code is shown, the white around it included.
 const QR_SIZE: f32 = 300.0;
-const QR_RADIUS: f32 = 8.0;
 
 /// A line of small print, wrapped.
 fn small_print<'a>(message: String) -> Element<'a, Message> {
@@ -35,17 +33,7 @@ fn invoice_code<'a>(qr: Option<&cosmic::widget::image::Handle>) -> Element<'a, M
     let Some(qr) = qr else {
         return small_print(fl!("zap-no-code"));
     };
-    // Scaled without smoothing: the edges of the modules stay edges.
-    let picture = cosmic::widget::image(qr.clone())
-        .width(Length::Fixed(QR_SIZE))
-        .height(Length::Fixed(QR_SIZE))
-        .filter_method(FilterMethod::Nearest);
-    let code = container(picture).class(cosmic::theme::Container::custom(|_theme| container::Style {
-        background: Some(Background::Color(Color::WHITE)),
-        border: Border { radius: QR_RADIUS.into(), ..Default::default() },
-        ..Default::default()
-    }));
-    container(code).width(Length::Fill).align_x(Alignment::Center).into()
+    container(qr_picture(qr, QR_SIZE)).width(Length::Fill).align_x(Alignment::Center).into()
 }
 
 impl AppModel {
@@ -107,14 +95,17 @@ impl AppModel {
         qr: Option<&'a cosmic::widget::image::Handle>,
         copied: bool,
         waiting: bool,
+        of_a_note: bool,
         name: String,
     ) -> Element<'a, Message> {
-        let what = if !invoice.is_zap {
-            fl!("zap-plain-payment", name = name.clone())
-        } else if waiting {
-            fl!("zap-waiting")
-        } else {
-            fl!("zap-not-seen")
+        // What is said of where it shows is said of a note that was
+        // zapped: a zap of somebody alone shows under none.
+        let what = match (invoice.is_zap, waiting, of_a_note) {
+            (false, _, true) => fl!("zap-plain-payment", name = name.clone()),
+            (false, _, false) => fl!("zap-plain-payment-person", name = name.clone()),
+            (true, true, _) => fl!("zap-waiting"),
+            (true, false, true) => fl!("zap-not-seen"),
+            (true, false, false) => fl!("zap-not-seen-person"),
         };
         let copy = button::standard(if copied { fl!("zap-copied") } else { fl!("zap-copy") }).on_press(Message::CopyZapInvoice);
         let buttons = widget::Row::new()
@@ -154,17 +145,17 @@ impl AppModel {
             .into()
     }
 
-    /// Render the zap view. With no note being zapped there is nothing to
+    /// Render the zap view. With nothing being zapped there is nothing to
     /// show but what is under it.
     pub fn view_zap(&self) -> Element<'_, Message> {
         let Some(zap) = &self.zap else {
             return self.view_feed();
         };
-        let name = display_name(&self.profiles, &zap.recipient).into_owned();
+        let name = display_name(&self.profiles, &zap.zapped.recipient).into_owned();
         let body = match &zap.stage {
             ZapStage::Choosing | ZapStage::Requesting => self.view_zap_choice(zap, name),
             ZapStage::Invoice { invoice, qr, copied, waiting } => {
-                self.view_zap_invoice(invoice, qr.as_ref(), *copied, waiting.is_some(), name)
+                self.view_zap_invoice(invoice, qr.as_ref(), *copied, waiting.is_some(), zap.zapped.note.is_some(), name)
             }
             ZapStage::Paid { sats } => self.view_zap_paid(*sats, name),
         };
