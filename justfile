@@ -377,7 +377,10 @@ install-debug: (_install 'debug')
 # Installed onto this machine (no `rootdir`, which is a package being put
 # together), the desktop is told of the entry and Avestruz is made what
 # opens such links for whoever installs, who also has their yt-dlp seen
-# to: see below. Both are best-effort.
+# to: see below. Both are best-effort. Last, the applet the panel runs is
+# told to end, and the panel starts the one just installed in its place
+# (see `tools/restart-applet.sh`): the panel itself, and whatever else is
+# on it, goes on as it was.
 [private]
 _install profile:
     install -Dm0755 {{ cargo-target-dir / profile / name }} {{ bin-dst }}
@@ -390,6 +393,11 @@ _install profile:
     install -Dm0644 resources/icon.svg {{ icon-symbolic-dst }}
     install -Dm0644 resources/icon.svg {{ icon-scalable-symbolic-dst }}
     -{{ if rootdir == '' { 'sh tools/yt-dlp-setup.sh' } else { 'true' } }}
+    -{{ if rootdir == '' { 'sh tools/restart-applet.sh ' + bin-dst + ' ' + appid } else { 'true' } }}
+
+# Has the panel swap the applet it runs for the installed one, the panel itself left running (`install` ends with it)
+restart:
+    sh tools/restart-applet.sh {{ bin-dst }} {{ appid }}
 
 # Sees that yt-dlp can read YouTube when the applet runs it: adds a JavaScript
 # runtime, by its full path, to your yt-dlp configuration if it names none

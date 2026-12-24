@@ -182,13 +182,17 @@ differently for it. Deleting the file undoes it.
 ```sh
 just                # release build
 just run            # run outside the panel: a small window holding the button
-sudo just install   # binary, desktop entries, metainfo and icon under /usr; `nostr:` links and your yt-dlp set up for you
-just yt-dlp-setup   # only that last part, as yourself
+sudo just install   # binary, desktop entries, metainfo and icon under /usr; `nostr:` links and your yt-dlp set up for you; the applet on your panel swapped for the new one
+just yt-dlp-setup   # only the yt-dlp part, as yourself
+just restart        # only the swap: the panel starts the installed applet in place of the one it runs
 just emoji-font-setup  # an emoji font that can be drawn in colour, where the system's can't
 ```
 
 Once installed, add **Avestruz** to the panel from COSMIC Settings → Desktop →
-Panel → Applets.
+Panel → Applets. Installing over an applet that is running swaps it where
+it is: the one on the panel is told to end, and the panel starts the new
+one in its place. The panel itself is not restarted, so what else is on it
+goes on as it was.
 
 ```sh
 just check          # formatting, clippy, unused dependencies, commit messages, the docs and their diagrams, licences, security advisories
@@ -299,7 +303,7 @@ packaging/          # The Fedora source package COPR builds from, and how it is 
 .github/            # What GitHub runs: the checks and tests on every push, code scanning, dependency updates, the website, and a release for every `vX.Y.Z` tag
 fuzz/               # The fuzz targets, a crate of their own (cargo-fuzz)
 docs/               # The script that draws the docs' diagrams
-tools/              # Parsing the diagrams in the doc comments (mermaid-check), and the set-up scripts `just` runs (yt-dlp, the emoji font)
+tools/              # Parsing the diagrams in the doc comments (mermaid-check), and the scripts `just` runs (setting up yt-dlp and the emoji font, swapping the running applet)
 ```
 
 ## Key Dependencies
