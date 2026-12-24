@@ -333,8 +333,11 @@
 //! their notes. A note there opens its
 //! thread, and Back returns to the profile where it was left.
 //!
-//! Under the picture across the top is their own, and at the other end
-//! of that line what can be done about them: a button that shows their
+//! Their own picture stands over the foot of the picture across the
+//! top, half on it and half under it, with a ring of the page's ground
+//! around it; where a profile has no picture across the top, it stands
+//! at the start of a line. At the other side, under the picture across
+//! the top, is what can be done about them: a button that shows their
 //! key as a code, **Zap** if they give a Lightning address and the
 //! profile is not the account's own (see [Zapping](#zapping)), and
 //! **Follow** or **Unfollow**. Then their name, and under it the short
@@ -1261,7 +1264,7 @@
 //! A picture that moves (a GIF, an animated WebP or PNG) moves wherever
 //! it shows, over and over, for as long as it is in view: in a row, on
 //! a profile, in the pill of somebody mentioned. Its frames are kept
-//! round and at the size an avatar is, in no more than 8 MiB; one that
+//! round and at the size an avatar is, in no more than 10 MiB; one that
 //! has more has every other frame left out, and again until they fit,
 //! each one kept shown for as long as those left out after it were, so
 //! it moves at its own pace in fewer steps.

@@ -105,7 +105,7 @@
 //! | Decoding one picture | 256 MiB | [`MAX_DECODED_BYTES`] |
 //! | Pictures over 64 MiB decoded, at once | 1 | [`LARGE_DECODED_BYTES`] |
 //! | The frames kept of one that moves | 32 MiB | [`MAX_ANIMATION_BYTES`] |
-//! | The frames kept of an avatar that moves | 8 MiB | [`MAX_AVATAR_FRAMES_BYTES`] |
+//! | The frames kept of an avatar that moves | 10 MiB | [`MAX_AVATAR_FRAMES_BYTES`] |
 //! | The frames read of one | 2000 | [`MAX_FRAMES_READ`] |
 //! | All pictures, as kept | 256 MiB | [`DEFAULT_BUDGET_BYTES`] |
 //! | Fetches at once | 8 | [`MAX_IN_FLIGHT`] |
@@ -170,12 +170,12 @@ const SHRUNK_TIMES: u32 = 2;
 const MAX_ANIMATION_BYTES: usize = 32 * 1024 * 1024;
 
 /// How many bytes the frames kept of one avatar that moves may take:
-/// a hundred and twenty-eight of them on a screen of two pixels to the
+/// some hundred and twenty of them on a screen of two pixels to the
 /// point, which is more than most such pictures have, and four times
 /// that on one of a pixel. An avatar stands in every row, and those of
 /// every row that was on show are kept, in memory and on disk: one that
 /// has more has frames left out.
-const MAX_AVATAR_FRAMES_BYTES: usize = 8 * 1024 * 1024;
+const MAX_AVATAR_FRAMES_BYTES: usize = 10 * 1024 * 1024;
 
 /// How many frames of a picture that moves are read at the most: what
 /// comes after is left out, and it starts over from there.
@@ -234,7 +234,7 @@ pub const STRIP_ASPECT: u32 = 3;
 pub const THUMBNAIL_ASPECT: (u32, u32) = (16, 9);
 
 /// How wide the largest avatar is shown, in points: the one on a profile.
-pub const LARGEST_AVATAR: f32 = 64.0;
+pub const LARGEST_AVATAR: f32 = 72.0;
 
 /// How wide and how tall an emoji a note brings is shown at the most, in
 /// points: a line of the largest text notes are set in is no taller.
@@ -1847,7 +1847,7 @@ mod tests {
         // What is cut is its middle, as of any picture: an avatar is
         // round, with nothing at its corners.
         let avatar = read(300, 100, ImageShape::Circle, 1.0);
-        assert_eq!(kept(&avatar), (64, 64));
+        assert_eq!(kept(&avatar), (LARGEST_AVATAR as u32, LARGEST_AVATAR as u32));
         let Handle::Rgba { pixels, .. } = &avatar.handle else { panic!("pixels are kept") };
         assert_eq!(pixels[3], 0, "the corner is cut away");
         let thumbnail = read(100, 100, ImageShape::Thumbnail, 1.0);
@@ -1977,7 +1977,7 @@ mod tests {
         // Larger than it is kept, and not square: cut, made round and
         // made smaller, which is what the file is to save doing again.
         let avatar = decode(&png(300, 200), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap();
-        assert_eq!(kept(&avatar), (64, 64));
+        assert_eq!(kept(&avatar), (LARGEST_AVATAR as u32, LARGEST_AVATAR as u32));
         let file = kept_file(&avatar).unwrap();
         let read = from_kept_file(&file).unwrap();
         assert_eq!((read.width, read.height), (avatar.width, avatar.height));
@@ -2012,8 +2012,8 @@ mod tests {
     #[test]
     fn only_avatars_and_emoji_are_kept_on_disk_and_one_made_for_another_screen_is_another_file() {
         let asked = |shape: ImageShape| ImageRequest { url: "https://example.com/a.jpg".to_string(), shape };
-        assert_eq!(kept_as(&asked(ImageShape::Circle), 1.0).as_deref(), Some("avatar 64 https://example.com/a.jpg"));
-        assert_eq!(kept_as(&asked(ImageShape::Circle), 2.0).as_deref(), Some("avatar 128 https://example.com/a.jpg"));
+        assert_eq!(kept_as(&asked(ImageShape::Circle), 1.0).as_deref(), Some("avatar 72 https://example.com/a.jpg"));
+        assert_eq!(kept_as(&asked(ImageShape::Circle), 2.0).as_deref(), Some("avatar 144 https://example.com/a.jpg"));
         // An emoji at the address of an avatar is another picture.
         assert_eq!(kept_as(&asked(ImageShape::Emoji), 1.0).as_deref(), Some("emoji 32 https://example.com/a.jpg"));
         assert_eq!(kept_as(&asked(ImageShape::Emoji), 2.0).as_deref(), Some("emoji 64 https://example.com/a.jpg"));
@@ -2072,7 +2072,8 @@ mod tests {
             assert!(fetch(avatar.clone(), 1.0).await.is_err_and(|why| why.passing));
             // There and fresh: shown, with nobody asked.
             aged(1);
-            assert_eq!(fetch(avatar.clone(), 1.0).await.map(|shown| kept(&shown)).ok(), Some((64, 64)));
+            let largest = LARGEST_AVATAR as u32;
+            assert_eq!(fetch(avatar.clone(), 1.0).await.map(|shown| kept(&shown)).ok(), Some((largest, largest)));
             // A still of a video is kept likewise, as a still: shown
             // with the video not looked at, and it is no avatar.
             let still = unreached(ImageShape::Still);
@@ -2226,7 +2227,8 @@ mod tests {
         };
         let moving = decode(&striped_gif(300, 200), ImageShape::Circle, MAX_DECODED_BYTES, 2.0).unwrap();
         let read = from_kept_file(&kept_file(&moving).unwrap()).unwrap();
-        assert_eq!(((read.width, read.height), kept(&read)), ((200, 200), (128, 128)));
+        let largest = 2 * LARGEST_AVATAR as u32;
+        assert_eq!(((read.width, read.height), kept(&read)), ((200, 200), (largest, largest)));
         let shown =
             |animation: &super::Animation| animation.shown().map(|(frame, shows)| (pixels(frame), shows)).collect::<Vec<_>>();
         let (was, is) = (moving.animation.as_ref().unwrap(), read.animation.as_ref().unwrap());

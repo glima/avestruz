@@ -6,9 +6,12 @@
 //! All of it is in one scroller, so that reading on into the notes leaves
 //! the rest behind, as wide as the popup is.
 //!
-//! Under the picture across its top are their picture and, at the other
-//! end of the line, what can be done about them: showing their key as a
-//! code to scan, zapping them if they say where, and following them.
+//! Their picture stands over the foot of the picture across the top,
+//! half on it and half under it, with a ring of what the page stands on
+//! around it; and under that picture, at the other side, is what can be
+//! done about them: showing their key as a code to scan, zapping them
+//! if they say where, and following them. With no picture across the
+//! top, the two are on a line.
 //! Then their name; under it the short name they go by beside it
 //! (`@name`), or else their website; and a line of where they are to be
 //! had, each after a sign of what it is: the name at a domain that the
@@ -52,6 +55,16 @@ use crate::views::components::{
 /// How wide the picture on a profile is: the largest an avatar is shown,
 /// which is what avatars are kept for.
 const PROFILE_AVATAR_SIZE: f32 = LARGEST_AVATAR;
+
+/// How wide the ring around the picture on a profile is, where it
+/// stands over the picture across the top; how far in from the side of
+/// that it stands; and how tall the room under that picture is, in
+/// which what can be done about them stands, at its foot: the picture
+/// reaches down to the foot of that room, and the rest of it is over
+/// the picture across the top.
+const PROFILE_AVATAR_RING: f32 = 3.0;
+const PROFILE_AVATAR_INSET: f32 = 12.0;
+const PROFILE_UNDER_BANNER: f32 = 40.0;
 
 /// How much the corners of the picture across the top of a profile are
 /// rounded, and how tall it is at most: it comes cut to a strip, and is
@@ -297,6 +310,52 @@ fn profile_counts<'a>(state: &'a ProfileState, following: Option<usize>) -> Elem
     said.into()
 }
 
+/// The top of a profile: `picture`, theirs, and `actions`, what can be
+/// done about them.
+///
+/// With `banner`, the picture across the top, their own stands over the
+/// foot of it, a little way in from its side, with a ring of what the
+/// page stands on around it; and what can be done about them is under
+/// the banner, at the other side. Their picture is laid over the two
+/// and takes no room of its own: the top is as tall as the banner and
+/// the room under it. Without, the two are on a line.
+fn profile_top<'a>(
+    banner: Option<Element<'a, Message>>,
+    picture: Element<'a, Message>,
+    actions: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let Some(banner) = banner else {
+        return widget::Row::new()
+            .push(picture)
+            .push(widget::space::horizontal())
+            .push(actions)
+            .spacing(12)
+            .align_y(Alignment::End)
+            .into();
+    };
+    let ringed_size = PROFILE_AVATAR_SIZE + 2.0 * PROFILE_AVATAR_RING;
+    let ring = cosmic::theme::Container::custom(move |theme| container::Style {
+        background: Some(Background::Color(theme.cosmic().bg_color().into())),
+        border: Border { radius: (ringed_size / 2.0).into(), ..Border::default() },
+        ..container::Style::default()
+    });
+    let ringed = container(picture).padding(PROFILE_AVATAR_RING).class(ring);
+    let under = container(actions)
+        .width(Length::Fill)
+        .height(Length::Fixed(PROFILE_UNDER_BANNER))
+        .align_x(Alignment::End)
+        .align_y(Alignment::End);
+    let across = widget::Column::new().push(banner).push(under);
+    // At the foot of the two, whatever their height.
+    let over = container(ringed).width(Length::Fill).height(Length::Fill).align_y(Alignment::End).padding([
+        0.0,
+        0.0,
+        0.0,
+        PROFILE_AVATAR_INSET - PROFILE_AVATAR_RING,
+    ]);
+    Stack::new().push(across).push(over).into()
+}
+
 /// What can be done about `person`, in a line: showing their key as a
 /// code to scan; zapping them, if they are one to zap (`zapped`); and
 /// `follow`, the button that follows them or no longer does, if there
@@ -358,8 +417,9 @@ impl AppModel {
         Some(button.on_press_maybe(self.follow_pending.is_none().then_some(follow)).into())
     }
 
-    /// Who the profile `state` is of: the picture across its top; their
-    /// picture, and what can be done about them; their name, and what
+    /// Who the profile `state` is of: the picture across its top, with
+    /// their picture over the foot of it, and what can be done about
+    /// them (see [`profile_top`]); their name, and what
     /// stands under it; where they are to be had; and, as far as they
     /// said, something about themselves.
     fn view_profile_person<'a>(&'a self, state: &'a ProfileState) -> Element<'a, Message> {
@@ -378,14 +438,10 @@ impl AppModel {
             picture
         };
 
-        // Their picture, and at the other end of the line what can be
-        // done about them.
-        let top = widget::Row::new()
-            .push(picture)
-            .push(widget::space::horizontal())
-            .push(self.view_profile_actions(state))
-            .spacing(12)
-            .align_y(Alignment::End);
+        // Their picture, over the foot of the one across the top, and
+        // what can be done about them.
+        let banner = profile.and_then(|profile| profile.banner.as_deref()).and_then(|url| banner(&self.images, url));
+        let top = profile_top(banner, picture, self.view_profile_actions(state));
         // The name is cut rather than wrapped when it doesn't fit, and
         // so is what stands under it.
         let dim = cosmic::theme::Text::Color(Color { a: PROFILE_DIM, ..cosmic::theme::active().cosmic().on_bg_color().into() });
@@ -412,11 +468,8 @@ impl AppModel {
             profile.and_then(|profile| profile.lightning.as_deref()),
         );
 
-        let mut person = widget::Column::new().spacing(8).padding([12, 0]).width(Length::Fill);
-        if let Some(banner) = profile.and_then(|profile| profile.banner.as_deref()).and_then(|url| banner(&self.images, url)) {
-            person = person.push(banner);
-        }
-        person = person.push(top).push(who).push_maybe(identity);
+        let mut person =
+            widget::Column::new().push(top).push(who).push_maybe(identity).spacing(8).padding([12, 0]).width(Length::Fill);
         match &state.follow_problem {
             Some(FollowProblem::NoList) => person = person.push(small_print(fl!("profile-follow-no-list", name = name.as_ref()))),
             Some(FollowProblem::Failed(error)) => {
@@ -600,7 +653,10 @@ mod tests {
 
     /// Who somebody is, and what can be done about them.
     mod who {
-        use super::super::{IDENTITY_ENDS_CHARS, ends_of, key_code, profile_actions, profile_identity, profile_subtitle};
+        use super::super::{
+            IDENTITY_ENDS_CHARS, PROFILE_AVATAR_INSET, PROFILE_AVATAR_SIZE, PROFILE_UNDER_BANNER, ends_of, key_code,
+            profile_actions, profile_identity, profile_subtitle, profile_top,
+        };
         use crate::messages::Message;
         use crate::nostr::models::Profile;
         use crate::views::components::qr_code;
@@ -639,6 +695,85 @@ mod tests {
 
         fn profile(content: &str) -> Profile {
             Profile::from_content(content)
+        }
+
+        /// The top of the profile of `person`, whose picture is a
+        /// press away from being enlarged, 400 wide: with a picture
+        /// across the top `banner` tall, or with none.
+        fn top<'a>(person: nostr_sdk::prelude::PublicKey, banner: Option<f32>) -> Element<'a, Message> {
+            use cosmic::iced::Length;
+            use cosmic::widget;
+            let room = |width: Length, height: f32| -> Element<'a, Message> {
+                widget::Space::new().width(width).height(Length::Fixed(height)).into()
+            };
+            let picture = widget::mouse_area(room(Length::Fixed(PROFILE_AVATAR_SIZE), PROFILE_AVATAR_SIZE))
+                .on_press(Message::EnlargePicture(person))
+                .interaction(mouse::Interaction::Pointer);
+            let banner = banner.map(|tall| room(Length::Fill, tall));
+            profile_top(banner, picture.into(), profile_actions(person, true, None))
+        }
+
+        /// What a press of the left button at `point` on `shown` says.
+        fn pressed_at(shown: Element<'_, Message>, point: Point) -> Vec<Message> {
+            let mut renderer = crate::views::components::testing::renderer();
+            let mut interface = UserInterface::build(shown, Size::new(400.0, 300.0), Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            for event in [
+                mouse::Event::CursorMoved { position: point },
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                let _ = interface.update(
+                    &[Event::Mouse(event)],
+                    mouse::Cursor::Available(point),
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
+            }
+            messages
+        }
+
+        #[test]
+        fn their_picture_stands_over_the_foot_of_the_one_across_the_top_and_what_is_under_it_is_still_pressed() {
+            use cosmic::iced::core::layout;
+            use cosmic::iced::core::widget::Tree;
+            let person = Keys::generate().public_key();
+            let banner = 133.0;
+            let height = |banner: Option<f32>| {
+                let renderer = crate::views::components::testing::renderer();
+                let mut shown = top(person, banner);
+                let mut tree = Tree::new(shown.as_widget());
+                let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, f32::INFINITY));
+                shown.as_widget_mut().layout(&mut tree, &renderer, &limits).size().height
+            };
+            // As tall as the picture across the top and the room under
+            // it: their own takes none.
+            assert_eq!(height(Some(banner)), banner + PROFILE_UNDER_BANNER);
+            assert!(PROFILE_AVATAR_SIZE > PROFILE_UNDER_BANNER, "some of it is over the banner");
+
+            let enlarges = |came: &[Message]| came.iter().any(|message| matches!(message, Message::EnlargePicture(_)));
+            let middle = PROFILE_AVATAR_INSET + PROFILE_AVATAR_SIZE / 2.0;
+            // Their picture is pressed where it is over the banner, and
+            // where it is under it; not above it, nor beside it.
+            assert!(enlarges(&pressed_at(top(person, Some(banner)), Point::new(middle, banner - 10.0))));
+            assert!(enlarges(&pressed_at(top(person, Some(banner)), Point::new(middle, banner + 20.0))));
+            assert!(pressed_at(top(person, Some(banner)), Point::new(middle, 20.0)).is_empty());
+            assert!(pressed_at(top(person, Some(banner)), Point::new(200.0, banner + 20.0)).is_empty());
+            // What can be done about them is under the banner, at the
+            // other side, and is pressed though the picture's layer is
+            // over all of it.
+            let came = pressed(top(person, Some(banner)), (400, 180));
+            assert!(came.iter().any(|message| matches!(message, Message::ShowProfileCode(_))), "{came:?}");
+            assert!(came.iter().any(|message| matches!(message, Message::ZapPerson(_))), "{came:?}");
+            let over_the_banner = pressed(top(person, Some(banner)), (400, banner as u16));
+            assert!(over_the_banner.iter().all(|message| matches!(message, Message::EnlargePicture(_))), "{over_the_banner:?}");
+
+            // With no picture across the top the two are on a line, as
+            // tall as their picture.
+            assert_eq!(height(None), PROFILE_AVATAR_SIZE);
+            let came = pressed(top(person, None), (400, 80));
+            assert!(enlarges(&came) && came.iter().any(|message| matches!(message, Message::ZapPerson(_))), "{came:?}");
         }
 
         #[test]
