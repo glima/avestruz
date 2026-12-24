@@ -15,14 +15,15 @@
 //!
 //! Opened, an article has its title over it, large; how long it takes to
 //! read and when it was last changed; what sums it up, set apart as a
-//! quote is; and its picture, as a strip across. Under it are its topics.
+//! quote is; and its picture, as a strip across, which moves if it is
+//! one that does. Under it are its topics.
 //! Between them is what it says, which a note's row shows as it shows
 //! any note's text (see [`said`](super::note_row::said)).
 
 use cosmic::Element;
 use cosmic::iced::widget::text::{Span, Wrapping};
 use cosmic::iced::widget::{rich_text, span};
-use cosmic::iced::{Background, Color, ContentFit, Length, border, mouse};
+use cosmic::iced::{Background, Color, Length, border, mouse};
 use cosmic::widget::{self, container, text};
 
 use crate::fl;
@@ -34,7 +35,7 @@ use crate::nostr::models::{Note, display_name};
 use crate::nostr::outbox::Whereabouts;
 use crate::views::components::link_preview::{Page, link_preview_height, page_card};
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height};
-use crate::views::components::{CARD_RADIUS, MediaPlaceholder, waiting};
+use crate::views::components::{CARD_RADIUS, MediaPlaceholder, strip_picture, waiting};
 
 /// How many times the size of a note's text an opened article's title is
 /// set in: as its largest heading is.
@@ -208,14 +209,7 @@ pub fn article_head<'a>(note: &'a Note, article: &'a Article, context: &RowConte
     // until then; nothing, if it can't be had.
     let picture: Option<Element<'a, Message>> =
         article.image.as_deref().and_then(|image| match images.get(image, ImageShape::Strip) {
-            ImageState::Ready(loaded) => Some(
-                widget::image(loaded.handle.clone())
-                    .width(Length::Fill)
-                    .height(Length::Shrink)
-                    .content_fit(ContentFit::Contain)
-                    .border_radius([CARD_RADIUS; 4])
-                    .into(),
-            ),
+            ImageState::Ready(loaded) => Some(strip_picture(loaded, CARD_RADIUS)),
             ImageState::Loading => {
                 Some(waiting(MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), 0.0).radius(CARD_RADIUS)))
             }

@@ -76,7 +76,7 @@ pub use note_row::{
     note_said, opening_thread, said_copied,
 };
 pub use notification_row::{Showing, estimated_notification_height, notification_row};
-pub use picture::Picture;
+pub use picture::{Picture, strip_picture};
 pub use qr_code::{qr_code, qr_picture};
 pub use quoted_note::{quote_link, quoted_note, quoted_note_height};
 pub use reaction_menu::{emoji_search_id, reaction_menu};

@@ -329,7 +329,8 @@
 //!
 //! a note's author, by their picture or name, and the
 //! account's own picture above the feed, open a profile: the picture across
-//! its top, who they are, what they say of themselves, and under that
+//! its top, which moves if it is one that does (a GIF, an animated WebP
+//! or PNG), who they are, what they say of themselves, and under that
 //! their notes. A note there opens its
 //! thread, and Back returns to the profile where it was left.
 //!
@@ -1333,9 +1334,10 @@
 //! there is room to keep is kept as the file it came as, and its frames
 //! are read from that a few ahead of the one that shows, while it shows:
 //! every frame of it, at its own pace, for the work of reading them. It
-//! starts over when it has been out of view for a while. The pictures
-//! across profiles and those beside links stay still; avatars move (see
-//! [Authors](#authors)).
+//! starts over when it has been out of view for a while. The picture
+//! across a profile, an app's card or an opened article moves the same
+//! way, each frame cut to the strip it is shown as; avatars move too
+//! (see [Authors](#authors)). The pictures beside links stay still.
 //! A click on a picture opens the note, as a click on its text does.
 //! A picture that can't be had shows as the link it came as. Where that
 //! is because nobody answered for it (no network, a server that failed),

@@ -11,7 +11,8 @@
 //! around it; and under that picture, at the other side, is what can be
 //! done about them: showing their key as a code to scan, zapping them
 //! if they say where, and following them. With no picture across the
-//! top, the two are on a line.
+//! top, the two are on a line. The picture across the top moves, if it
+//! is one that does, as their own does.
 //! Then their name; under it the short name they go by beside it
 //! (`@name`), or else their website; and a line of where they are to be
 //! had, each after a sign of what it is: the name at a domain that the
@@ -32,7 +33,7 @@
 use cosmic::Element;
 use cosmic::iced::widget::Stack;
 use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::{Alignment, Background, Border, Color, ContentFit, Length, Size, mouse};
+use cosmic::iced::{Alignment, Background, Border, Color, Length, Size, mouse};
 use cosmic::widget::{self, button, container, text};
 use nostr_sdk::prelude::{PublicKey, ToBech32};
 
@@ -49,7 +50,7 @@ use crate::views::components::emoji_text;
 use crate::views::components::note_row::relay_name;
 use crate::views::components::{
     MediaPlaceholder, POPUP_MAX_WIDTH, Picture, PlaceInScroller, at_icon, avatar, code_icon, link_icon, list_scroller_holding,
-    note_said, qr_picture, said_copied, waiting, zap_icon,
+    note_said, qr_picture, said_copied, strip_picture, waiting, zap_icon,
 };
 
 /// How wide the picture on a profile is: the largest an avatar is shown,
@@ -175,18 +176,12 @@ const PROFILE_DIM: f32 = 0.7;
 const PROFILE_APP_GAP: f32 = 6.0;
 
 /// The picture across the top of a profile: once it is here, a strip as
-/// wide as the profile; until then, the room it will take; nothing, if it
+/// wide as the profile, which moves if it is one that does (see
+/// [`strip_picture`]); until then, the room it will take; nothing, if it
 /// can't be had.
 fn banner<'a>(images: &'a ImageStore, url: &str) -> Option<Element<'a, Message>> {
     match images.get(url, ImageShape::Strip) {
-        ImageState::Ready(loaded) => Some(
-            cosmic::widget::image(loaded.handle.clone())
-                .width(Length::Fill)
-                .height(Length::Shrink)
-                .content_fit(ContentFit::Contain)
-                .border_radius([PROFILE_BANNER_RADIUS; 4])
-                .into(),
-        ),
+        ImageState::Ready(loaded) => Some(strip_picture(loaded, PROFILE_BANNER_RADIUS)),
         // As tall as a strip as wide as this will be, whatever its size.
         ImageState::Loading => Some(waiting(
             MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), PROFILE_BANNER_MAX_HEIGHT).radius(PROFILE_BANNER_RADIUS),

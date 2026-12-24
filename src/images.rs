@@ -70,9 +70,15 @@
 //! is cut to its middle square, made the size an avatar is kept at and
 //! made round, as one that does not move is. There is one in every row,
 //! so what its frames may take is less ([`MAX_AVATAR_FRAMES_BYTES`]),
-//! and one that has more has frames left out as an emoji has. The
-//! pictures across profiles and those beside links stay still: their
-//! first frame.
+//! and one that has more has frames left out as an emoji has.
+//!
+//! The picture across a profile moves as well, and so does the one
+//! across an app's card and across an opened article: each of its
+//! frames is cut to the strip one that does not move is, and kept as
+//! the frames of a picture in a note are, in as many bytes. There is
+//! one of them on show at a time, so one that has more is played from
+//! its file, as such a picture is. The pictures beside links stay
+//! still: their first frame.
 //!
 //! Addresses come from whoever wrote a profile or a note. They are fetched
 //! as everything is (see [`crate::http`]), and both the download and the
@@ -207,7 +213,7 @@ pub enum ImageShape {
     /// does.
     Circle,
     /// Its middle, [`STRIP_ASPECT`] times as wide as it is tall: the
-    /// picture across a profile.
+    /// picture across a profile. It moves if it is one that does.
     Strip,
     /// Its middle, in the proportions of [`THUMBNAIL_ASPECT`]: the picture
     /// beside the preview of a link.
@@ -274,9 +280,9 @@ impl ImageShape {
     /// still, whatever the picture.
     fn frames_bytes(self) -> Option<usize> {
         match self {
-            Self::Original | Self::Still | Self::Emoji => Some(MAX_ANIMATION_BYTES),
+            Self::Original | Self::Still | Self::Emoji | Self::Strip => Some(MAX_ANIMATION_BYTES),
             Self::Circle => Some(MAX_AVATAR_FRAMES_BYTES),
-            Self::Strip | Self::Thumbnail | Self::Icon => None,
+            Self::Thumbnail | Self::Icon => None,
         }
     }
 
@@ -382,8 +388,8 @@ pub struct LoadedImage {
     /// Its pixels, as many as it takes where it is shown: see [`sized`].
     /// Of a picture that moves, its first frame.
     pub handle: Handle,
-    /// Its frames, if it moves and was asked for as it came, or as an
-    /// emoji.
+    /// Its frames, if it moves and was asked for in a shape that does
+    /// (see [`ImageShape::frames_bytes`]).
     pub animation: Option<Arc<Animation>>,
     /// How large the picture itself is, in the shape it was asked for in:
     /// what it is laid out by. A picture is shown no wider than this many
@@ -472,14 +478,14 @@ pub(crate) fn thumbnail_of(width: u32, height: u32, scale: f32) -> LoadedImage {
     decode(&bytes, ImageShape::Thumbnail, u64::MAX, scale).expect("and read again")
 }
 
-/// The middle of `pixels`, `across` wide for every `down` tall: the sides
-/// cut off a picture that is wider than that, the top and bottom off one
-/// that is taller. All of its other side is kept, and of the side that
-/// is cut as many pixels as come nearest those proportions: what is
-/// left is off them by half a pixel at most, and fills room of those
-/// proportions with nothing to spare that can be seen.
-fn middle(pixels: &image::RgbaImage, (across, down): (u32, u32)) -> image::RgbaImage {
-    let (width, height) = pixels.dimensions();
+/// How large the middle of a picture `width` by `height` pixels is,
+/// `across` wide for every `down` tall: the sides cut off a picture
+/// that is wider than that, the top and bottom off one that is taller.
+/// All of its other side is kept, and of the side that is cut as many
+/// pixels as come nearest those proportions: what is left is off them
+/// by half a pixel at most, and fills room of those proportions with
+/// nothing to spare that can be seen.
+fn middle_size((width, height): (u32, u32), (across, down): (u32, u32)) -> (u32, u32) {
     // `side` times `by` over `over`, to the nearest pixel.
     let nearest = |side: u32, by: u32, over: u32| {
         let over = u64::from(over.max(1));
@@ -490,7 +496,14 @@ fn middle(pixels: &image::RgbaImage, (across, down): (u32, u32)) -> image::RgbaI
     } else {
         (width, nearest(width, down, across))
     };
-    let (wide, tall) = (wide.min(width), tall.min(height));
+    (wide.min(width), tall.min(height))
+}
+
+/// The middle of `pixels`, in the proportions `cut`, so many wide for
+/// so many tall (see [`middle_size`]).
+fn middle(pixels: &image::RgbaImage, cut: (u32, u32)) -> image::RgbaImage {
+    let (width, height) = pixels.dimensions();
+    let (wide, tall) = middle_size((width, height), cut);
     image::imageops::crop_imm(pixels, (width - wide) / 2, (height - tall) / 2, wide, tall).to_image()
 }
 
@@ -588,9 +601,9 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     if vector::is_svg(bytes) {
         return drawn(bytes, shape, max_decoded_bytes, scale);
     }
-    // One that moves, in a note, is its frames, and so are an emoji and
-    // an avatar. Whatever keeps them from being read leaves the picture
-    // to be read as one that does not.
+    // One that moves, in a note, is its frames, and so are an emoji, an
+    // avatar and the picture across a profile. Whatever keeps them from
+    // being read leaves the picture to be read as one that does not.
     if let Some(most) = shape.frames_bytes()
         && let Some(moving) = animated(bytes, shape, scale, max_decoded_bytes, most)
     {
@@ -731,23 +744,27 @@ enum Frames {
 /// the screen: there are many of them. An emoji (`shape`) is small on
 /// any, and is made for the screen, of `scale`; and so is an avatar,
 /// which is cut to its middle square first and made round last, as one
-/// that does not move is.
+/// that does not move is. The picture across a profile is cut to its
+/// strip first, and is then kept as a picture in a note is: no wider
+/// than a profile is on a screen of a pixel to the point.
 fn frame_kept(frame: image::Frame, shape: ImageShape, scale: f32) -> image::RgbaImage {
     let pixels = frame.into_buffer();
     match shape {
         ImageShape::Circle => circle(&sized(middle(&pixels, (1, 1)), shape, scale)),
         ImageShape::Emoji => sized(pixels, shape, scale),
+        ImageShape::Strip => sized(middle(&pixels, (STRIP_ASPECT, 1)), shape, 1.0),
         _ => sized(pixels, shape, 1.0),
     }
 }
 
-/// How large a picture that moves, whose frames are `width` by `height`
-/// pixels, is in the shape `shape`: as its frames are, or their middle
-/// square, of an avatar.
-fn moving_size((width, height): (u32, u32), shape: ImageShape) -> (u32, u32) {
+/// How large a picture that moves, whose frames are `size` pixels, is
+/// in the shape `shape`: as its frames are, or the middle of them that
+/// is kept, of an avatar and of the picture across a profile.
+fn moving_size(size: (u32, u32), shape: ImageShape) -> (u32, u32) {
     match shape {
-        ImageShape::Circle => (width.min(height), width.min(height)),
-        _ => (width, height),
+        ImageShape::Circle => middle_size(size, (1, 1)),
+        ImageShape::Strip => middle_size(size, (STRIP_ASPECT, 1)),
+        _ => size,
     }
 }
 
@@ -1313,7 +1330,7 @@ mod tests {
     use super::{KEPT_LARGEST_SIDE, fetch, from_kept_file, kept_as, kept_file, settled};
     use crate::http::Unfetched;
     use crate::playing::Played;
-    use crate::views::components::LIST_MAX_WIDTH;
+    use crate::views::components::{LIST_MAX_WIDTH, POPUP_MAX_WIDTH};
     use cosmic::widget::image::Handle;
 
     /// A picture of `side`×`side` pixels: `side * side * 4` bytes.
@@ -1790,9 +1807,9 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_across_a_profile_or_beside_a_link_stays_still_and_so_does_one_of_a_single_frame() {
+    fn a_picture_beside_a_link_stays_still_and_so_does_one_of_a_single_frame() {
         let moving = gif(8, &[(RED, 100), (GREEN, 100)]);
-        for shape in [ImageShape::Strip, ImageShape::Thumbnail, ImageShape::Icon] {
+        for shape in [ImageShape::Thumbnail, ImageShape::Icon] {
             let still = decode(&moving, shape, MAX_DECODED_BYTES, 1.0).unwrap();
             assert!(still.animation.is_none(), "{shape:?}");
         }
@@ -2198,6 +2215,55 @@ mod tests {
         // always was.
         let one = decode(&gif(8, &[(RED, 100)]), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap();
         assert!(one.animation.is_none());
+    }
+
+    #[test]
+    fn a_picture_across_a_profile_that_moves_keeps_its_frames_each_cut_to_the_strip() {
+        const WHITE: [u8; 3] = [255, 255, 255];
+        let colours = |animation: &super::Animation| animation.shown().map(|(frame, _)| colour(frame)).collect::<Vec<_>>();
+        // Wider than a strip: the sides of each frame go, which leaves
+        // the green in the middle of the first. Small, its frames are
+        // as large as they came, on any screen.
+        let moving = decode(&striped_gif(900, 100), ImageShape::Strip, MAX_DECODED_BYTES, 2.0).unwrap();
+        assert_eq!(((moving.width, moving.height), kept(&moving)), ((300, 100), (300, 100)));
+        let animation = moving.animation.as_ref().expect("it moves");
+        assert_eq!((animation.frames(), animation.is_played()), (2, false));
+        assert_eq!(colours(animation), [GREEN, WHITE]);
+        assert_eq!(colour(&moving.handle), GREEN, "its first frame stands for it");
+        assert_eq!(moving.bytes(), 2 * 300 * 100 * 4);
+
+        // Wider than a profile is: it is as large as what was cut out
+        // of it, and its frames are kept as wide as a profile is where
+        // a point is a pixel, whatever the screen, as those of a
+        // picture in a note are, and exactly the shape of a strip.
+        let down = POPUP_MAX_WIDTH as u32 / STRIP_ASPECT;
+        for scale in [1.0, 2.0] {
+            let wide = decode(&striped_gif(1_500, 250), ImageShape::Strip, MAX_DECODED_BYTES, scale).unwrap();
+            assert_eq!(((wide.width, wide.height), kept(&wide)), ((750, 250), (down * STRIP_ASPECT, down)), "at {scale}");
+            let animation = wide.animation.as_ref().expect("it moves");
+            for (frame, _) in animation.shown() {
+                let Handle::Rgba { width, height, .. } = frame else { panic!("a frame is kept as its pixels") };
+                assert_eq!((*width, *height), (down * STRIP_ASPECT, down), "at {scale}");
+            }
+        }
+
+        // One of more frames than are kept is played from its file, as
+        // a picture in a note is: none of them is left out. Ten frames
+        // four across and one down, in room for four.
+        let many: Vec<([u8; 3], u32)> = (0..10).map(|nth| ([nth * 20, 0, 0], 100)).collect();
+        let played = animated(&gif(4, &many), ImageShape::Strip, 1.0, MAX_DECODED_BYTES, 4 * 4 * 4).expect("it moves");
+        let animation = played.animation.as_ref().unwrap();
+        assert_eq!((animation.frames(), animation.is_played()), (0, true));
+        assert_eq!(((played.width, played.height), kept(&played)), ((4, 1), (4, 1)));
+        assert_eq!(ImageShape::Strip.frames_bytes(), Some(super::MAX_ANIMATION_BYTES));
+        // It is not kept on disk, as one that does not move is not.
+        let asked = ImageRequest { url: "https://example.com/wide.gif".to_string(), shape: ImageShape::Strip };
+        assert_eq!(kept_as(&asked, 1.0), None);
+        // One of a single frame does not move, and is the strip it
+        // always was.
+        let one = decode(&gif(9, &[(RED, 100)]), ImageShape::Strip, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert!(one.animation.is_none());
+        assert_eq!((one.width, one.height), (9, 3));
     }
 
     #[test]

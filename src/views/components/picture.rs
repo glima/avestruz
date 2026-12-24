@@ -48,6 +48,10 @@
 //! is all the toolkit does itself. So the widget asks whichever renderer
 //! draws it how it has to be told ([`RoundsCorners`]).
 //!
+//! A picture is also what stands across the top of a profile and of an
+//! opened article ([`strip_picture`]): as wide as the room it is given
+//! and no wider than it came, in the middle of it.
+//!
 //! A click on a picture is a click on its row, and the picture takes none
 //! of them but one: with the right button, if it was told what that does.
 //! The toolkit's own way of hearing a click, an area around a widget,
@@ -378,15 +382,86 @@ where
     }
 }
 
+/// `loaded`, a picture that was asked for as a strip
+/// ([`ImageShape::Strip`](crate::images::ImageShape::Strip)), across the
+/// room it is given: as wide as that and no wider than it came, in the
+/// middle of it, as tall as its proportions make it, and its corners
+/// rounded by `radius`. One that moves shows the frame whose turn it is.
+pub fn strip_picture<'a, Message: Clone + 'a>(loaded: &LoadedImage, radius: f32) -> cosmic::Element<'a, Message> {
+    cosmic::widget::container(Picture::new(loaded).radius(radius)).center_x(Length::Fill).into()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Picture, filled, filter, shown};
+    use super::{Picture, filled, filter, shown, strip_picture};
     use crate::images::LoadedImage;
     use cosmic::iced::core::image::FilterMethod;
     use cosmic::iced::core::widget::Tree;
-    use cosmic::iced::core::{Event, Layout, Point, Rectangle, Shell, Widget, clipboard, layout, mouse};
+    use cosmic::iced::core::{Event, Layout, Point, Rectangle, Shell, Widget, clipboard, layout, mouse, window};
     use cosmic::iced::{Length, Size};
     use cosmic::widget::image::Handle;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_strip_is_as_wide_as_its_room_and_no_wider_than_it_came_and_one_that_moves_asks_for_its_next_frame() {
+        let frame = || Handle::from_rgba(6, 2, vec![255; 6 * 2 * 4]);
+        let renderer = crate::views::components::testing::renderer();
+        let room = Rectangle::new(Point::ORIGIN, Size::new(400.0, 400.0));
+        // How much room `loaded` takes as a strip, where in it the
+        // picture is, and when it asks to be drawn again once it is
+        // told a frame is to be, if it is where `viewport` shows.
+        let told = |loaded: &LoadedImage, viewport: Rectangle| {
+            let mut shown: cosmic::Element<'_, ()> = strip_picture(loaded, 6.0);
+            assert_eq!(shown.as_widget().size().width, Length::Fill);
+            let mut tree = Tree::new(&shown);
+            let node = shown.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, room.size()));
+            let now = Instant::now();
+            let mut said = Vec::new();
+            let mut shell = Shell::new(&mut said);
+            shown.as_widget_mut().update(
+                &mut tree,
+                &Event::Window(window::Event::RedrawRequested(now)),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            let again = match shell.redraw_request() {
+                window::RedrawRequest::At(then) => Some(then.saturating_duration_since(now)),
+                window::RedrawRequest::NextFrame => Some(Duration::ZERO),
+                window::RedrawRequest::Wait => None,
+            };
+            assert!(said.is_empty(), "no message is sent for it");
+            let picture = node.children().first().map(layout::Node::bounds).expect("the picture is in it");
+            (node.size(), picture, again)
+        };
+        let third = 400.0 / 3.0;
+
+        // Wider than its room, and one that moves: all the way across,
+        // a third as tall, and it asks for its next frame when that is
+        // due, which is within the longest of them.
+        let moving = LoadedImage::moving(vec![(frame(), 100), (frame(), 250)], 1_500, 500).unwrap();
+        let (size, picture, again) = told(&moving, room);
+        assert!(size.width == 400.0 && (size.height - third).abs() < 0.01, "{size:?}");
+        assert!(picture.x == 0.0 && picture.width == 400.0 && (picture.height - third).abs() < 0.01, "{picture:?}");
+        assert!(again.is_some_and(|again| again > Duration::ZERO && again <= Duration::from_millis(250)), "{again:?}");
+        // Not while it is out of view.
+        let elsewhere = Rectangle::new(Point::new(0.0, 1_000.0), room.size());
+        assert_eq!(told(&moving, elsewhere).2, None);
+
+        // One that does not move is as large, and asks for nothing.
+        let still = LoadedImage::still(frame(), 1_500, 500);
+        let (size, picture, again) = told(&still, room);
+        assert!(size.width == 400.0 && (size.height - third).abs() < 0.01 && picture.width == 400.0, "{size:?}, {picture:?}");
+        assert_eq!(again, None);
+        // Narrower than its room: as large as it came, in the middle
+        // of a room that is as wide as ever.
+        let (size, picture, _) = told(&LoadedImage::still(frame(), 300, 100), room);
+        assert_eq!(size, Size::new(400.0, 100.0));
+        assert_eq!(picture, Rectangle::new(Point::new(50.0, 0.0), Size::new(300.0, 100.0)));
+    }
 
     #[test]
     fn a_picture_takes_a_click_with_the_right_button_and_no_other() {
