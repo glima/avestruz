@@ -199,7 +199,10 @@ mod tests {
             assert_eq!(target_of(&identifier(target)), Some(target));
         }
         assert_ne!(identifier(Target::Reply(id(1))), identifier(Target::Quote(id(1))));
-        for not_ours in ["", "note", "avestruz:reply:", "avestruz:reply:xyz", "some-other-client-draft"] {
+        // What names no note names none: an id cut short is no id. (The
+        // `nostr` crate took one for an id with nothing after it, at
+        // 0.45.11: it is held at the release before.)
+        for not_ours in ["", "note", "avestruz:reply:", "avestruz:reply:xyz", "avestruz:quote:abcd", "some-other-client-draft"] {
             assert_eq!(target_of(not_ours), None, "{not_ours}");
         }
     }

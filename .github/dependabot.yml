@@ -31,6 +31,11 @@ updates:
       # The SVG renderer libcosmic builds with: the same, for the same
       # reason. A newer one is a second copy, and reads drawings another way.
       - dependency-name: "resvg"
+      # 0.45.11 takes an id or a key cut short, in hex, for one with
+      # nothing after it: `EventId::from_hex("")` is an id. Held at the
+      # release before until one after it reads them whole again.
+      - dependency-name: "nostr"
+        versions: ["0.45.11"]
 
   # The cargo-fuzz harness is a *separate* workspace, so its lockfile isn't
   # touched by the main `cargo update` and drifts: stale entries then trip
