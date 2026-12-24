@@ -54,7 +54,7 @@ pub mod table_grid;
 pub mod video_box;
 pub mod virtual_list;
 
-pub use avatar::avatar;
+pub use avatar::{avatar, round_picture};
 pub use badge::{count_badge, dot_badge};
 pub use card::{CARD_BORDER, CARD_RADIUS, card_style};
 pub use chip::{chip, choices};

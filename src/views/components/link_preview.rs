@@ -50,7 +50,7 @@ use crate::stacker_news::{Item, Reply};
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height, note_image, said_elsewhere};
 use crate::views::components::video_box::video_box;
 use crate::views::components::{
-    CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture, card_style, fold_icon, spinner, waiting, zap_icon,
+    CARD_BORDER, CARD_RADIUS, MediaPlaceholder, Picture, card_style, fold_icon, round_picture, spinner, waiting, zap_icon,
 };
 use crate::x_post::Post;
 
@@ -310,9 +310,7 @@ fn post_said<'a>(post: &'a Post, context: &RowContext<'a>) -> widget::Column<'a,
     // Their picture, round; and the room for it, until it is here or if
     // it can't be had.
     let face: Element<'a, Message> = match post.face.as_deref().map(|face| images.get(face, ImageShape::Circle)) {
-        Some(ImageState::Ready(loaded)) => {
-            widget::image(loaded.handle.clone()).width(Length::Fixed(POST_FACE_SIZE)).height(Length::Fixed(POST_FACE_SIZE)).into()
-        }
+        Some(ImageState::Ready(loaded)) => round_picture(loaded, POST_FACE_SIZE),
         _ => container(MediaPlaceholder::new(None, POST_FACE_SIZE).radius(POST_FACE_SIZE / 2.0))
             .width(Length::Fixed(POST_FACE_SIZE))
             .into(),
@@ -457,9 +455,7 @@ fn item_by<'a>(
     // Their picture; and the room for it, until it is here or if it
     // can't be had.
     let face: Element<'a, Message> = match face.map(|face| images.get(face, ImageShape::Circle)) {
-        Some(ImageState::Ready(loaded)) => {
-            widget::image(loaded.handle.clone()).width(Length::Fixed(POST_FACE_SIZE)).height(Length::Fixed(POST_FACE_SIZE)).into()
-        }
+        Some(ImageState::Ready(loaded)) => round_picture(loaded, POST_FACE_SIZE),
         _ => container(MediaPlaceholder::new(None, POST_FACE_SIZE).radius(POST_FACE_SIZE / 2.0))
             .width(Length::Fixed(POST_FACE_SIZE))
             .into(),

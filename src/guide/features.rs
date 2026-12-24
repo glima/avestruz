@@ -1238,7 +1238,15 @@
 //! names and pictures from profiles, looked up in the event
 //! store first and on the relays second. Until a picture loads, and for
 //! people who have none, a disc in a colour of their own with their initial.
-//! A picture that was fetched is kept on disk, as it is shown, and is
+//! A picture that moves (a GIF, an animated WebP or PNG) moves wherever
+//! it shows, over and over, for as long as it is in view: in a row, on
+//! a profile, in the pill of somebody mentioned. Its frames are kept
+//! round and at the size an avatar is, in no more than 8 MiB; one that
+//! has more has every other frame left out, and again until they fit,
+//! each one kept shown for as long as those left out after it were, so
+//! it moves at its own pace in fewer steps.
+//! A picture that was fetched is kept on disk, as it is shown, with its
+//! frames if it moves, and is
 //! there at the next start with nobody asked; after a week it is asked
 //! for again, in case another is at the same address by then.
 //!
@@ -1302,8 +1310,9 @@
 //! there is room to keep is kept as the file it came as, and its frames
 //! are read from that a few ahead of the one that shows, while it shows:
 //! every frame of it, at its own pace, for the work of reading them. It
-//! starts over when it has been out of view for a while. Avatars and
-//! the pictures beside links stay still.
+//! starts over when it has been out of view for a while. The pictures
+//! across profiles and those beside links stay still; avatars move (see
+//! [Authors](#authors)).
 //! A click on a picture opens the note, as a click on its text does.
 //! A picture that can't be had shows as the link it came as. Where that
 //! is because nobody answered for it (no network, a server that failed),

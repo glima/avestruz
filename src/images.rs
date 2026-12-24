@@ -37,7 +37,8 @@
 //! dropped picture is fetched again if it comes back into view.
 //!
 //! Avatars are kept on disk as well, as they are shown: round, and at the
-//! size they are kept at (see [`crate::disk_cache`]). There are many,
+//! size they are kept at, with their frames if they move (see
+//! [`crate::disk_cache`]). There are many,
 //! they are small, and the same ones are on show at every start. One
 //! that is there and fresh is shown with nobody asked. One that is stale
 //! is asked for again, and written anew; if nobody answers, the stale
@@ -63,8 +64,14 @@
 //! [`crate::playing`]): all of them, each for as long as it says. An
 //! emoji that has more, which is small and may stand in every line, has
 //! every other frame left out instead, and again until they fit, each
-//! one kept shown for as long as those left out after it were. Avatars,
-//! the pictures across profiles and those beside links stay still: their
+//! one kept shown for as long as those left out after it were.
+//!
+//! An avatar that moves does too, wherever it shows: each of its frames
+//! is cut to its middle square, made the size an avatar is kept at and
+//! made round, as one that does not move is. There is one in every row,
+//! so what its frames may take is less ([`MAX_AVATAR_FRAMES_BYTES`]),
+//! and one that has more has frames left out as an emoji has. The
+//! pictures across profiles and those beside links stay still: their
 //! first frame.
 //!
 //! Addresses come from whoever wrote a profile or a note. They are fetched
@@ -98,6 +105,7 @@
 //! | Decoding one picture | 256 MiB | [`MAX_DECODED_BYTES`] |
 //! | Pictures over 64 MiB decoded, at once | 1 | [`LARGE_DECODED_BYTES`] |
 //! | The frames kept of one that moves | 32 MiB | [`MAX_ANIMATION_BYTES`] |
+//! | The frames kept of an avatar that moves | 8 MiB | [`MAX_AVATAR_FRAMES_BYTES`] |
 //! | The frames read of one | 2000 | [`MAX_FRAMES_READ`] |
 //! | All pictures, as kept | 256 MiB | [`DEFAULT_BUDGET_BYTES`] |
 //! | Fetches at once | 8 | [`MAX_IN_FLIGHT`] |
@@ -161,6 +169,14 @@ const SHRUNK_TIMES: u32 = 2;
 /// more than it is.
 const MAX_ANIMATION_BYTES: usize = 32 * 1024 * 1024;
 
+/// How many bytes the frames kept of one avatar that moves may take:
+/// a hundred and twenty-eight of them on a screen of two pixels to the
+/// point, which is more than most such pictures have, and four times
+/// that on one of a pixel. An avatar stands in every row, and those of
+/// every row that was on show are kept, in memory and on disk: one that
+/// has more has frames left out.
+const MAX_AVATAR_FRAMES_BYTES: usize = 8 * 1024 * 1024;
+
 /// How many frames of a picture that moves are read at the most: what
 /// comes after is left out, and it starts over from there.
 const MAX_FRAMES_READ: usize = 2_000;
@@ -187,7 +203,8 @@ pub const DEFAULT_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 pub enum ImageShape {
     /// As it came.
     Original,
-    /// Its middle square, round: an avatar.
+    /// Its middle square, round: an avatar. It moves if it is one that
+    /// does.
     Circle,
     /// Its middle, [`STRIP_ASPECT`] times as wide as it is tall: the
     /// picture across a profile.
@@ -250,6 +267,24 @@ impl ImageShape {
             Self::Emoji => LARGEST_EMOJI,
             Self::Icon => LARGEST_ICON,
         }
+    }
+
+    /// How many bytes the frames kept of a picture of this shape may
+    /// take, if it is one that moves. `None` of a shape that stays
+    /// still, whatever the picture.
+    fn frames_bytes(self) -> Option<usize> {
+        match self {
+            Self::Original | Self::Still | Self::Emoji => Some(MAX_ANIMATION_BYTES),
+            Self::Circle => Some(MAX_AVATAR_FRAMES_BYTES),
+            Self::Strip | Self::Thumbnail | Self::Icon => None,
+        }
+    }
+
+    /// Whether a picture of this shape that moves in more frames than
+    /// are kept has some left out, and is not played from its file: one
+    /// that is small, and of which many show at once.
+    fn thinned(self) -> bool {
+        matches!(self, Self::Emoji | Self::Circle)
     }
 }
 
@@ -553,11 +588,11 @@ fn decode(bytes: &[u8], shape: ImageShape, max_decoded_bytes: u64, scale: f32) -
     if vector::is_svg(bytes) {
         return drawn(bytes, shape, max_decoded_bytes, scale);
     }
-    // One that moves, in a note, is its frames, and so is an emoji.
-    // Whatever keeps them from being read leaves the picture to be read
-    // as one that does not.
-    if matches!(shape, ImageShape::Original | ImageShape::Still | ImageShape::Emoji)
-        && let Some(moving) = animated(bytes, shape, scale, max_decoded_bytes, MAX_ANIMATION_BYTES)
+    // One that moves, in a note, is its frames, and so are an emoji and
+    // an avatar. Whatever keeps them from being read leaves the picture
+    // to be read as one that does not.
+    if let Some(most) = shape.frames_bytes()
+        && let Some(moving) = animated(bytes, shape, scale, max_decoded_bytes, most)
     {
         return Ok(moving);
     }
@@ -694,9 +729,26 @@ enum Frames {
 /// The frame `frame` as it is kept: at the size a picture in a note is on
 /// a screen of a pixel to the point, no larger than it came, whatever
 /// the screen: there are many of them. An emoji (`shape`) is small on
-/// any, and is made for the screen, of `scale`.
+/// any, and is made for the screen, of `scale`; and so is an avatar,
+/// which is cut to its middle square first and made round last, as one
+/// that does not move is.
 fn frame_kept(frame: image::Frame, shape: ImageShape, scale: f32) -> image::RgbaImage {
-    sized(frame.into_buffer(), shape, if shape == ImageShape::Emoji { scale } else { 1.0 })
+    let pixels = frame.into_buffer();
+    match shape {
+        ImageShape::Circle => circle(&sized(middle(&pixels, (1, 1)), shape, scale)),
+        ImageShape::Emoji => sized(pixels, shape, scale),
+        _ => sized(pixels, shape, 1.0),
+    }
+}
+
+/// How large a picture that moves, whose frames are `width` by `height`
+/// pixels, is in the shape `shape`: as its frames are, or their middle
+/// square, of an avatar.
+fn moving_size((width, height): (u32, u32), shape: ImageShape) -> (u32, u32) {
+    match shape {
+        ImageShape::Circle => (width.min(height), width.min(height)),
+        _ => (width, height),
+    }
 }
 
 /// The frames `read` gives, each for as long as it says and
@@ -723,7 +775,7 @@ fn frames_kept(read: image::Frames<'_>, shape: ImageShape, scale: f32, max_bytes
             }
             continue;
         }
-        size.get_or_insert(frame.buffer().dimensions());
+        size.get_or_insert(moving_size(frame.buffer().dimensions(), shape));
         let pixels = frame_kept(frame, shape, scale);
         bytes += pixels.as_raw().len();
         kept.push((pixels, shows));
@@ -798,15 +850,15 @@ fn frames_of<T>(bytes: &[u8], max_decoded_bytes: u64, with: impl FnOnce(image::F
 /// The picture `bytes` are, if it is one that moves (see [`frames_of`]):
 /// its frames, if they take no more than `max_bytes` as they are kept.
 /// One that has more is kept as `bytes`, and its frames are read from
-/// those while it plays (see [`crate::playing`]); but an emoji, which is
-/// small and in every line, has some of its frames left out instead.
+/// those while it plays (see [`crate::playing`]); but an emoji or an
+/// avatar, which is small and in every line or row, has some of its
+/// frames left out instead (see [`ImageShape::thinned`]).
 /// `None` for one that does not move, or could not be read as one that
 /// does: it is then read as a picture that does not move, which says
 /// what is wrong with it.
 fn animated(bytes: &[u8], shape: ImageShape, scale: f32, max_decoded_bytes: u64, max_bytes: usize) -> Option<LoadedImage> {
-    let thinned = shape == ImageShape::Emoji;
     let (first, (width, height)) =
-        match frames_of(bytes, max_decoded_bytes, |frames| frames_kept(frames, shape, scale, max_bytes, thinned))?? {
+        match frames_of(bytes, max_decoded_bytes, |frames| frames_kept(frames, shape, scale, max_bytes, shape.thinned()))?? {
             Frames::Kept(loaded) => return Some(loaded),
             Frames::More { first, size } => (first, size),
         };
@@ -856,10 +908,16 @@ const KEPT_LARGEST_SIDE: u32 = 1024;
 /// that it is one, since the same address as an avatar is another
 /// picture; and of a still, that it is one, since the address is a
 /// video's. Only avatars, emoji and stills are.
+///
+/// An avatar says that it is one as well: the files written before
+/// avatars moved went by the size and the address alone, and each is
+/// the first frame of its picture. Those are other files, so that an
+/// avatar that moves is asked for again, and not shown still for as
+/// long as such a file is fresh.
 fn kept_as(request: &ImageRequest, scale: f32) -> Option<String> {
     let side = (request.shape.widest() * scale).round().max(1.0) as u32;
     match request.shape {
-        ImageShape::Circle => Some(format!("{side} {}", request.url)),
+        ImageShape::Circle => Some(format!("avatar {side} {}", request.url)),
         ImageShape::Emoji => Some(format!("emoji {side} {}", request.url)),
         ImageShape::Still => Some(format!("still {side} {}", request.url)),
         ImageShape::Original | ImageShape::Strip | ImageShape::Thumbnail | ImageShape::Icon => None,
@@ -1732,9 +1790,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_picture_in_a_note_moves_and_only_one_of_more_than_a_frame() {
+    fn a_picture_across_a_profile_or_beside_a_link_stays_still_and_so_does_one_of_a_single_frame() {
         let moving = gif(8, &[(RED, 100), (GREEN, 100)]);
-        for shape in [ImageShape::Circle, ImageShape::Strip, ImageShape::Thumbnail] {
+        for shape in [ImageShape::Strip, ImageShape::Thumbnail, ImageShape::Icon] {
             let still = decode(&moving, shape, MAX_DECODED_BYTES, 1.0).unwrap();
             assert!(still.animation.is_none(), "{shape:?}");
         }
@@ -1954,8 +2012,8 @@ mod tests {
     #[test]
     fn only_avatars_and_emoji_are_kept_on_disk_and_one_made_for_another_screen_is_another_file() {
         let asked = |shape: ImageShape| ImageRequest { url: "https://example.com/a.jpg".to_string(), shape };
-        assert_eq!(kept_as(&asked(ImageShape::Circle), 1.0).as_deref(), Some("64 https://example.com/a.jpg"));
-        assert_eq!(kept_as(&asked(ImageShape::Circle), 2.0).as_deref(), Some("128 https://example.com/a.jpg"));
+        assert_eq!(kept_as(&asked(ImageShape::Circle), 1.0).as_deref(), Some("avatar 64 https://example.com/a.jpg"));
+        assert_eq!(kept_as(&asked(ImageShape::Circle), 2.0).as_deref(), Some("avatar 128 https://example.com/a.jpg"));
         // An emoji at the address of an avatar is another picture.
         assert_eq!(kept_as(&asked(ImageShape::Emoji), 1.0).as_deref(), Some("emoji 32 https://example.com/a.jpg"));
         assert_eq!(kept_as(&asked(ImageShape::Emoji), 2.0).as_deref(), Some("emoji 64 https://example.com/a.jpg"));
@@ -2078,8 +2136,106 @@ mod tests {
         assert_eq!(kept(&moving), (side, side));
         let Some((Handle::Rgba { width, height, .. }, _)) = animation.at(150) else { panic!("a frame of pixels") };
         assert_eq!((*width, *height), (side, side));
-        // As any other shape it does not.
-        assert!(decode(&gif(200, &frames), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap().animation.is_none());
+    }
+
+    /// A GIF `width` by `height`, of two frames of 100 ms: the first
+    /// red on its left third, green in the middle and blue on the
+    /// right, and the second all white.
+    fn striped_gif(width: u32, height: u32) -> Vec<u8> {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        use image::{Delay, Frame};
+
+        let striped = image::RgbaImage::from_fn(width, height, |x, _| match x * 3 / width {
+            0 => image::Rgba([255, 0, 0, 255]),
+            1 => image::Rgba([0, 255, 0, 255]),
+            _ => image::Rgba([0, 0, 255, 255]),
+        });
+        let white = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            encoder.set_repeat(Repeat::Infinite).unwrap();
+            for pixels in [striped, white] {
+                encoder.encode_frame(Frame::from_parts(pixels, 0, 0, Delay::from_numer_denom_ms(100, 1))).unwrap();
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn an_avatar_that_moves_keeps_its_frames_each_the_middle_square_made_round() {
+        let side = super::LARGEST_AVATAR as u32;
+        let frame_pixels = |frame: &Handle| match frame {
+            Handle::Rgba { width, height, pixels, .. } => image::RgbaImage::from_raw(*width, *height, pixels.to_vec()).unwrap(),
+            _ => panic!("a frame is kept as its pixels"),
+        };
+        // Wide, and larger than an avatar is kept: each frame is cut to
+        // its middle, made as small as an avatar is on the screen it is
+        // for, and made round.
+        for scale in [1.0, 2.0] {
+            let across = (side as f32 * scale) as u32;
+            let moving = decode(&striped_gif(600, 200), ImageShape::Circle, MAX_DECODED_BYTES, scale).unwrap();
+            assert_eq!(((moving.width, moving.height), kept(&moving)), ((200, 200), (across, across)));
+            let animation = moving.animation.as_ref().expect("it moves");
+            assert_eq!((animation.frames(), animation.is_played()), (2, false));
+            let frames: Vec<image::RgbaImage> = animation.shown().map(|(frame, _)| frame_pixels(frame)).collect();
+            for (frame, middle) in frames.iter().zip([[0, 255, 0, 255], [255, 255, 255, 255]]) {
+                assert_eq!(frame.dimensions(), (across, across));
+                assert_eq!(frame.get_pixel(across / 2, across / 2).0, middle, "the middle of the picture, opaque");
+                assert_eq!(frame.get_pixel(2, across / 2).0, middle, "the circle reaches the edge of the square");
+                for corner in [(0, 0), (across - 1, 0), (0, across - 1), (across - 1, across - 1)] {
+                    assert_eq!(frame.get_pixel(corner.0, corner.1).0[3], 0, "corner {corner:?} is outside the circle");
+                }
+            }
+            assert_eq!(frame_pixels(&moving.handle), frames[0], "its first frame stands for it");
+        }
+        // Small, its frames are as large as they came.
+        let small = decode(&striped_gif(40, 90), ImageShape::Circle, MAX_DECODED_BYTES, 2.0).unwrap();
+        assert_eq!(((small.width, small.height), kept(&small)), ((40, 40), (40, 40)));
+        assert_eq!(small.animation.as_ref().map(|animation| animation.frames()), Some(2));
+        // One of a single frame does not move, and is the avatar it
+        // always was.
+        let one = decode(&gif(8, &[(RED, 100)]), ImageShape::Circle, MAX_DECODED_BYTES, 1.0).unwrap();
+        assert!(one.animation.is_none());
+    }
+
+    #[test]
+    fn an_avatar_of_more_frames_than_are_kept_has_some_left_out_and_is_not_played_from_its_file() {
+        // Ten frames of 100 ms, in room for four: as an emoji.
+        let colours: Vec<([u8; 3], u32)> = (0..10).map(|nth| ([nth * 20, 0, 0], 100)).collect();
+        let frame = 4 * 4 * 4;
+        let thinned = animated(&gif(4, &colours), ImageShape::Circle, 1.0, MAX_DECODED_BYTES, 4 * frame).expect("it still moves");
+        let animation = thinned.animation.as_ref().unwrap();
+        assert_eq!((animation.frames(), animation.is_played()), (3, false));
+        assert!(thinned.bytes() <= 4 * frame);
+        let ends: Vec<u64> = [0, 400, 800].map(|at| animation.at(at).unwrap().1).to_vec();
+        assert_eq!(ends, [400, 400, 200], "as long as it was, once through");
+        // What an avatar's frames may take is less than a picture's in
+        // a note, and holds a good many of the largest all the same.
+        let largest = (super::LARGEST_AVATAR * super::SCALE_UNKNOWN) as usize;
+        let held = super::MAX_AVATAR_FRAMES_BYTES / (largest * largest * 4);
+        assert!(super::MAX_AVATAR_FRAMES_BYTES < super::MAX_ANIMATION_BYTES && held >= 100, "{held}");
+        assert_eq!(ImageShape::Circle.frames_bytes(), Some(super::MAX_AVATAR_FRAMES_BYTES));
+    }
+
+    #[test]
+    fn an_avatar_that_moves_is_read_back_from_its_file_with_its_frames() {
+        let pixels = |handle: &Handle| match handle {
+            Handle::Rgba { pixels, .. } => pixels.to_vec(),
+            _ => panic!("pixels are what is kept"),
+        };
+        let moving = decode(&striped_gif(300, 200), ImageShape::Circle, MAX_DECODED_BYTES, 2.0).unwrap();
+        let read = from_kept_file(&kept_file(&moving).unwrap()).unwrap();
+        assert_eq!(((read.width, read.height), kept(&read)), ((200, 200), (128, 128)));
+        let shown =
+            |animation: &super::Animation| animation.shown().map(|(frame, shows)| (pixels(frame), shows)).collect::<Vec<_>>();
+        let (was, is) = (moving.animation.as_ref().unwrap(), read.animation.as_ref().unwrap());
+        assert_eq!(is.frames(), 2);
+        assert_eq!(shown(is), shown(was));
+        assert_eq!(pixels(&read.handle), pixels(&moving.handle));
+        // As many frames as an avatar may keep are no more than a file
+        // may: one that moves is always kept on disk.
+        assert!(super::MAX_AVATAR_FRAMES_BYTES <= super::KEPT_MOVING_MAX_BYTES);
     }
 
     #[test]
