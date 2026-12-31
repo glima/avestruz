@@ -68,6 +68,9 @@
 //! | 24242 | An authorization to send a file to media servers (BUD-11) | No | Signed, and sent to no relay: it goes to the media servers, with the file | [`crate::nostr::blossom`] |
 //! | 30311 | A live stream (NIP-53): what it is called, whether it is on, and where it is to be had | Yes: as a card under a note that names it, which plays it | No | [`crate::nostr::stream`] |
 //! | 30402 | A classified listing (NIP-99): something offered | Yes: as an article is, with what it asks and where it is | No | [`crate::nostr::article`] |
+//! | 33953 | An ebook (NIP-PS, a draft): a book as a PDF or an EPUB | Yes: as an article is, with who wrote it and what its file is, which is opened in the browser | No | [`crate::nostr::publication`] |
+//! | 34609 | A magazine (NIP-PS, a draft): what its issues are issues of | Yes: as an article is, with its website | No | [`crate::nostr::publication`] |
+//! | 39731 | An issue of a magazine (NIP-PS, a draft) | Yes: as an article is, with which issue it is, the magazine it is of and what its file is, which is opened in the browser | No | [`crate::nostr::publication`] |
 //! | 30382 | A trust provider's card about one person (NIP-85) | Its rank, from the provider the account named | No | [`crate::nostr::trust`] |
 //! | 31234 | A draft wrap | Yes | Yes, to the relay it runs itself alone | [`crate::nostr::kept_drafts`] |
 //!
@@ -105,6 +108,7 @@
 //! | 70 | Protected events | A note whose author asked that it go nowhere they didn't send it is reposted without being carried whole | [`crate::nostr::engagement`] |
 //! | 99 | Classified listings | Read: listed, named in notes as cards, and opened in full with what answers them, as articles are; with the price, the place, whether it is sold, and all its pictures. Drafts (kind 30403) are not read. Not written | [`crate::nostr::article`] |
 //! | 5A | Static websites | Read: sites and snapshots are cards, which open the site in the browser on a host that serves it under the name the NIP gives it. No file of a site is fetched here. Not written | [`crate::nostr::site`], [`crate::handlers::site`] |
+//! | PS (a draft: [pull request 2581](https://github.com/nostr-protocol/nips/pull/2581)) | Magazines and ebooks | Read: magazines, their issues and ebooks are listed, named in notes as cards, and opened with what answers them, as articles are; with which issue one is and of which magazine, who wrote an ebook, and what the file is and how large. The file is opened in the browser, and not read here. Not written | [`crate::nostr::publication`] |
 //! | 71 | Video events | Read: listed in the feed and on profiles, named in notes, and opened with what answers them, which is comments. Of the copies of a video the one played is a file, no larger than a row needs; tracks of sound and text, chapters and warnings are not read. Not written | [`crate::nostr::video_event`] |
 //! | 84 | Highlights | Shown in the feed, on profiles and wherever a note is. Not written | [`crate::nostr::content`] |
 //! | 85 | Trusted assertions | The account's provider of ranks is read from its list, and asked for its cards about those who answer in a thread or write to the account: a note from somebody it does not rank starts folded | [`crate::nostr::trust`], [`crate::nostr::thread`], [`crate::nostr::notifications`] |

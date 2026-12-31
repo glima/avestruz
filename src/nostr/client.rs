@@ -80,7 +80,7 @@ use nostr_sdk::prelude::{
 use crate::drafts::Draft;
 use crate::nostr::account::{SignError, Signer};
 use crate::nostr::app::{self, App, AppLink, RECOMMENDATION_KIND};
-use crate::nostr::article::{ARTICLE_KIND, ArticleLink, CLASSIFIED_KIND};
+use crate::nostr::article::{self, ARTICLE_KIND, ArticleLink, CLASSIFIED_KIND};
 use crate::nostr::blossom;
 use crate::nostr::bookmarks::{self, Bookmarks, PrivateTags};
 use crate::nostr::compose::Target;
@@ -94,6 +94,7 @@ use crate::nostr::models::{HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo,
 use crate::nostr::notifications::{self, NOTIFICATIONS_PAGE, Notification};
 use crate::nostr::outbox::{self, Listed, ListedRelay, Whereabouts};
 use crate::nostr::private_relay::PrivateRelay;
+use crate::nostr::publication::PUBLICATION_KINDS;
 use crate::nostr::relay_lists::{self, Kept, ListedRelays, RelayLists, Section};
 use crate::nostr::search::{self, Found, SearchFor};
 use crate::nostr::sightings::Sightings;
@@ -448,15 +449,19 @@ const AUTHORS_PER_FILTER: usize = 250;
 /// (NIP-22), which are replies to what is not a text note; highlights
 /// (NIP-84), each a passage somebody marked in something they read;
 /// articles (NIP-23) and classified listings (NIP-99), each of which a
-/// row shows the card of; websites kept on Nostr (NIP-5A) and snapshots
-/// of them, likewise; and video events (NIP-71), each a video posted as
-/// a thing of its own.
-const NOTE_KINDS: [Kind; 12] = [
+/// row shows the card of, and magazines, their issues and ebooks, which
+/// are shown as articles are; websites kept on Nostr (NIP-5A) and
+/// snapshots of them, likewise; and video events (NIP-71), each a video
+/// posted as a thing of its own.
+const NOTE_KINDS: [Kind; 15] = [
     Kind::TextNote,
     Kind::Comment,
     Kind::Highlight,
     ARTICLE_KIND,
     CLASSIFIED_KIND,
+    PUBLICATION_KINDS[0],
+    PUBLICATION_KINDS[1],
+    PUBLICATION_KINDS[2],
     ROOT_SITE_KIND,
     NAMED_SITE_KIND,
     SNAPSHOT_KIND,
@@ -481,12 +486,15 @@ const REPLY_KINDS: [Kind; 2] = [Kind::TextNote, Kind::Comment];
 /// The kinds of event a list of what people posted is asked for: what a
 /// row shows as a note, and the reposts of such (NIP-18), each of which
 /// lists the note it passes on.
-const LISTED_KINDS: [Kind; 14] = [
+const LISTED_KINDS: [Kind; 17] = [
     Kind::TextNote,
     Kind::Comment,
     Kind::Highlight,
     ARTICLE_KIND,
     CLASSIFIED_KIND,
+    PUBLICATION_KINDS[0],
+    PUBLICATION_KINDS[1],
+    PUBLICATION_KINDS[2],
     ROOT_SITE_KIND,
     NAMED_SITE_KIND,
     SNAPSHOT_KIND,
@@ -2215,8 +2223,9 @@ impl NostrService {
         // What answers an article names it by its address, which stays
         // when the article is changed: the id it had when it was
         // answered may be of a version that is gone. And so with a
-        // classified listing, and a video that is known by an address.
-        let by_address = |kind: Kind| kind == ARTICLE_KIND || kind == CLASSIFIED_KIND || VIDEO_KINDS.contains(&kind);
+        // classified listing and with what is published as a file, and
+        // with a video that is known by an address.
+        let by_address = |kind: Kind| article::is_article(kind) || VIDEO_KINDS.contains(&kind);
         let address = found.get(&focused).filter(|note| by_address(note.kind)).and_then(Event::coordinate);
         if let Some(address) = &address {
             filters.push(Filter::new().kinds(REPLY_KINDS).coordinate(address).limit(THREAD_LIMIT));
@@ -5105,6 +5114,97 @@ mod tests {
     }
 
     #[test]
+    fn an_issue_of_a_magazine_is_listed_named_and_opened_as_an_article_is() {
+        use crate::nostr::article::ArticleLink;
+        use crate::nostr::publication::{ISSUE_KIND, MAGAZINE_KIND, Published};
+        with_relays("publications", 2, 20, async |service, relays, urls| {
+            let (me, publisher, reader) = (Keys::generate(), Keys::generate(), Keys::generate());
+            let magazine = EventBuilder::new(MAGAZINE_KIND, "A weekly, about what the week was.")
+                .tags([
+                    Tag::identifier("the-weekly"),
+                    Tag::custom("title", ["The Weekly"]),
+                    Tag::custom("url", ["https://weekly.example.com"]),
+                ])
+                .custom_created_at(Timestamp::from_secs(80))
+                .finalize(&publisher)
+                .unwrap();
+            let issue = EventBuilder::new(ISSUE_KIND, "In this one:\n\n- the week")
+                .tags([
+                    Tag::identifier("issue-9"),
+                    Tag::custom("title", ["Issue 9"]),
+                    Tag::custom("issue", ["9"]),
+                    Tag::custom("url", ["https://example.com/issue-9.pdf"]),
+                    Tag::custom("size", ["41298211"]),
+                    Tag::custom("a", [magazine.coordinate().unwrap().to_string()]),
+                ])
+                .custom_created_at(Timestamp::from_secs(100))
+                .finalize(&publisher)
+                .unwrap();
+            // An article of the same name by the same hand is another
+            // thing.
+            let article = article_by(&publisher, "issue-9", "On the ninth.", 90);
+            let naming = note_by(&me, &format!("out now {}", naddr(&issue, &[])), 200, vec![]);
+            // Somebody says something of it, naming it by its address.
+            let address = issue.coordinate().unwrap().to_string();
+            let saying = EventBuilder::new(Kind::Comment, "a good one")
+                .tags([
+                    Tag::parse(["A", &address, ""]).unwrap(),
+                    Tag::parse(["K", "39731"]).unwrap(),
+                    Tag::parse(["a", &address, ""]).unwrap(),
+                    Tag::parse(["k", "39731"]).unwrap(),
+                ])
+                .custom_created_at(Timestamp::from_secs(150))
+                .finalize(&reader)
+                .unwrap();
+            relays[0].add_event(relay_list(&publisher, &[&urls[1]], &[])).await.unwrap();
+            relays[0].add_event(naming.clone()).await.unwrap();
+            for event in [magazine.clone(), issue.clone(), article.clone(), saying.clone()] {
+                relays[1].add_event(event).await.unwrap();
+            }
+
+            // Among what its publisher posted, the issue and the
+            // magazine are each a row of their card, which says which of
+            // the two it is; and neither is in a list of articles alone.
+            let theirs = service.fetch_feed(Listing::Notes, &[publisher.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&theirs), [issue.id, article.id, magazine.id]);
+            let published = |note: &Note| note.article.as_ref().and_then(|article| article.publication.clone());
+            let card = published(&theirs[0]).unwrap();
+            assert_eq!((card.what, card.issue.as_deref(), card.size), (Published::Issue, Some("9"), Some(41_298_211)));
+            assert_eq!(card.file.as_deref(), Some("https://example.com/issue-9.pdf"));
+            assert_eq!(card.magazine.as_deref(), Some("the-weekly"));
+            assert!(theirs[0].content.segments.is_empty() && published(&theirs[1]).is_none());
+            assert_eq!(published(&theirs[2]).map(|magazine| magazine.what), Some(Published::Magazine));
+            let articles = service.fetch_feed(Listing::Articles, &[publisher.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&articles), [article.id]);
+
+            // The note that names the issue is shown with it, and not
+            // with the article; and its address finds it.
+            let page = service.fetch_feed(Listing::Notes, &[me.public_key()], None, 50).await.unwrap().notes;
+            assert_eq!(ids(&page[0].quoted), [issue.id]);
+            let link = page[0].content.articles[0].clone();
+            assert_eq!(link.kind, ISSUE_KIND);
+            assert_eq!(service.article(link).await.map(|event| event.id), Some(issue.id));
+
+            // Opened, it is all it says; what is said of it by its
+            // address is under it; and the magazine it names is found
+            // by the address the issue gives of it.
+            let thread = service.thread(Source::Relays, issue.id, &Whereabouts::default()).await.unwrap();
+            let opened = thread.iter().find(|note| note.id == issue.id).unwrap();
+            assert!(opened.article.as_ref().is_some_and(|article| article.whole));
+            assert!(matches!(opened.content.segments.first(), Some(Segment::Text(text)) if text.starts_with("In this one")));
+            assert!(thread.iter().any(|note| note.id == saying.id), "{:?}", ids(&thread));
+            let of = ArticleLink {
+                kind: MAGAZINE_KIND,
+                author: publisher.public_key(),
+                identifier: card.magazine.unwrap(),
+                relay: None,
+                label: String::new(),
+            };
+            assert_eq!(service.article(of).await.map(|event| event.id), Some(magazine.id));
+        });
+    }
+
+    #[test]
     fn what_answers_an_article_is_found_by_its_address() {
         with_relays("article-answers", 1, 20, async |service, relays, _| {
             let (writer, reader) = (Keys::generate(), Keys::generate());
@@ -5861,9 +5961,12 @@ mod tests {
                 Kind::Custom(15128),
                 ARTICLE_KIND,
                 Kind::Custom(30402),
+                Kind::Custom(33953),
                 Kind::Custom(34235),
                 Kind::Custom(34236),
+                Kind::Custom(34609),
                 Kind::Custom(35128),
+                Kind::Custom(39731),
             ])
         );
         let articles = feed_filters(Listing::Articles, &authors, None, 50);

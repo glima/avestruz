@@ -24,12 +24,18 @@
 //! shows where an article shows, as a card that says so. Avestruz shows
 //! a listing and no more: nothing is bought here.
 //!
+//! A magazine, an issue of one and an ebook (see
+//! [`crate::nostr::publication`]) are articles the same way: each an
+//! [`Article`] that is a [`Publication`], with where its file is and
+//! what that is.
+//!
 //! [`Note::in_full`]: crate::nostr::models::Note::in_full
 
 use nostr_sdk::prelude::{Event, Kind, Nip19Coordinate, PublicKey, RelayUrl};
 use reqwest::Url;
 
 use crate::helpers::truncate_chars;
+use crate::nostr::publication::{PUBLICATION_KINDS, Publication};
 
 /// The kind of event an article is.
 pub(crate) const ARTICLE_KIND: Kind = Kind::LongFormTextNote;
@@ -45,6 +51,13 @@ const LOCATION_MAX_CHARS: usize = 80;
 const AMOUNT_MAX_CHARS: usize = 20;
 const CURRENCY_MAX_CHARS: usize = 8;
 const PERIOD_MAX_CHARS: usize = 12;
+
+/// Whether events of `kind` are read as an article is: an article, a
+/// classified listing, and what is published as a file (a magazine, an
+/// issue of one, an ebook).
+pub(crate) fn is_article(kind: Kind) -> bool {
+    kind == ARTICLE_KIND || kind == CLASSIFIED_KIND || PUBLICATION_KINDS.contains(&kind)
+}
 
 /// What a listing asks for what it offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,13 +151,26 @@ pub struct Article {
     pub whole: bool,
     /// What it says as a classified listing, if it is one.
     pub classified: Option<Classified>,
+    /// What it says as a magazine, an issue of one or an ebook, if it
+    /// is one of those.
+    pub publication: Option<Publication>,
 }
 
 impl Article {
-    /// What `event` says of itself, if it is an article or a classified
-    /// listing.
+    /// The kind of event it is: an article's, unless it is a listing
+    /// or something published as a file.
+    pub(crate) fn kind(&self) -> Kind {
+        match (&self.classified, &self.publication) {
+            (Some(_), _) => CLASSIFIED_KIND,
+            (None, Some(publication)) => publication.kind(),
+            (None, None) => ARTICLE_KIND,
+        }
+    }
+
+    /// What `event` says of itself, if it is an article, a classified
+    /// listing, or something published as a file (see [`is_article`]).
     pub fn of(event: &Event) -> Option<Self> {
-        if event.kind != ARTICLE_KIND && event.kind != CLASSIFIED_KIND {
+        if !is_article(event.kind) {
             return None;
         }
         let said = |name: &str| {
@@ -199,16 +225,19 @@ impl Article {
             minutes: reading_minutes(&event.content),
             whole: false,
             classified,
+            publication: Publication::of(event),
         })
     }
 }
 
 /// An article a note names by its address (`nostr:naddr1…`), or a
-/// classified listing. Shown under the note's text, as the card of the
-/// article when that is at hand, and as a link to it when it isn't.
+/// classified listing, or something published as a file. Shown under
+/// the note's text, as the card of the article when that is at hand,
+/// and as a link to it when it isn't.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArticleLink {
-    /// Which it is: an article, or a classified listing.
+    /// Which it is: an article, a classified listing, a magazine, an
+    /// issue of one or an ebook.
     pub kind: Kind,
     /// Who wrote it and what they called it: its address.
     pub author: PublicKey,
@@ -222,10 +251,10 @@ pub struct ArticleLink {
 
 impl ArticleLink {
     /// The article `address` is the address of, with `label` to stand for
-    /// it. `None` for the address of what is no article, and no
-    /// classified listing.
+    /// it. `None` for the address of what is not read as an article
+    /// is (see [`is_article`]).
     pub fn at(address: Nip19Coordinate, label: String) -> Option<Self> {
-        (address.kind == ARTICLE_KIND || address.kind == CLASSIFIED_KIND).then(|| Self {
+        is_article(address.kind).then(|| Self {
             kind: address.kind,
             author: address.public_key,
             identifier: address.identifier.clone(),
@@ -237,8 +266,7 @@ impl ArticleLink {
     /// Whether this is the address of the article `article`, which
     /// `author` wrote.
     pub fn names(&self, author: &PublicKey, article: &Article) -> bool {
-        let classified = self.kind == CLASSIFIED_KIND;
-        self.author == *author && self.identifier == article.identifier && classified == article.classified.is_some()
+        self.author == *author && self.identifier == article.identifier && self.kind == article.kind()
     }
 }
 
@@ -428,5 +456,53 @@ mod tests {
         let listing = Article::of(&listing).unwrap();
         assert!(offered.names(&keys.public_key(), &listing));
         assert!(!written.names(&keys.public_key(), &listing), "an article of the same name is another thing");
+    }
+
+    #[test]
+    fn a_magazine_an_issue_and_an_ebook_are_articles_that_say_what_else_they_are() {
+        use crate::nostr::publication::{EBOOK_KIND, ISSUE_KIND, MAGAZINE_KIND, Published};
+        use nostr_sdk::prelude::{Coordinate, Nip19Coordinate};
+
+        let keys = Keys::generate();
+        let event = |kind: Kind| {
+            EventBuilder::new(kind, "What is in it.")
+                .tags([
+                    Tag::identifier("bicycle"),
+                    tag("title", "On bicycles"),
+                    tag("summary", "All of them."),
+                    tag("image", "https://example.com/cover.jpg"),
+                    tag("url", "https://example.com/bicycles.pdf"),
+                    Tag::hashtag("Bikes"),
+                ])
+                .finalize(&keys)
+                .unwrap()
+        };
+        let at = |kind: Kind| {
+            let address = Nip19Coordinate::new(Coordinate::new(kind, keys.public_key()).identifier("bicycle"), []);
+            ArticleLink::at(address, String::new()).unwrap()
+        };
+        let kinds = [(MAGAZINE_KIND, Published::Magazine), (ISSUE_KIND, Published::Issue), (EBOOK_KIND, Published::Ebook)];
+        for (kind, what) in kinds {
+            // What an article says, it says as one does.
+            let said = Article::of(&event(kind)).unwrap();
+            assert_eq!((said.title.as_str(), said.summary.as_deref()), ("On bicycles", Some("All of them.")));
+            assert_eq!((said.image.as_deref(), said.identifier.as_str()), (Some("https://example.com/cover.jpg"), "bicycle"));
+            assert_eq!(said.topics, ["bikes"]);
+            assert!(said.classified.is_none() && !said.whole);
+            // And what else it is beside.
+            assert_eq!(said.publication.as_ref().map(|publication| publication.what), Some(what));
+            assert_eq!(said.kind(), kind);
+            // Its address names it, and neither an article of the same
+            // name nor another of the three.
+            assert!(at(kind).names(&keys.public_key(), &said));
+            for (other, _) in kinds.iter().filter(|(other, _)| *other != kind) {
+                assert!(!at(*other).names(&keys.public_key(), &said), "{other} for {kind}");
+            }
+            assert!(!at(ARTICLE_KIND).names(&keys.public_key(), &said));
+        }
+        // An article and a listing are neither.
+        let written = Article::of(&article(vec![Tag::identifier("bicycle")], "")).unwrap();
+        assert!(written.publication.is_none());
+        assert_eq!(written.kind(), ARTICLE_KIND);
     }
 }

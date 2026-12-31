@@ -11,7 +11,7 @@ use nostr_sdk::prelude::{
 
 use crate::helpers::truncate_chars;
 use crate::nostr::app::{App, AppLink};
-use crate::nostr::article::{ARTICLE_KIND, Article, ArticleLink, CLASSIFIED_KIND};
+use crate::nostr::article::{self, Article, ArticleLink};
 use crate::nostr::compose::Highlighted;
 use crate::nostr::content::{
     self, Content, CustomEmoji, FEED_NOTE_MAX_CHARS, MAX_NOTE_QUOTES, Quote, Source, Tagged, link_label,
@@ -288,8 +288,9 @@ impl Note {
             }
             // An article shows as a card where it is not opened: its
             // title and what sums it up, and none of what it says. And
-            // so does a classified listing.
-            kind if kind == ARTICLE_KIND || kind == CLASSIFIED_KIND => Content::default(),
+            // so does a classified listing, and what is published as
+            // a file.
+            kind if article::is_article(kind) => Content::default(),
             // A video posted as a thing of its own: what it is called,
             // what it says of itself, and the video (NIP-71).
             kind if video_event::is_video(kind) => video_event::shown(event, max_chars),

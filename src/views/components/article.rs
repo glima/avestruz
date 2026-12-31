@@ -5,7 +5,10 @@
 //! it is opened. A classified listing (NIP-99) is shown the same way,
 //! and says on the small line of each what it asks and where it is, and
 //! that it is gone if it is, where an article says how long it takes to
-//! read.
+//! read. And so is what is published as a file: a magazine, an issue of
+//! one and an ebook (see [`crate::nostr::publication`]) say there which
+//! of those they are, who wrote them if they say, and what their file
+//! is and how large.
 //!
 //! The card is the one the preview of a link has, and as tall: the
 //! article's picture at its left end, and beside it what it is and how
@@ -19,6 +22,13 @@
 //! one that does. Under it are its topics.
 //! Between them is what it says, which a note's row shows as it shows
 //! any note's text (see [`said`](super::note_row::said)).
+//!
+//! An issue and an ebook have a cover where an article has a strip:
+//! their picture whole, upright as a cover is, in room that is as large
+//! whatever the picture turns out to be. Under it is a line that opens
+//! the file in the browser, as a press on the cover does: the file is
+//! not read here. An issue names the magazine it is of on a line that
+//! opens that, and a magazine its website.
 
 use cosmic::Element;
 use cosmic::iced::widget::text::{Span, Wrapping};
@@ -27,15 +37,16 @@ use cosmic::iced::{Background, Color, Length, border, mouse};
 use cosmic::widget::{self, container, text};
 
 use crate::fl;
-use crate::helpers::relative_time;
+use crate::helpers::{readable_size, relative_time};
 use crate::images::{ImageShape, ImageState, STRIP_ASPECT};
 use crate::messages::Message;
 use crate::nostr::article::{Article, ArticleLink, Classified, Price};
 use crate::nostr::models::{Note, display_name};
 use crate::nostr::outbox::Whereabouts;
+use crate::nostr::publication::{MAGAZINE_KIND, Publication, Published};
 use crate::views::components::link_preview::{Page, link_preview_height, page_card};
 use crate::views::components::note_row::{NOTE_SPACING, RowContext, RowSizes, line_height};
-use crate::views::components::{CARD_RADIUS, MediaPlaceholder, strip_picture, waiting};
+use crate::views::components::{CARD_RADIUS, MediaPlaceholder, Picture, strip_picture, waiting};
 
 /// How many times the size of a note's text an opened article's title is
 /// set in: as its largest heading is.
@@ -55,6 +66,12 @@ const SUMMARY_GAP: f32 = 10.0;
 /// has not been laid out: as a row takes it.
 const CHAR_WIDTH_PER_SIZE: f32 = 0.48;
 
+/// The room the cover of an issue or an ebook has where it is opened:
+/// two wide to three tall, as covers are asked to be made. A cover of
+/// other proportions is as large as fits in it.
+const COVER_WIDTH: f32 = 220.0;
+const COVER_HEIGHT: f32 = COVER_WIDTH * 1.5;
+
 /// What `price` asks, as it is said: how much, in what, and for each of
 /// what if it is asked more than once.
 fn asked(price: &Price) -> String {
@@ -70,6 +87,47 @@ fn asked(price: &Price) -> String {
 fn offered(listing: &Classified) -> Vec<String> {
     let sold = listing.sold.then(|| fl!("classified-sold"));
     sold.into_iter().chain(listing.price.as_ref().map(asked)).chain(listing.location.clone()).collect()
+}
+
+/// What something published says of itself, each thing on its own:
+/// which of the three it is, and which issue; who wrote it, of an
+/// ebook that says, or else by whom it was published, if `by` says who
+/// that is to be said of; and what its file is and how large.
+fn published(publication: &Publication, by: Option<&str>) -> Vec<String> {
+    let what = match (publication.what, &publication.issue) {
+        (Published::Magazine, _) => fl!("publication-magazine"),
+        (Published::Issue, Some(issue)) => fl!("publication-issue-numbered", issue = issue.as_str()),
+        (Published::Issue, None) => fl!("publication-issue"),
+        (Published::Ebook, _) => fl!("publication-ebook"),
+    };
+    let authors = Some(publication.authors.join(", ")).filter(|authors| !authors.is_empty());
+    // Who wrote a book is not always who put it on Nostr: where it
+    // says, that is said, and not the other.
+    let what = match by.filter(|_| authors.is_none()) {
+        Some(name) => fl!("publication-by", what = what.as_str(), name = name),
+        None => what,
+    };
+    let format = publication.format.map(|format| format.name().to_string());
+    let size = publication.size.and_then(|size| usize::try_from(size).ok()).map(readable_size);
+    std::iter::once(what).chain(authors).chain(format).chain(size).collect()
+}
+
+/// Whether what is published as `publication` has a cover where it is
+/// opened: an issue and an ebook, which are made with one. A magazine
+/// has what it is known by, which is as often wide as tall, and is
+/// shown as an article's picture is.
+fn has_cover(publication: Option<&Publication>) -> bool {
+    publication.is_some_and(|publication| publication.what != Published::Magazine)
+}
+
+/// How many lines stand under what is said of the opened `article`,
+/// each leading somewhere: to its file, or to its website; and to the
+/// magazine it is an issue of.
+fn leads(article: &Article) -> usize {
+    article
+        .publication
+        .as_ref()
+        .map_or(0, |publication| usize::from(publication.file.is_some()) + usize::from(publication.magazine.is_some()))
 }
 
 /// What an article is called where it says nothing of that.
@@ -91,14 +149,15 @@ pub fn article_card<'a>(note: &'a Note, article: &'a Article, pressed: bool, con
     // Under a note that names it, who wrote it is said too: in its own
     // row that stands over it.
     let name = display_name(context.profiles, &note.author);
-    let over = match (&article.classified, pressed) {
-        (None, true) => fl!("article-card-by", name = name.as_ref(), minutes = article.minutes),
-        (None, false) => fl!("article-card", minutes = article.minutes),
+    let over = match (&article.classified, &article.publication, pressed) {
         // What it is, and then what it offers.
-        (Some(listing), by) => {
+        (Some(listing), _, by) => {
             let what = if by { fl!("classified-card-by", name = name.as_ref()) } else { fl!("classified-card") };
             std::iter::once(what).chain(offered(listing)).collect::<Vec<_>>().join(" \u{b7} ")
         }
+        (None, Some(publication), by) => published(publication, by.then_some(name.as_ref())).join(" \u{b7} "),
+        (None, None, true) => fl!("article-card-by", name = name.as_ref(), minutes = article.minutes),
+        (None, None, false) => fl!("article-card", minutes = article.minutes),
     };
     let card = page_card(
         Page {
@@ -159,8 +218,79 @@ pub fn article_head_height(article: &Article, sizes: RowSizes, width: f32) -> f3
         let wrapped: f32 = summary.split('\n').map(|line| lines(line.chars().count(), f32::from(sizes.text()), room)).sum();
         spacing + wrapped * line_height(sizes.text())
     });
-    let picture = article.image.as_ref().map_or(0.0, |_| spacing + width / STRIP_ASPECT as f32);
-    heading + small + summary + picture
+    let picture = article.image.as_ref().map_or(0.0, |_| {
+        spacing + if has_cover(article.publication.as_ref()) { COVER_HEIGHT } else { width / STRIP_ASPECT as f32 }
+    });
+    let leads = leads(article) as f32 * (spacing + line_height(sizes.text()));
+    heading + small + summary + picture + leads
+}
+
+/// The cover of an issue or an ebook, which is at `image`, in the room
+/// a cover has: the picture, once it is here, as large as fits; that
+/// room, until then; nothing, if it can't be had. A press on it opens
+/// `file`, if there is one, in the browser.
+fn cover<'a>(image: &str, file: Option<&str>, context: &RowContext<'a>) -> Option<Element<'a, Message>> {
+    let room =
+        |inside: Element<'a, Message>| container(inside).width(Length::Fixed(COVER_WIDTH)).height(Length::Fixed(COVER_HEIGHT));
+    match context.images.get(image, ImageShape::Original) {
+        ImageState::Ready(loaded) => {
+            let cover = room(Picture::new(loaded).set_in([CARD_RADIUS; 4]).into());
+            Some(match file.filter(|_| !context.under_a_menu()) {
+                Some(file) => widget::mouse_area(cover)
+                    .on_press(Message::OpenUrl(file.to_string()))
+                    .interaction(mouse::Interaction::Pointer)
+                    .into(),
+                None => cover.into(),
+            })
+        }
+        ImageState::Loading => Some(waiting(room(MediaPlaceholder::new(None, COVER_HEIGHT).radius(CARD_RADIUS).into()))),
+        ImageState::Failed => None,
+    }
+}
+
+/// A line of the opened article that says `said` and opens `url` in
+/// the browser when it is pressed.
+fn leading_out<'a>(said: String, url: &str, context: &RowContext<'a>) -> Element<'a, Message> {
+    let spans: Vec<Span<'a, String>> = vec![span(said).color(context.accent).underline(true).link(url.to_string())];
+    rich_text(spans)
+        .size(context.sizes.text())
+        .wrapping(Wrapping::WordOrGlyph)
+        .width(Length::Fill)
+        .on_link_click(Message::OpenUrl)
+        .into()
+}
+
+/// The lines under what is said of the opened `note`, which is
+/// published as `publication`: one that opens its file, or its
+/// website, in the browser; and one that opens the magazine it is an
+/// issue of, here.
+fn leading<'a>(note: &Note, publication: &Publication, context: &RowContext<'a>) -> Vec<Element<'a, Message>> {
+    let out = publication.file.as_deref().map(|file| {
+        let said = match (publication.what, publication.format) {
+            (Published::Magazine, _) => fl!("publication-website"),
+            (_, Some(format)) => fl!("publication-open", format = format.name()),
+            (_, None) => fl!("publication-open-file"),
+        };
+        leading_out(said, file, context)
+    });
+    let magazine = publication.magazine.as_ref().map(|called| {
+        let link = ArticleLink {
+            kind: MAGAZINE_KIND,
+            author: note.author,
+            identifier: called.clone(),
+            relay: None,
+            label: called.clone(),
+        };
+        let said = fl!("publication-magazine-of", name = called.as_str());
+        let spans: Vec<Span<'a, ArticleLink>> = vec![span(said).color(context.accent).underline(true).link(link)];
+        rich_text(spans)
+            .size(context.sizes.text())
+            .wrapping(Wrapping::WordOrGlyph)
+            .width(Length::Fill)
+            .on_link_click(Message::OpenArticle)
+            .into()
+    });
+    out.into_iter().chain(magazine).collect()
 }
 
 /// What stands over the opened article `note` is, whose tags said
@@ -177,12 +307,18 @@ pub fn article_head<'a>(note: &'a Note, article: &'a Article, context: &RowConte
         .wrapping(Wrapping::WordOrGlyph)
         .width(Length::Fill);
     let when = relative_time(now, note.created_at);
-    let read = match &article.classified {
-        None => fl!("article-read", minutes = article.minutes, when = when.as_str()),
-        Some(listing) => {
+    let read = match (&article.classified, &article.publication) {
+        (Some(listing), _) => {
             let edited = fl!("classified-edited", when = when.as_str());
             offered(listing).into_iter().chain([edited]).collect::<Vec<_>>().join(" \u{b7} ")
         }
+        // When it came out, which may be long before it was put here.
+        (None, Some(publication)) => {
+            let out = relative_time(now, publication.published_at.unwrap_or(note.created_at));
+            let out = fl!("publication-published", when = out.as_str());
+            published(publication, None).into_iter().chain([out]).collect::<Vec<_>>().join(" \u{b7} ")
+        }
+        (None, None) => fl!("article-read", minutes = article.minutes, when = when.as_str()),
     };
     let small = text(read).size(sizes.time()).wrapping(Wrapping::None).class(cosmic::theme::Text::Color(quiet));
     let small = container(small).width(Length::Fill).height(line_height(sizes.time())).clip(true);
@@ -206,24 +342,33 @@ pub fn article_head<'a>(note: &'a Note, article: &'a Article, context: &RowConte
     });
 
     // A strip as wide as the row, once it is here; the room it will take,
-    // until then; nothing, if it can't be had.
-    let picture: Option<Element<'a, Message>> =
-        article.image.as_deref().and_then(|image| match images.get(image, ImageShape::Strip) {
+    // until then; nothing, if it can't be had. Of an issue or an ebook,
+    // its cover.
+    let picture: Option<Element<'a, Message>> = article.image.as_deref().and_then(|image| {
+        if let Some(publication) = article.publication.as_ref().filter(|publication| has_cover(Some(publication))) {
+            return cover(image, publication.file.as_deref(), context);
+        }
+        match images.get(image, ImageShape::Strip) {
             ImageState::Ready(loaded) => Some(strip_picture(loaded, CARD_RADIUS)),
             ImageState::Loading => {
                 Some(waiting(MediaPlaceholder::new(Some((STRIP_ASPECT * 1_000, 1_000)), 0.0).radius(CARD_RADIUS)))
             }
             ImageState::Failed => None,
-        });
+        }
+    });
+    let leading = article.publication.as_ref().map(|publication| leading(note, publication, context)).unwrap_or_default();
 
-    widget::Column::new()
+    let mut head = widget::Column::new()
         .push(heading)
         .push(small)
         .push_maybe(summary)
         .push_maybe(picture)
         .spacing(NOTE_SPACING)
-        .width(Length::Fill)
-        .into()
+        .width(Length::Fill);
+    for line in leading {
+        head = head.push(line);
+    }
+    head.into()
 }
 
 /// How tall the line of an article's topics is, set in `sizes`.

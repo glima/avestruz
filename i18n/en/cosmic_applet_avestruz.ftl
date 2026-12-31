@@ -75,6 +75,16 @@ classified-card-by = Listing by { $name }
 classified-sold = Sold
 classified-price-per = { $price } per { $per }
 classified-edited = last edited { $when }
+publication-magazine = Magazine
+publication-issue = Magazine issue
+publication-issue-numbered = Magazine issue { $issue }
+publication-ebook = Ebook
+publication-by = { $what } by { $name }
+publication-published = published { $when } ago
+publication-open = Open the { $format }
+publication-open-file = Open the file
+publication-website = Its website
+publication-magazine-of = Its magazine: { $name }
 article-not-found = That article could not be found.
 site-card = Website · { $files ->
         [one] 1 file

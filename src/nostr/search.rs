@@ -241,6 +241,14 @@ mod tests {
         let npub = person.to_bech32().unwrap();
         assert_eq!(addressed(&format!("nostr:{npub}")), Some(Typed::Person(person)));
         assert!(matches!(addressed(&naddr(Kind::LongFormTextNote)), Some(Typed::Article(_))));
+        // A magazine, an issue of one and an ebook are opened as an
+        // article is.
+        for kind in [34609, 39731, 33953] {
+            let Some(Typed::Article(published)) = addressed(&naddr(Kind::Custom(kind))) else {
+                panic!("the address of what is published as a file is one: {kind}");
+            };
+            assert_eq!((published.kind, published.identifier.as_str()), (Kind::Custom(kind), "on-birds"));
+        }
         assert!(matches!(addressed(&format!("nostr:{}", naddr(Kind::Custom(35128)))), Some(Typed::Site(_))));
         let nsec = keys.secret_key().to_bech32().unwrap();
         for other in ["some words", "ana@example.com", "wss://relay.example.com", nsec.as_str(), "nostr:", ""] {

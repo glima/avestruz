@@ -4620,6 +4620,104 @@ mod tests {
         }
     }
 
+    /// An issue of a magazine of its author's, with `tags` beside what
+    /// every issue says: what it is called, which it is, where its file
+    /// is and which magazine it is of.
+    fn issue_event(tags: &[&[&str]]) -> Signed {
+        let keys = Keys::generate();
+        let magazine = format!("34609:{}:the-weekly", keys.public_key().to_hex());
+        let said = [
+            &["d", "issue-9"][..],
+            &["title", "Issue 9"],
+            &["issue", "9"],
+            &["url", "https://example.com/issue-9.pdf"],
+            &["m", "application/pdf"],
+            &["size", "41298211"],
+            &["a", &magazine],
+            &["summary", "Freedom Is Not a Given"],
+        ];
+        let tags = said.iter().chain(tags).map(|tag| Tag::parse(tag.iter().copied()).unwrap());
+        EventBuilder::new(Kind::Custom(39731), "What is in it:\n\n- one thing\n- another").tags(tags).finalize(&keys).unwrap()
+    }
+
+    #[test]
+    fn an_issue_of_a_magazine_is_a_card_as_an_article_is_and_opened_leads_to_its_file_and_its_magazine() {
+        use crate::nostr::publication::{MAGAZINE_KIND, Published};
+
+        let cover = "https://example.com/cover.jpg";
+        let event = issue_event(&[&["image", cover]]);
+        let (card, whole) = (Note::from(event.clone()), Note::in_full(&event));
+        let said = card.article.as_ref().and_then(|article| article.publication.as_ref()).unwrap();
+        assert_eq!((said.what, said.magazine.as_deref()), (Published::Issue, Some("the-weekly")));
+        assert!(card.content.segments.is_empty(), "none of what it says is in its row");
+        // In its row it is as tall as an article is, and a click on it
+        // is one on the row, which opens it.
+        let article = Note::from(article_event(None, false, ""));
+        for (size, width) in [(10, 394.0), (13, 614.0), (24, 614.0)] {
+            assert_eq!(
+                measured_height_with(&card, &no_images(), size, width),
+                measured_height_with(&article, &no_images(), size, width)
+            );
+        }
+        let came = pressed_down(&card, None, mouse::Button::Left, 300.0);
+        assert!(!came.is_empty() && came.iter().all(|message| matches!(message, Message::OpenThread(id, _) if *id == card.id)));
+
+        // Opened, what it says is under its cover, which has the room
+        // it has before the picture is there and after, whatever the
+        // picture's proportions; and the row is about as tall as it was
+        // taken to be.
+        assert!(whole.article.as_ref().is_some_and(|article| article.whole));
+        assert!(!whole.content.segments.is_empty());
+        for (size, width) in [(10, 394.0), (13, 614.0), (24, 614.0)] {
+            let waiting = measured_height_with(&whole, &no_images(), size, width);
+            for proportions in [(400, 600), (900, 300), (50, 50)] {
+                assert_eq!(measured_height_with(&whole, &images_with(cover, proportions), size, width), waiting);
+            }
+            let estimated = estimated_note_height(&whole, RowSizes::new(size), width, false);
+            assert!(
+                (estimated - waiting).abs() <= waiting * 0.3,
+                "estimated {estimated}, measured {waiting} at size {size}, width {width}"
+            );
+        }
+
+        // One with no cover is as much shorter as the cover's room and
+        // the gap over it; and under what is said of it, one line opens
+        // its file in the browser and another the magazine it is of.
+        let coverless = Note::in_full(&issue_event(&[]));
+        let cover_room = 220.0 * 1.5 + f32::from(NOTE_SPACING);
+        assert!((measured_height(&coverless) + cover_room - measured_height(&whole)).abs() < 0.01);
+        let came = pressed_down(&coverless, None, mouse::Button::Left, 40.0);
+        assert!(
+            came.iter().any(|message| matches!(message, Message::OpenUrl(url) if url == "https://example.com/issue-9.pdf")),
+            "{came:?}"
+        );
+        let opens_magazine = |message: &Message| {
+            matches!(message, Message::OpenArticle(link)
+                if link.kind == MAGAZINE_KIND && link.author == coverless.author && link.identifier == "the-weekly")
+        };
+        assert!(came.iter().any(opens_magazine), "{came:?}");
+
+        // An issue that names no file and no magazine of its author's
+        // has neither line, and is as much shorter.
+        let other = format!("34609:{}:the-weekly", Keys::generate().public_key().to_hex());
+        let bare = EventBuilder::new(Kind::Custom(39731), "What is in it:\n\n- one thing\n- another")
+            .tags([
+                Tag::identifier("issue-9"),
+                Tag::custom("title", ["Issue 9"]),
+                Tag::custom("issue", ["9"]),
+                Tag::custom("summary", ["Freedom Is Not a Given"]),
+                Tag::custom("url", ["http://example.com/issue-9.pdf"]),
+                Tag::custom("a", [other]),
+            ])
+            .finalize(&Keys::generate())
+            .unwrap();
+        let bare = Note::in_full(&bare);
+        let came = pressed_down(&bare, None, mouse::Button::Left, 40.0);
+        assert!(!came.iter().any(|message| matches!(message, Message::OpenUrl(_) | Message::OpenArticle(_))), "{came:?}");
+        let lines = 2.0 * (f32::from(NOTE_SPACING) + super::line_height(SIZE));
+        assert!((measured_height(&bare) + lines - measured_height(&coverless)).abs() < 0.01);
+    }
+
     #[test]
     fn an_opened_article_is_all_it_says_under_what_it_says_of_itself() {
         let event = article_event(Some("What sums it up."), true, ARTICLE_BODY);

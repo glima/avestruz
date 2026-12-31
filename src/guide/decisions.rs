@@ -408,6 +408,8 @@
 //!   of a WebM or a Matroska file.
 //! - Dropping a file on the composer; deleting a file from a media
 //!   server.
+//! - The issues of a magazine listed where the magazine is opened; a
+//!   PDF or an EPUB read here, and not in the browser.
 //! - A blurhash in the room of a video, or of a picture whose note does
 //!   not say how large it is; a `thumbhash`, for which NIP-94 has no
 //!   field.

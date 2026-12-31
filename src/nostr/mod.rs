@@ -77,6 +77,7 @@ pub mod nip05;
 pub mod notifications;
 pub mod outbox;
 pub mod private_relay;
+pub mod publication;
 pub mod relay_info;
 pub mod relay_lists;
 pub mod search;

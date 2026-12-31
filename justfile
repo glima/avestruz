@@ -530,10 +530,11 @@ announce-nostr:
 
 # The kinds of event Avestruz says it handles, which are those it shows
 # as something to read: profiles, notes, reposts of either sort, comments,
-# highlights, articles, classified listings, websites kept on Nostr and
-# snapshots of them, and video events. Not what it only counts (reactions,
-# zaps) or keeps for the account (its lists).
-handler-kinds := '0 1 6 16 21 22 1111 5128 9802 15128 30023 30402 34235 34236 35128'
+# highlights, articles, classified listings, ebooks, magazines and their
+# issues, websites kept on Nostr and snapshots of them, and video events.
+# Not what it only counts (reactions, zaps) or keeps for the account (its
+# lists).
+handler-kinds := '0 1 6 16 21 22 1111 5128 9802 15128 30023 30402 33953 34235 34236 34609 35128 39731'
 
 # What Avestruz says it is, for where apps are found by what they are: a
 # client for reading and writing notes, that plays what they link to and

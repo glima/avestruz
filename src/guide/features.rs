@@ -978,6 +978,47 @@
 //!
 //! Where: [`crate::nostr::article`], [`crate::views::components::article`](mod@crate::views::components::article).
 //!
+//! # Magazines and ebooks
+//!
+//! Something published to be read as a file, a PDF or an EPUB, says so
+//! on Nostr in an event of its own, of one of three kinds: a magazine
+//! (kind 34609), an issue of a magazine (kind 39731), and an ebook
+//! (kind 33953). They are from a NIP that is still a draft
+//! ([NIP-PS](https://github.com/nostr-protocol/nips/pull/2581)), which
+//! Ditto reads. Each is made as an article is, and shows
+//! where an article shows and the same way: as a card in the feed and on
+//! a profile, when someone followed publishes one; as a card under a
+//! note that names it by its address; and opened, with what answers it
+//! under it. An address of one typed where one searches, or opened from
+//! outside as a `nostr:` link, opens it. They are not in the list of
+//! articles alone.
+//!
+//! Where an article says how long it takes to read, one of these says
+//! which of the three it is, and which issue ("Magazine issue 9"); who
+//! wrote it, of an ebook that says, and else by whom it was published;
+//! and what its file is and how large ("PDF · 41.3 MB"). Opened, it
+//! says when it came out as well, which of an ebook may be years before
+//! it was put on Nostr; an issue and an ebook show their cover, whole
+//! and upright, in room that is as large before the picture is there as
+//! after, whatever its proportions; and under that are the lines that
+//! lead on. **Open the PDF** (or the EPUB) opens the file in the
+//! browser, as a press on the cover does. **Its magazine** opens the
+//! magazine an issue is of, here, as any article is opened. A magazine
+//! shows what it is known by as an article shows its picture, and
+//! **Its website** opens that. Under those is what its event says at
+//! length, read as an article is: a word from its editor, what is in
+//! it.
+//!
+//! The file is not fetched or read here: it is tens of megabytes, and
+//! what shows a PDF is the browser's, or the desktop's. Only a file at
+//! an `https` address is opened. An issue is taken to be of the
+//! magazine it names only where that is a magazine of its own author's:
+//! anyone can publish an issue and say it is of any magazine. The
+//! issues a magazine has are not listed on it.
+//!
+//! Where: [`crate::nostr::publication`], [`crate::nostr::article`],
+//! [`crate::views::components::article`](mod@crate::views::components::article).
+//!
 //! # Websites kept on Nostr
 //!
 //! A static website can be kept on Nostr (NIP-5A, an "nsite"): an event
