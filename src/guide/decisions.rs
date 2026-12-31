@@ -398,11 +398,6 @@
 //!   passage pasted from the web; being told that a note of the account's was
 //!   highlighted; a highlight's passage cut and shown in full, as a long
 //!   note is.
-//! - The account's own repost at the top of its feed as soon as it is
-//!   made: it is there the next time the feed is looked at.
-//! - A live subscription, in place of looking on a timer.
-//! - The pictures in notes kept on disk: only avatars, emoji and the
-//!   pictures taken of videos are.
 //! - A video larger than its row: full screen, or a window of its own.
 //! - YouTube in more than its smallest size, which takes playing
 //!   pictures and sound from two streams; its playlists.
@@ -411,8 +406,7 @@
 //!   `blurhash`); dropping a file on the composer; deleting a file from
 //!   a media server.
 //! - Showing a picture the way up its EXIF says it is.
-//! - Skin tones to choose from where all emoji are; taking a reaction
-//!   back.
+//! - Taking a reaction back.
 //! - Drawing the colour glyphs that are gradients ([`crate::fonts`]):
 //!   where the system's emoji font has only those, emoji are in colour
 //!   once a font with bitmaps is put among the applet's own.
