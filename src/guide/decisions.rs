@@ -401,9 +401,13 @@
 //! - A video larger than its row: full screen, or a window of its own.
 //! - YouTube in more than its smallest size, which takes playing
 //!   pictures and sound from two streams; its playlists.
-//! - Taking what a video says of where it was made out of it before it
-//!   is attached; dropping a file on the composer; deleting a file from
-//!   a media server.
+//! - Taking out of a video that is attached what its MP4 or QuickTime
+//!   file says of it elsewhere than beside the video (see
+//!   [`crate::media`]): when it was made, and where it was at each
+//!   moment, of one that keeps that as a track. And anything at all out
+//!   of a WebM or a Matroska file.
+//! - Dropping a file on the composer; deleting a file from a media
+//!   server.
 //! - A blurhash in the room of a video, or of a picture whose note does
 //!   not say how large it is; a `thumbhash`, for which NIP-94 has no
 //!   field.

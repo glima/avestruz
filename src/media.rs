@@ -2,7 +2,8 @@
 
 //! A file that is to be attached to a note, before it goes anywhere: what
 //! kind of file it is, how large a picture it is, and the picture without
-//! what it says of where, when, with what and by whom it was made.
+//! what it says of where, when, with what and by whom it was made; or
+//! the video, with what it says of where, with what and by whom wiped.
 //!
 //! A photograph says a good deal more than what it shows: where it was
 //! taken, when, with which camera, what it was edited with, who it is
@@ -33,8 +34,37 @@
 //! ([`MediaError::Damaged`]) rather than sent as it was: what was to be
 //! left out is still in it.
 //!
-//! Other files go as they are: a GIF, a video, a sound. **A video may say
-//! where it was taken**, and that is not taken out of it here.
+//! A video says as much, and where it was taken first of all. Of an MP4
+//! or a QuickTime file, what says so is wiped where it stands: the file
+//! is a row of boxes, each a length, a name of four letters and what it
+//! holds, some of them holding more boxes, and the ones that hold what is
+//! said beside the video are made empty boxes of the same length (`free`),
+//! their contents all zeros.
+//!
+//! | Box | Where | What is in it |
+//! |---|---|---|
+//! | `udta` | In the movie (`moov`), and in each of its tracks (`trak`) | Where it was taken (`©xyz`, `loci`), with what, by whom, its title and the like, and what makers add of their own |
+//! | `meta` | The same two places | The same, as Apple's cameras write it (`com.apple.quicktime.location.ISO6709`), and as iTunes does |
+//! | `uuid`, the one that is XMP | At the top of the file | What it was edited with, and whatever that carried over |
+//!
+//! Nothing is taken out and nothing moves: a video's file says where in
+//! it each piece of the video is, counted from its start, and a file made
+//! shorter would have every one of those to put right. The video itself
+//! is not touched. A movie or a track whose boxes do not add up to what
+//! it says it holds is not one that this can be done to, and the file is
+//! refused ([`MediaError::Unreadable`]) rather than sent with what it
+//! says still in it.
+//!
+//! **What a video says is not all in those boxes**, and the rest stays:
+//! when it was made, which is in the headers of the movie and of its
+//! tracks; where it was at each moment, which an action camera or a
+//! phone may record as a track of its own, beside the pictures and the
+//! sound; the names of what the pictures and the sound were written
+//! with, which are where each track says how it is to be read; and
+//! anything at all in a video that is no MP4 or QuickTime file (WebM,
+//! Matroska).
+//!
+//! Other files go as they are: a GIF, a sound.
 //!
 //! A picture that can be read here is also looked at, for what stands
 //! for it while it is fetched by whoever reads the note: its blurhash
@@ -97,8 +127,9 @@ pub enum MediaError {
     Empty,
     /// It is larger than [`MAX_BYTES`]: this many bytes.
     TooLarge(usize),
-    /// It is a picture whose file is not put together as its format
-    /// says, so what it says beside the picture could not be left out.
+    /// It is a picture or a video whose file is not put together as its
+    /// format says, so what it says beside what it shows could not be
+    /// left out.
     Unreadable,
     /// It was a picture, and is not one any more with what it says
     /// beside the picture left out.
@@ -142,9 +173,10 @@ pub fn kind_of(bytes: &[u8], name: &str) -> &'static str {
 }
 
 /// The file called `name` that `bytes` are, ready to be sent: a JPEG, a PNG
-/// or a WebP as the picture and no more (see the [module](self)), and
+/// or a WebP as the picture and no more, an MP4 or a QuickTime video with
+/// what it says beside the video wiped (see the [module](self)), and
 /// anything else as it is.
-pub fn prepare(name: String, bytes: Vec<u8>) -> Result<Media, MediaError> {
+pub fn prepare(name: String, mut bytes: Vec<u8>) -> Result<Media, MediaError> {
     if bytes.is_empty() {
         return Err(MediaError::Empty);
     }
@@ -152,6 +184,9 @@ pub fn prepare(name: String, bytes: Vec<u8>) -> Result<Media, MediaError> {
         return Err(MediaError::TooLarge(bytes.len()));
     }
     let mime = kind_of(&bytes, &name);
+    if matches!(mime, "video/mp4" | "video/quicktime") {
+        wipe_video(&mut bytes).ok_or(MediaError::Unreadable)?;
+    }
     let bared = match mime {
         "image/jpeg" => Some((bare_jpeg(&bytes), ImageFormat::Jpeg)),
         "image/png" => Some((bare_png(&bytes), ImageFormat::Png)),
@@ -482,11 +517,95 @@ fn bare_webp(bytes: &[u8]) -> Option<Bare> {
     Some(Bare { bytes: out, orientation })
 }
 
+/// What the `uuid` box that holds XMP is known by: the sixteen bytes it
+/// starts with.
+const XMP_BOX: [u8; 16] = [0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC];
+
+/// A box of an MP4 or a QuickTime file: what it is called, where what it
+/// holds starts, and where it ends.
+struct VideoBox {
+    name: [u8; 4],
+    holds_from: usize,
+    end: usize,
+}
+
+/// The box that starts at `at` in `bytes`, in what ends at `end`: the
+/// file, or the box it is in. `None` if there is none there that fits.
+///
+/// A box starts with its length, four bytes, and its name, four more.
+/// A length of one says the length is the eight bytes after the name
+/// instead, for a box too long for four; and a length of none, that
+/// the box goes on to the end of what it is in.
+fn video_box(bytes: &[u8], at: usize, end: usize) -> Option<VideoBox> {
+    let head = bytes.get(at..end)?;
+    let said = u32::from_be_bytes(head.get(..4)?.try_into().ok()?);
+    let name: [u8; 4] = head.get(4..8)?.try_into().ok()?;
+    let (starts, length) = match said {
+        0 => (8, head.len()),
+        1 => (16, usize::try_from(u64::from_be_bytes(head.get(8..16)?.try_into().ok()?)).ok()?),
+        said => (8, usize::try_from(said).ok()?),
+    };
+    (length >= starts && length <= head.len()).then(|| VideoBox { name, holds_from: at + starts, end: at + length })
+}
+
+/// Make `found`, the box that starts at `at` in `bytes`, an empty one
+/// as long: called `free`, which is what a box nobody is to read is
+/// called, and all zeros.
+fn wipe(bytes: &mut [u8], at: usize, found: &VideoBox) -> Option<()> {
+    bytes.get_mut(at + 4..at + 8)?.copy_from_slice(b"free");
+    bytes.get_mut(found.holds_from..found.end)?.fill(0);
+    Some(())
+}
+
+/// Wipe what the boxes between `from` and `end` in `bytes` say beside
+/// the video: those of a movie, and, if `tracks` are to be looked into,
+/// of each of its tracks as well. `None` if they do not add up to what
+/// holds them.
+fn wipe_within(bytes: &mut [u8], from: usize, end: usize, tracks: bool) -> Option<()> {
+    let mut at = from;
+    // Less than a box could start in is left at the end of some, as
+    // padding.
+    while end.saturating_sub(at) >= 8 {
+        let found = video_box(bytes, at, end)?;
+        match &found.name {
+            b"udta" | b"meta" => wipe(bytes, at, &found)?,
+            b"trak" | b"traf" if tracks => wipe_within(bytes, found.holds_from, found.end, false)?,
+            _ => {}
+        }
+        at = found.end;
+    }
+    Some(())
+}
+
+/// Wipe what the MP4 or QuickTime file `bytes` says beside the video
+/// (see the [module](self)), where it stands. `None` if a movie in it
+/// is not put together as one is.
+///
+/// The boxes at the top of the file are gone through for as far as they
+/// go: a file that ends short of its last box, as one cut off while it
+/// was recorded does, is one all the same, and so is one that is no row
+/// of boxes at all, of which nothing is known.
+fn wipe_video(bytes: &mut [u8]) -> Option<()> {
+    let mut at = 0;
+    while let Some(found) = video_box(bytes, at, bytes.len()) {
+        match &found.name {
+            // The movie; and each piece of one that comes in pieces.
+            b"moov" | b"moof" => wipe_within(bytes, found.holds_from, found.end, true)?,
+            b"uuid" if bytes.get(found.holds_from..found.end).is_some_and(|held| held.starts_with(&XMP_BOX)) => {
+                wipe(bytes, at, &found)?;
+            }
+            _ => {}
+        }
+        at = found.end;
+    }
+    Some(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        JPEG_EXIF, MAX_BYTES, MediaError, PNG_SIGNATURE, bare_jpeg, bare_png, bare_webp, kind_of, orientation_in,
-        orientation_only, png_chunk, png_crc, prepare,
+        JPEG_EXIF, MAX_BYTES, MediaError, PNG_SIGNATURE, XMP_BOX, bare_jpeg, bare_png, bare_webp, kind_of, orientation_in,
+        orientation_only, png_chunk, png_crc, prepare, wipe_video,
     };
     use crate::blurhash::Blurhash;
     use image::metadata::Orientation;
@@ -809,6 +928,180 @@ mod tests {
         assert!(blurhash_of(&written, Some(6)).unwrap().as_str().starts_with('T'));
         // An orientation that is none of the eight turns nothing.
         assert_eq!(blurhash_of(&written, Some(9)), blurhash_of(&written, None));
+    }
+
+    /// A box of a video's file, called `name`, that holds `held`.
+    fn video_box(name: &[u8; 4], held: &[u8]) -> Vec<u8> {
+        [&u32::try_from(held.len() + 8).unwrap().to_be_bytes()[..], name, held].concat()
+    }
+
+    /// The same, its length written the long way: in eight bytes, after
+    /// its name.
+    fn long_video_box(name: &[u8; 4], held: &[u8]) -> Vec<u8> {
+        [&1u32.to_be_bytes()[..], name, &u64::try_from(held.len() + 16).unwrap().to_be_bytes(), held].concat()
+    }
+
+    /// A video as a phone writes one: what kind of file it is, the
+    /// video itself, and the movie, which says where it was taken and
+    /// with what, itself and in each of its two tracks; and after it
+    /// what it was edited with.
+    fn laden_video() -> Vec<u8> {
+        let said = |name: &[u8; 4], what: &str| video_box(name, what.as_bytes());
+        let track = |which: &str| {
+            let about = [said(b"name", &format!("Fernando's {which}")), said(b"\xA9xyz", "+38.7223-009.1393/")].concat();
+            let headed = [said(b"tkhd", which), video_box(b"udta", &about), said(b"meta", "ISO6709 +38.7223-009.1393/")];
+            video_box(b"trak", &[headed.concat(), said(b"mdia", &format!("where the {which} is"))].concat())
+        };
+        let about = [said(b"\xA9xyz", "+38.7223-009.1393/"), said(b"\xA9mak", "Fairphone"), said(b"loci", "Lisboa")].concat();
+        let movie = [
+            said(b"mvhd", "how long it is"),
+            long_video_box(b"udta", &about),
+            track("pictures"),
+            said(b"meta", "com.apple.quicktime.location.ISO6709 +38.7223-009.1393/"),
+            track("sound"),
+        ];
+        let edited = [&XMP_BOX[..], b"<x:xmpmeta>Fernando, in Lisboa</x:xmpmeta>"].concat();
+        [
+            said(b"ftyp", "isomiso2mp41"),
+            said(b"mdat", "the video itself, which is long"),
+            video_box(b"moov", &movie.concat()),
+            video_box(b"uuid", &edited),
+        ]
+        .concat()
+    }
+
+    /// What `bytes`, a video's file, is made of: the name of each box,
+    /// in order, those of a movie and of its tracks after it, between
+    /// brackets.
+    fn boxes(bytes: &[u8]) -> String {
+        let mut names = Vec::new();
+        let mut rest = bytes;
+        while rest.len() >= 8 {
+            let said = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            let (starts, length) =
+                if said == 1 { (16, u64::from_be_bytes(rest[8..16].try_into().unwrap()) as usize) } else { (8, said) };
+            let name = String::from_utf8_lossy(&rest[4..8]).to_string();
+            let within = matches!(&rest[4..8], b"moov" | b"trak").then(|| format!("[{}]", boxes(&rest[starts..length])));
+            names.push(format!("{name}{}", within.unwrap_or_default()));
+            rest = &rest[length..];
+        }
+        names.join(" ")
+    }
+
+    #[test]
+    fn a_video_keeps_all_that_is_the_video_where_it_was_and_says_nothing_beside_it() {
+        let laden = laden_video();
+        assert_eq!(
+            boxes(&laden),
+            "ftyp mdat moov[mvhd udta trak[tkhd udta meta mdia] meta trak[tkhd udta meta mdia]] uuid",
+            "as it was made"
+        );
+        let ready = prepare("holiday.mp4".into(), laden.clone()).unwrap();
+        assert_eq!((ready.mime, ready.dim, &ready.blurhash), ("video/mp4", None, &None));
+
+        // Where it was taken, with what, by whom and what it was edited
+        // with are gone, wherever they stood.
+        for said in ["38.7223", "Lisboa", "Fernando", "Fairphone", "ISO6709", "xmpmeta"] {
+            assert!(has(&laden, said.as_bytes()) && !has(&ready.bytes, said.as_bytes()), "{said}");
+        }
+        // Each box that said so is an empty one, as long as it was; and
+        // every other is where it was, as it was.
+        assert_eq!(
+            boxes(&ready.bytes),
+            "ftyp mdat moov[mvhd free trak[tkhd free free mdia] free trak[tkhd free free mdia]] free"
+        );
+        assert_eq!(ready.bytes.len(), laden.len());
+        for kept in ["isomiso2mp41", "the video itself, which is long", "how long it is", "where the pictures is", "sound"] {
+            let at = |bytes: &[u8]| bytes.windows(kept.len()).position(|window| window == kept.as_bytes());
+            assert!(at(&laden).is_some() && at(&ready.bytes) == at(&laden), "{kept}");
+        }
+        // What differs is all zeros now, but for the names of the boxes.
+        let wiped = laden.iter().zip(&ready.bytes).filter(|(before, after)| before != after).map(|(_, after)| *after);
+        assert!(wiped.clone().count() > 200 && wiped.filter(|byte| *byte != 0).all(|byte| b"free".contains(&byte)));
+
+        // Done again, it is as it is.
+        assert_eq!(prepare("holiday.mp4".into(), ready.bytes.clone()).unwrap().bytes, ready.bytes);
+
+        // A QuickTime file is the same row of boxes, and one made before
+        // such files said what kind they are has no box that says so.
+        let old = [&laden[20..], &video_box(b"wide", b"")[..]].concat();
+        assert_eq!(kind_of(&old, "holiday.mov"), "video/quicktime");
+        let ready = prepare("holiday.mov".into(), old).unwrap();
+        assert!(!has(&ready.bytes, b"38.7223") && !has(&ready.bytes, b"Fernando"));
+        assert!(has(&ready.bytes, b"the video itself"));
+    }
+
+    #[test]
+    fn only_what_a_video_says_beside_itself_is_wiped() {
+        let said = |name: &[u8; 4], what: &str| video_box(name, what.as_bytes());
+        let kind = said(b"ftyp", "isomiso2mp41");
+        // A box of the same name elsewhere is not what the movie says:
+        // one at the top of the file is the pictures themselves, of
+        // files that are a row of pictures; and what is called `udta`
+        // further in than a track is the track's own business.
+        let deep = video_box(b"mdia", &said(b"udta", "kept, in a track's media"));
+        let movie = video_box(b"moov", &[said(b"mvhd", "how long"), video_box(b"trak", &deep)].concat());
+        // And a `uuid` box that is not XMP is somebody's own.
+        let own = video_box(b"uuid", &[&[7u8; 16][..], b"kept, somebody's own"].concat());
+        let file = [kind.clone(), said(b"meta", "kept, at the top"), said(b"udta", "kept, at the top too"), movie, own].concat();
+        assert_eq!(prepare("clip.mp4".into(), file.clone()).unwrap().bytes, file);
+
+        // A video that comes in pieces says what it says in each.
+        let piece = video_box(b"moof", &[said(b"mfhd", "which"), video_box(b"traf", &said(b"udta", "Lisboa"))].concat());
+        let pieces = [kind.clone(), piece, said(b"mdat", "a piece of the video")].concat();
+        let ready = prepare("clip.mp4".into(), pieces).unwrap();
+        assert!(!has(&ready.bytes, b"Lisboa") && has(&ready.bytes, b"a piece of the video"));
+
+        // Sound in the same kind of file is no video, and goes as it is:
+        // what it is called and who sings it are what it says there.
+        let song = [said(b"ftyp", "M4A isom"), video_box(b"moov", &said(b"udta", "Fado, by Fernando"))].concat();
+        let sent = prepare("song.m4a".into(), song.clone()).unwrap();
+        assert_eq!((sent.mime, sent.bytes), ("audio/mp4", song));
+    }
+
+    #[test]
+    fn a_video_that_ends_short_is_one_all_the_same_and_one_whose_movie_does_not_add_up_is_refused() {
+        let said = |name: &[u8; 4], what: &str| video_box(name, what.as_bytes());
+        let kind = said(b"ftyp", "isomiso2mp41");
+        let movie = video_box(b"moov", &[said(b"mvhd", "how long"), said(b"udta", "Lisboa")].concat());
+
+        // Cut off while it was recorded: its last box says it is longer
+        // than the file. What is before it is gone through.
+        let mut cut = [kind.clone(), movie.clone(), said(b"mdat", "the video itself, which was to be long")].concat();
+        cut.truncate(cut.len() - 10);
+        let ready = prepare("cut.mp4".into(), cut.clone()).unwrap();
+        assert_eq!(ready.bytes.len(), cut.len());
+        assert!(!has(&ready.bytes, b"Lisboa") && has(&ready.bytes, b"the video itself"));
+
+        // A last box that goes on to the end of the file, as one says
+        // with a length of none; and a few bytes of padding in a movie.
+        let mut to_the_end = said(b"udta", "Lisboa, to the end of the movie");
+        to_the_end[..4].fill(0);
+        let padded = video_box(b"moov", &[said(b"mvhd", "how long"), said(b"udta", "Lisboa"), vec![0; 4]].concat());
+        let open = video_box(b"moov", &[said(b"mvhd", "how long"), to_the_end].concat());
+        for movie in [padded, open] {
+            let ready = prepare("clip.mp4".into(), [kind.clone(), movie].concat()).unwrap();
+            assert!(!has(&ready.bytes, b"Lisboa") && has(&ready.bytes, b"how long"));
+        }
+
+        // A movie whose boxes say they are longer than it is, or too
+        // short to be boxes, is not put together as one: it is refused,
+        // and nothing of it wiped by halves.
+        let mut longer = movie.clone();
+        longer[8 + 16 + 3] += 40;
+        let mut shorter = movie.clone();
+        shorter[8 + 16 + 3] = 4;
+        let mut in_a_track = video_box(b"moov", &video_box(b"trak", &said(b"udta", "Lisboa")));
+        in_a_track[8 + 8 + 3] += 1;
+        for broken in [longer, shorter, in_a_track] {
+            let file = [kind.clone(), broken].concat();
+            assert_eq!(prepare("broken.mp4".into(), file.clone()), Err(MediaError::Unreadable));
+            assert_eq!(wipe_video(&mut file.clone()), None);
+        }
+        // What is no row of boxes at all is not known to be anything.
+        let mut noise = b"not a video, whatever it is called".to_vec();
+        assert_eq!(wipe_video(&mut noise), Some(()));
+        assert_eq!(noise, b"not a video, whatever it is called");
     }
 
     #[test]

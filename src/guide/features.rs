@@ -751,8 +751,19 @@
 //! picture. The picture data is not touched, so nothing of the picture is
 //! lost; its colour profile, transparency and animation stay, and so does
 //! which way up it is, alone. A picture whose file can't be taken apart
-//! this way is not sent. **Videos and other files are sent as they are**:
-//! a video may say where it was taken.
+//! this way is not sent.
+//!
+//! Before an MP4 or a QuickTime video is sent, what it says beside the
+//! video is wiped where it stands: where it was taken, with what, by
+//! whom, its title and comments, what it was edited with (the `udta` and
+//! `meta` boxes of the movie and of each of its tracks, and XMP). The
+//! file stays as long as it was and the video is not touched; one whose
+//! movie can't be gone through this way is not sent. **Not all a video
+//! may say is there**, and this stays: when it was made; where it was
+//! at each moment, where a camera records that as a track of its own (an
+//! action camera's telemetry, some phones'); and the names of what its
+//! pictures and sound were written with. A video in any other format
+//! (WebM, Matroska) and every other file are sent as they are.
 //!
 //! Where: [`crate::media`].
 //!
