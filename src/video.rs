@@ -98,7 +98,7 @@
 
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use cosmic::iced::Size;
@@ -584,12 +584,47 @@ struct Reading<S> {
     failed: Option<Unfetched>,
 }
 
+/// What keeps a video from being read before what decodes it can take
+/// what is read. GStreamer starts what reads a video (`urisourcebin`)
+/// before what decodes it (`decodebin3`), and whatever is read in
+/// between is thrown away with nothing said: the picture then never
+/// comes, and neither does a reason. It takes a video that is quick
+/// to read and a machine with much else to do, which is what a test
+/// of this is run on. (Seen with GStreamer 1.28, one time in thirty
+/// with a hundred of the test at once.)
+///
+/// Shut until it is opened, which is once the video has been told to
+/// go to its first picture.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl Gate {
+    fn open(&self) {
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        self.opened.notify_all();
+    }
+
+    /// Wait for it to be open, and no longer than `until`: whoever was
+    /// to open it has given up on the video by then.
+    fn wait(&self, until: Instant) {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let left = until.saturating_duration_since(Instant::now());
+        drop(self.opened.wait_timeout_while(open, left, |open| !*open));
+    }
+}
+
 /// Have `source`, which is what GStreamer reads from when it is given
 /// an address that says so (`appsrc://`), read from `reading`: wherever
 /// in the file it is asked to, and as much as it is asked for, so that
 /// nothing is fetched but what is read. A read that fails ends the file
 /// there, and is said.
-fn read_through<S>(source: &gst_app::AppSrc, reading: &Arc<Mutex<Reading<S>>>)
+///
+/// Nothing is read before `started` is open, or `until` has come (see
+/// [`Gate`]).
+fn read_through<S>(source: &gst_app::AppSrc, reading: &Arc<Mutex<Reading<S>>>, started: &Arc<Gate>, until: Instant)
 where
     S: FnMut(u64, u64) -> Result<Sent, Unfetched> + Send + 'static,
 {
@@ -597,7 +632,7 @@ where
     source.set_stream_type(gst_app::AppStreamType::RandomAccess);
     source.set_format(gst::Format::Bytes);
     source.set_size(i64::try_from(length).unwrap_or(-1));
-    let (sought, wanted) = (reading.clone(), reading.clone());
+    let (sought, wanted, started) = (reading.clone(), reading.clone(), started.clone());
     source.set_callbacks(
         gst_app::AppSrcCallbacks::builder()
             .seek_data(move |_, to| {
@@ -605,6 +640,7 @@ where
                 true
             })
             .need_data(move |source, length| {
+                started.wait(until);
                 let mut reading = wanted.lock().unwrap_or_else(PoisonError::into_inner);
                 let at = reading.at;
                 match reading.partial.read(at, length as usize) {
@@ -671,11 +707,12 @@ where
     let reading = Arc::new(Mutex::new(Reading { partial, at: 0, failed: None }));
     let sink = frame_sink();
     let playbin = playbin_for("appsrc://", &converted_into(&sink).map_err(Unfetched::for_good)?).map_err(Unfetched::for_good)?;
-    let read_from = reading.clone();
+    let started = Arc::new(Gate::default());
+    let (read_from, once) = (reading.clone(), started.clone());
     playbin.connect("source-setup", false, move |values| {
         let source = values.get(1).and_then(|value| value.get::<gst::Element>().ok());
         if let Some(source) = source.and_then(|source| source.downcast::<gst_app::AppSrc>().ok()) {
-            read_through(&source, &read_from);
+            read_through(&source, &read_from, &once, until);
         }
         None
     });
@@ -697,7 +734,13 @@ where
         None
     });
     let held = Held { playbin, sink, until };
-    let taken = picture_of(&held);
+    // Told to go to its first picture and stay there. Only once it has
+    // been told, whether or not it will, is it read: what decodes it is
+    // there to take what is read by then, and what reads it is not left
+    // waiting where it could not be stopped.
+    let told = held.playbin.set_state(gst::State::Paused);
+    started.open();
+    let taken = told.map_err(|e| Unfetched::for_good(e.to_string())).and_then(|_| picture_of(&held));
     // Stopped before what it was read through is looked at: nothing
     // reads from it any more.
     drop(held);
@@ -710,11 +753,10 @@ where
     }
 }
 
-/// The picture that stands for the video `held` is of, which is yet to
-/// be told to do anything: its first, or one further in (see
-/// [`STILL_AT`]).
+/// The picture that stands for the video `held` is of, which has been
+/// told to go to its first and nothing else: that, or one further in
+/// (see [`STILL_AT`]).
 fn picture_of(held: &Held) -> Result<Frame, Unfetched> {
-    held.playbin.set_state(gst::State::Paused).map_err(|e| Unfetched::for_good(e.to_string()))?;
     held.settle()?;
     let mut best = held.picture();
     // One that does not say how long it is has no end, or none yet: its
