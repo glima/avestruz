@@ -35,10 +35,17 @@
 //!
 //! Other files go as they are: a GIF, a video, a sound. **A video may say
 //! where it was taken**, and that is not taken out of it here.
+//!
+//! A picture that can be read here is also looked at, for what stands
+//! for it while it is fetched by whoever reads the note: its blurhash
+//! (see [`crate::blurhash`]), of the picture the way up it shows.
 
 use std::io::Cursor;
 
-use image::ImageFormat;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageFormat};
+
+use crate::blurhash::Blurhash;
 
 /// The largest file that is attached. It is read into memory whole, to be
 /// hashed and sent.
@@ -59,6 +66,28 @@ pub struct Media {
     /// How wide and how tall it shows, in pixels, if it is a picture that
     /// could be measured.
     pub dim: Option<(u32, u32)>,
+    /// What stands for it until it is fetched, if it is a picture that
+    /// could be read.
+    pub blurhash: Option<Blurhash>,
+}
+
+/// How many pixels the longer side of a picture is made, at the most,
+/// before its blurhash is worked out: what a blurhash says of a picture
+/// is all there in one this small, and the working out goes by how many
+/// pixels there are.
+const BLURHASH_SIDE: u32 = 64;
+
+/// The blurhash of `picture`, which `orientation` says which way up it
+/// shows, as EXIF counts them, if anything does.
+fn blurhash_of(picture: &DynamicImage, orientation: Option<u16>) -> Option<Blurhash> {
+    let mut small = picture.thumbnail(BLURHASH_SIDE, BLURHASH_SIDE);
+    let shown = orientation.and_then(|orientation| u8::try_from(orientation).ok()).and_then(Orientation::from_exif);
+    if let Some(shown) = shown {
+        small.apply_orientation(shown);
+    }
+    // What is seen through is taken for the colour written under it.
+    let small = small.to_rgb8();
+    Blurhash::of(small.as_raw(), small.width(), small.height())
 }
 
 /// Why a file is not attached.
@@ -130,23 +159,28 @@ pub fn prepare(name: String, bytes: Vec<u8>) -> Result<Media, MediaError> {
         _ => None,
     };
     let Some((bare, format)) = bared else {
-        // Not cleaned: measured by its header, if it is a picture at all.
-        let measured = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok();
-        let dim = measured.and_then(|reader| reader.into_dimensions().ok());
-        return Ok(Media { name, bytes, mime, dim });
+        // Not cleaned: measured by its header, if it is a picture at
+        // all, and looked at, if it is one that can be read here (the
+        // first of a GIF's).
+        let read = || image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok();
+        let dim = read().and_then(|reader| reader.into_dimensions().ok());
+        let blurhash = dim.and_then(|_| read()?.decode().ok()).and_then(|picture| blurhash_of(&picture, None));
+        return Ok(Media { name, bytes, mime, dim, blurhash });
     };
     let bare = bare.ok_or(MediaError::Unreadable)?;
-    let decoded =
-        |bytes: &[u8]| image::load_from_memory_with_format(bytes, format).ok().map(|picture| (picture.width(), picture.height()));
-    let dim = match decoded(&bare.bytes) {
-        // Shown on its side, it is as wide as it is written tall.
-        Some((width, height)) if bare.orientation.is_some_and(|orientation| orientation >= 5) => Some((height, width)),
-        Some(size) => Some(size),
+    let decoded = |bytes: &[u8]| image::load_from_memory_with_format(bytes, format).ok();
+    let (dim, blurhash) = match decoded(&bare.bytes) {
+        Some(picture) => {
+            // Shown on its side, it is as wide as it is written tall.
+            let on_its_side = bare.orientation.is_some_and(|orientation| orientation >= 5);
+            let dim = if on_its_side { (picture.height(), picture.width()) } else { (picture.width(), picture.height()) };
+            (Some(dim), blurhash_of(&picture, bare.orientation))
+        }
         // What can't be decoded either way is not for this to judge.
-        None if decoded(&bytes).is_none() => None,
+        None if decoded(&bytes).is_none() => (None, None),
         None => return Err(MediaError::Damaged),
     };
-    Ok(Media { name, bytes: bare.bytes, mime, dim })
+    Ok(Media { name, bytes: bare.bytes, mime, dim, blurhash })
 }
 
 /// A picture's file with nothing in it but the picture, and which way up
@@ -454,6 +488,7 @@ mod tests {
         JPEG_EXIF, MAX_BYTES, MediaError, PNG_SIGNATURE, bare_jpeg, bare_png, bare_webp, kind_of, orientation_in,
         orientation_only, png_chunk, png_crc, prepare,
     };
+    use crate::blurhash::Blurhash;
     use image::metadata::Orientation;
     use image::{DynamicImage, ImageDecoder, ImageFormat, Rgb, RgbImage};
     use std::io::Cursor;
@@ -747,6 +782,33 @@ mod tests {
         let clip = b"\0\0\0\x20ftypisom and the rest of a video".to_vec();
         let video = prepare("clip.mp4".into(), clip.clone()).unwrap();
         assert_eq!((video.mime, video.dim, video.bytes), ("video/mp4", None, clip));
+
+        // Each picture has what stands for it, with more waves along the
+        // side that shows longer (its first figure says how many): down
+        // one that lies on its side as written, and across the others.
+        let first = |blurhash: &Option<Blurhash>| blurhash.as_ref().map(|blurhash| blurhash.as_str().chars().next());
+        assert_eq!(first(&sideways.blurhash), Some(Some('T')));
+        assert_eq!(first(&upright.blurhash), Some(Some('L')));
+        assert_eq!(first(&as_it_is.blurhash), Some(Some('L')));
+        assert_eq!(video.blurhash, None, "what is no picture has none");
+    }
+
+    #[test]
+    fn what_stands_for_a_picture_is_of_the_picture_the_way_up_it_shows() {
+        use super::blurhash_of;
+        // Dark at the left and light at the right, as written.
+        let written = DynamicImage::ImageRgb8(RgbImage::from_fn(60, 40, |x, _| Rgb([(x * 4) as u8; 3])));
+        let drawn = |orientation: Option<u16>| blurhash_of(&written, orientation).unwrap().pixels(3, 3);
+        let light = |pixels: &[u8], x: usize, y: usize| pixels[(x + y * 3) * 4];
+        let as_written = drawn(None);
+        assert!(light(&as_written, 2, 1) > light(&as_written, 0, 1).saturating_add(100), "{as_written:?}");
+        // Turned a quarter to show upright (6), what was at the left is
+        // at the top, and it is taller than wide.
+        let turned = drawn(Some(6));
+        assert!(light(&turned, 1, 2) > light(&turned, 1, 0).saturating_add(100), "{turned:?}");
+        assert!(blurhash_of(&written, Some(6)).unwrap().as_str().starts_with('T'));
+        // An orientation that is none of the eight turns nothing.
+        assert_eq!(blurhash_of(&written, Some(9)), blurhash_of(&written, None));
     }
 
     #[test]

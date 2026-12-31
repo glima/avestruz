@@ -346,7 +346,12 @@ impl Answer {
             .filter(|media| media.kind.as_deref() == Some("photo"))
             .filter_map(|media| {
                 let url = fetched(media.media_url_https.clone())?;
-                Some(NoteImage { label: url.clone(), url, size: media.original_info.as_ref().and_then(Dimensions::size) })
+                Some(NoteImage {
+                    label: url.clone(),
+                    url,
+                    size: media.original_info.as_ref().and_then(Dimensions::size),
+                    blur: None,
+                })
             })
             .take(MAX_PICTURES)
             .collect();

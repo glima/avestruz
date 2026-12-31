@@ -36,6 +36,7 @@ use std::collections::HashMap;
 
 use nostr_sdk::prelude::{EventId, Nip21, NostrParser, PublicKey, RelayUrl, ToBech32, Token, Url};
 
+use crate::blurhash::Blurhash;
 use crate::http;
 use crate::nostr::app::AppLink;
 use crate::nostr::article::ArticleLink;
@@ -265,6 +266,9 @@ pub struct NoteImage {
     /// Its size in pixels, when the note says (NIP-92 `imeta`). Lets the row
     /// keep room for it before it has loaded.
     pub size: Option<(u32, u32)>,
+    /// What stands for it in that room until it has, when the note says
+    /// (its `blurhash` there).
+    pub blur: Option<Blurhash>,
 }
 
 /// A video a note carries: a link to one, played under the text rather
@@ -303,6 +307,9 @@ pub struct Attachment {
     /// A picture that stands for it (`image`, or else `thumb`), if it is
     /// one that would be fetched.
     pub picture: Option<String>,
+    /// What stands for it until it is fetched (`blurhash`), if it is
+    /// one that can be drawn.
+    pub blur: Option<Blurhash>,
 }
 
 /// An emoji a note, a reaction or a profile brings with it (NIP-30): a
@@ -770,8 +777,9 @@ impl<'a> Builder<'a> {
         if self.content.images.len() >= most {
             return;
         }
-        let size = self.said_of(url).and_then(|said| said.size);
-        self.content.images.push(NoteImage { url: url.to_string(), label: link_label(url), size });
+        let said = self.said_of(url);
+        let (size, blur) = (said.and_then(|said| said.size), said.and_then(|said| said.blur.clone()));
+        self.content.images.push(NoteImage { url: url.to_string(), label: link_label(url), size, blur });
         self.place(Segment::Picture(self.content.images.len() - 1));
     }
 
@@ -1551,6 +1559,7 @@ pub fn imeta(tag: &[String]) -> Option<Attachment> {
             Some(("dim", value)) => said.size = parse_dimensions(value.trim()),
             Some(("image", value)) => said.picture = https(value),
             Some(("thumb", value)) => thumb = https(value),
+            Some(("blurhash", value)) => said.blur = Blurhash::parse(value.trim()),
             _ => {}
         }
     }
@@ -2178,7 +2187,12 @@ mod tests {
         assert_eq!(content.images_under(false).count(), 0, "it stands in the text, and not under it too");
         assert_eq!(
             content.images,
-            [NoteImage { url: "https://example.com/cat.JPG?size=large".into(), label: "example.com/cat.JPG".into(), size: None }]
+            [NoteImage {
+                url: "https://example.com/cat.JPG?size=large".into(),
+                label: "example.com/cat.JPG".into(),
+                size: None,
+                blur: None
+            }]
         );
 
         // In the middle of the text, it stands between what is before it
@@ -2448,6 +2462,8 @@ mod tests {
                 kind: Some("video/mp4".into()),
                 size: Some((1920, 1080)),
                 picture: Some("https://example.com/poster.jpg".into()),
+                // Cut short, it is none that can be drawn.
+                blur: None,
             }
         );
 
@@ -2499,6 +2515,24 @@ mod tests {
         let content = parse_attached("https://example.com/cat.png https://example.com/dog.png", 100, &[known]);
         assert_eq!(content.images[0].size, Some((1200, 800)));
         assert_eq!(content.images[1].size, None);
+    }
+
+    #[test]
+    fn imeta_tags_give_pictures_what_stands_for_them_until_they_are_there() {
+        let blurhash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+        let said = |blurhash: &str| {
+            let fields = ["imeta", "url https://example.com/cat.png", "dim 1200x800", &format!("blurhash {blurhash}")];
+            imeta(&tag(&fields)).unwrap()
+        };
+        let content = parse_attached("https://example.com/cat.png https://example.com/dog.png", 100, &[said(blurhash)]);
+        assert_eq!(content.images[0].blur.as_ref().map(|blur| blur.as_str()), Some(blurhash));
+        assert_eq!(content.images[1].blur, None, "of the one it is said of");
+        // One that can't be drawn is not kept, and the rest of what the
+        // tag says is: a figure short, and a character that is none.
+        for broken in [&blurhash[1..], "LEHV6nWB2yk8pyo0adR*.7kCMd j", ""] {
+            let said = said(broken);
+            assert_eq!((said.blur, said.size), (None, Some((1200, 800))), "{broken:?}");
+        }
     }
 
     #[test]
@@ -2929,7 +2963,8 @@ mod tests {
         let body = "A paragraph on\ntwo lines.\n\n![a bird](https://example.com/bird.png)\n\nAnd more, \
             see https://example.com/a/page for it.\n\n| Bird |\n|---|\n| ![one](https://example.com/in-a-table.png) |";
         let article = parse_article(body, &Tagged::default());
-        let picture = |url: &str| NoteImage { url: url.to_string(), label: link_label(&Url::parse(url).unwrap()), size: None };
+        let picture =
+            |url: &str| NoteImage { url: url.to_string(), label: link_label(&Url::parse(url).unwrap()), size: None, blur: None };
         assert_eq!(article.segments.first(), Some(&Segment::Text("A paragraph on two lines.".to_string())));
         assert_eq!(article.segments.get(1), Some(&Segment::Picture(0)));
         assert!(

@@ -44,7 +44,9 @@
 //! What the note then carries is the file's address, in its text, and an
 //! `imeta` tag (NIP-92) that says of that address what whoever shows the
 //! note would otherwise have to fetch the file to know: what kind of file
-//! it is, how large, its hash, and for a picture its width and height.
+//! it is, how large, its hash, and for a picture its width and height
+//! and what stands for it until it is fetched (its blurhash: see
+//! [`crate::blurhash`]).
 //!
 //! No server is built in, and no list is written that the account did not
 //! ask for: where its files go is for the account to say.
@@ -392,11 +394,13 @@ pub struct Attachment {
 
 /// What a note says of the link `url` (NIP-92): that it is to `media`,
 /// whose hash there is `hash`. Its kind, its hash, its size, and for a
-/// picture that was measured its width and height.
+/// picture that was measured its width and height, and for one that was
+/// read what stands for it until it is fetched.
 pub fn imeta(url: &str, media: &Media, hash: &str) -> Tag {
     let mut fields =
         vec![format!("url {url}"), format!("m {}", media.mime), format!("x {hash}"), format!("size {}", media.bytes.len())];
     fields.extend(media.dim.map(|(width, height)| format!("dim {width}x{height}")));
+    fields.extend(media.blurhash.as_ref().map(|blurhash| format!("blurhash {}", blurhash.as_str())));
     Tag::custom(IMETA_TAG, fields)
 }
 
@@ -577,7 +581,7 @@ mod tests {
     /// A picture large enough to be sent in several pieces.
     fn picture() -> Media {
         let bytes = (0..200_000u32).map(|nth| (nth % 251) as u8).collect();
-        Media { name: "holiday.png".into(), bytes, mime: "image/png", dim: Some((640, 480)) }
+        Media { name: "holiday.png".into(), bytes, mime: "image/png", dim: Some((640, 480)), blurhash: None }
     }
 
     #[test]
@@ -591,6 +595,10 @@ mod tests {
 
         let unmeasured = imeta("https://cdn.example.com/abc.mp4", &Media { mime: "video/mp4", dim: None, ..picture() }, "abc");
         assert_eq!(unmeasured.as_slice().len(), 5, "what was not measured is not said");
+        // What stands for a picture that was read, after its size.
+        let blurhash = crate::blurhash::Blurhash::parse("LEHV6nWB2yk8pyo0adR*.7kCMdnj");
+        let read = imeta("https://cdn.example.com/abc.png", &Media { blurhash, ..picture() }, "abc");
+        assert_eq!(read.as_slice()[5..], ["dim 640x480", "blurhash LEHV6nWB2yk8pyo0adR*.7kCMdnj"]);
         assert_eq!(imeta_url(&Tag::parse(["t", "url https://cdn.example.com/abc.png"]).unwrap()), None);
         assert_eq!(imeta_url(&Tag::parse(["imeta", "m image/png"]).unwrap()), None);
     }

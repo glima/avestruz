@@ -731,10 +731,15 @@
 //! far it has got, and can be called off; when it is there its address
 //! goes at the end of the text, and the note says of it what kind of file
 //! it is, its hash, its size and a picture's width and height (`imeta`,
-//! NIP-92). Taking the address out of the text takes the file out of the
-//! note. Files of up to 100 MB are attached.
+//! NIP-92). Of a picture it says what it looks like from far off as
+//! well (its blurhash, in the same tag): a few dozen characters that
+//! whoever reads the note can show in the picture's place while it is
+//! fetched. It is of the picture the way up it shows; of a GIF, of its
+//! first frame; and a picture in a format that is not read here (AVIF,
+//! HEIC, a drawing) goes without. Taking the address out of the text
+//! takes the file out of the note. Files of up to 100 MB are attached.
 //!
-//! Where: [`crate::handlers::media`], [`crate::nostr::blossom`].
+//! Where: [`crate::handlers::media`], [`crate::nostr::blossom`], [`crate::blurhash`].
 //!
 //! # Metadata stripped
 //!
@@ -1319,6 +1324,11 @@
 //! other and are as tall as that makes them, unless they are narrower than
 //! that themselves: a picture is made smaller to fit, never larger. They
 //! keep their room while they load when the note says how large they are.
+//! A note that also says what the picture looks like from far off (a
+//! `blurhash` in its `imeta` tag) has that in the room meanwhile: the
+//! picture out of focus, in its own colours. One that says so without
+//! saying how large the picture is has the room as ever, with nothing in
+//! it, and so has one whose blurhash is not put together as one is.
 //! A spinner turns in that room until the picture is there, as in the
 //! room of any picture that is on its way: the one across a profile or
 //! an app's card, an article's, a profile picture shown large.

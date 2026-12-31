@@ -87,7 +87,7 @@
 //! | What would move the list | What keeps it still | Where |
 //! |---|---|---|
 //! | Notes arriving at the top | They wait, and are offered by a button | [`Pending`](crate::nostr::feed::Pending) |
-//! | A picture arriving in a row | The row holds its room from the start, when the note says how large it is | [`MediaPlaceholder`](crate::views::components::media_placeholder) |
+//! | A picture arriving in a row | The row holds its room from the start, when the note says how large it is, with what the note says the picture looks like in it | [`MediaPlaceholder`](crate::views::components::media_placeholder), [`crate::blurhash`] |
 //! | A link's preview arriving | Its card is the same height before, after, and for every page | [`crate::views::components::link_preview`](mod@crate::views::components::link_preview) |
 //! | A video being played | Its room is settled from what the note says of it, before anything of it is fetched, and what plays is fitted inside | [`box_size`](crate::video::box_size) |
 //! | A quoted note arriving | It is looked for before the note quoting it is shown at all | [`crate::views::components::quoted_note`](mod@crate::views::components::quoted_note) |
@@ -402,9 +402,11 @@
 //! - YouTube in more than its smallest size, which takes playing
 //!   pictures and sound from two streams; its playlists.
 //! - Taking what a video says of where it was made out of it before it
-//!   is attached; a thumbnail for a picture attached (`thumbhash`,
-//!   `blurhash`); dropping a file on the composer; deleting a file from
+//!   is attached; dropping a file on the composer; deleting a file from
 //!   a media server.
+//! - A blurhash in the room of a video, or of a picture whose note does
+//!   not say how large it is; a `thumbhash`, for which NIP-94 has no
+//!   field.
 //! - Showing a picture the way up its EXIF says it is.
 //! - Taking a reaction back.
 //! - Drawing the colour glyphs that are gradients ([`crate::fonts`]):

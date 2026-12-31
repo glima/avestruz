@@ -592,7 +592,9 @@ pub fn said_copied<'a>(picture: Element<'a, Message>, size: u16) -> Element<'a, 
 }
 
 /// One of a note's images: the picture, once it is here; the room it will
-/// take, until then; and if it can't be had, the link it came as.
+/// take, until then, with what the note says it looks like from far off
+/// in it, if it says that and how large the picture is; and if it can't
+/// be had, the link it came as.
 pub(super) fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { images, accent, sizes, .. } = *context;
     match images.get(&image.url, ImageShape::Original) {
@@ -607,7 +609,11 @@ pub(super) fn note_image<'a>(image: &'a NoteImage, context: &RowContext<'a>) -> 
             }
             said_copied(picture.into(), sizes.time())
         }
-        ImageState::Loading => waiting(MediaPlaceholder::new(image.size, NOTE_IMAGE_FALLBACK_HEIGHT).radius(NOTE_IMAGE_RADIUS)),
+        ImageState::Loading => waiting(match (image.size, &image.blur) {
+            // Laid out as the picture will be: by the size the note says.
+            (Some((width, height)), Some(blur)) => Picture::of(images.blur(blur), width, height).radius(NOTE_IMAGE_RADIUS).into(),
+            _ => Element::from(MediaPlaceholder::new(image.size, NOTE_IMAGE_FALLBACK_HEIGHT).radius(NOTE_IMAGE_RADIUS)),
+        }),
         ImageState::Failed => link_line(&image.url, &image.label, accent, sizes.text()),
     }
 }
@@ -4295,6 +4301,103 @@ mod tests {
             let arrived = measured_height_with(&with_picture, &images_with(url, size), SIZE, WIDTH);
             assert!((arrived - loading).abs() < 0.01, "nothing moves when a picture of {size:?} arrives: {arrived}");
         }
+    }
+
+    #[test]
+    fn what_a_note_says_a_picture_looks_like_stands_in_the_room_kept_for_it() {
+        let url = "https://example.com/cat.png";
+        let blur = crate::blurhash::Blurhash::parse("LEHV6nWB2yk8pyo0adR*.7kCMdnj");
+        assert!(blur.is_some());
+        // Wide, tall and small: with it there, the room is the room
+        // there is without it, and the room the picture then takes.
+        for size in [(1200, 800), (1000, 3000), (200, 100)] {
+            let mut bare = note(&format!("a cat\n{url}"));
+            bare.content.images[0].size = Some(size);
+            let mut said = bare.clone();
+            said.content.images[0].blur = blur.clone();
+
+            let tall = shown_size(size, WIDTH).height;
+            let room = |note: &Note, images: &ImageStore| -> Vec<(f32, f32)> {
+                parts_as_tall_as(note, images, tall).iter().map(|part| (part.x, part.width)).collect()
+            };
+            let arrived = room(&bare, &images_with(url, size));
+            assert!(!arrived.is_empty(), "a picture of {size:?} is {tall} tall");
+            assert!(room(&said, &no_images()).iter().any(|part| arrived.contains(part)), "of {size:?}, on its way");
+            let (with, without) = (measured_height(&said), measured_height(&bare));
+            assert!((with - without).abs() < 0.01, "a row is as tall with it as without, of {size:?}: {with} {without}");
+        }
+        // A note that does not say how large the picture is has the room
+        // kept as ever, and nothing in it: what it would look like is
+        // not known to fit.
+        let mut unsized_one = note(&format!("a cat\n{url}"));
+        let without = measured_height(&unsized_one);
+        unsized_one.content.images[0].blur = blur;
+        assert!((measured_height(&unsized_one) - without).abs() < 0.01);
+    }
+
+    #[test]
+    fn what_a_note_says_a_picture_looks_like_is_drawn_until_the_picture_is_there() {
+        use cosmic::iced::core::renderer::{Headless, Style as Drawn};
+
+        // One colour all over, which nothing else in a row is; of a
+        // picture two hundred by a hundred.
+        const SAID: [u8; 3] = [0xd5, 0x1e, 0x78];
+        let url = "https://example.com/cat.png";
+        let mut said = note(url);
+        said.content.images[0].size = Some((200, 100));
+        let bare = said.clone();
+        said.content.images[0].blur = crate::blurhash::Blurhash::parse("00OZZy");
+        assert!(said.content.images[0].blur.is_some());
+
+        // How many pixels of the row of `note` are that colour, near
+        // enough, with `images` what there is of pictures.
+        let of_that_colour = |note: &Note, images: &ImageStore| -> usize {
+            let (profiles, previews) = (HashMap::new(), no_previews());
+            let (engagement, seen_on) = (HashMap::new(), HashMap::new());
+            let (videos, expanded) = (Videos::default(), Expanded::default());
+            let context = RowContext {
+                profiles: &profiles,
+                images,
+                previews: &previews,
+                videos: &videos,
+                engagement: &engagement,
+                seen_on: &seen_on,
+                now: 0,
+                accent: Color::WHITE,
+                can_publish: true,
+                repost_menu: None,
+                share_menu: None,
+                who: None,
+                via: None,
+                seen: None,
+                reacting: Reacting::NONE,
+                expanded: &expanded,
+                marked: None,
+                share_copied: None,
+                site_opening: None,
+                picture_copied: None,
+                bookmarking: Bookmarking::Unavailable,
+                menu_open: false,
+                sizes: RowSizes::new(SIZE),
+            };
+            let mut renderer = crate::views::components::testing::renderer();
+            let mut interface =
+                UserInterface::build(note_row(note, &context), Size::new(WIDTH, 300.0), Cache::new(), &mut renderer);
+            let style = Drawn { icon_color: Color::WHITE, text_color: Color::WHITE, scale_factor: 1.0 };
+            interface.draw(&mut renderer, &cosmic::Theme::dark(), &style, mouse::Cursor::Unavailable);
+            let pixels = renderer.screenshot(Size::new(WIDTH as u32, 300), 1.0, Color::BLACK);
+            let near = |pixel: &[u8]| pixel.iter().zip(SAID).all(|(shade, said)| shade.abs_diff(said) <= 2);
+            pixels.chunks_exact(4).filter(|pixel| near(pixel)).count()
+        };
+
+        // On its way, it fills the room kept for the picture, but for
+        // the corners, which are round, and what turns in the middle.
+        let filled = of_that_colour(&said, &no_images());
+        assert!(filled > 200 * 100 * 9 / 10 && filled <= 200 * 100, "{filled} of {} pixels", 200 * 100);
+        // Not where the note does not say; and not once the picture is
+        // there.
+        assert_eq!(of_that_colour(&bare, &no_images()), 0);
+        assert_eq!(of_that_colour(&said, &images_with(url, (200, 100))), 0);
     }
 
     #[test]

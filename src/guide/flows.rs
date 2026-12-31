@@ -590,7 +590,9 @@
 //! is on screen is ever asked for. Link previews go the same road with
 //! their own store. A picture's room is held before it arrives when the
 //! note says how large it is, so the row is the same height before and
-//! after.
+//! after; and what the note says the picture looks like from far off
+//! (its blurhash) is in that room until then, drawn from the note alone,
+//! with nothing asked for.
 //!
 //! Where: [`crate::requests`], [`crate::images`], [`crate::previews`],
 //! [`crate::handlers::images`], [`crate::handlers::previews`],

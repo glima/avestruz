@@ -80,6 +80,12 @@
 //! its file, as such a picture is. The pictures beside links stay
 //! still: their first frame.
 //!
+//! While a picture in a note is on its way, what the note says it looks
+//! like from far off stands in its room, if the note says (its blurhash:
+//! see [`crate::blurhash`]). That is drawn once, small, and kept (see
+//! [`ImageStore::blur`]); the renderer makes it the size of the room,
+//! which is all the blur there is to it.
+//!
 //! Addresses come from whoever wrote a profile or a note. They are fetched
 //! as everything is (see [`crate::http`]), and both the download and the
 //! decoded picture are capped.
@@ -126,7 +132,7 @@
 //! The pages notes link to are asked again the same way (see
 //! [`crate::previews`]).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Cursor;
@@ -136,6 +142,7 @@ use std::time::SystemTime;
 use cosmic::widget::image::Handle;
 use tokio::sync::mpsc;
 
+use crate::blurhash::Blurhash;
 use crate::disk_cache::DiskCache;
 use crate::http::{self, Unfetched};
 use crate::playing::{self, Played};
@@ -1233,15 +1240,54 @@ pub struct ImageStore {
     /// The decoded bytes held, and how many may be.
     bytes: usize,
     budget: usize,
+    /// What stands for pictures that are on their way, as drawn (see
+    /// [`Self::blur`]).
+    blurs: RefCell<HashMap<Blurhash, Handle>>,
 }
+
+/// How many pixels a side what stands for a picture on its way is drawn
+/// at: it is a few slow waves of colour, and made the size of its room
+/// it looks no different drawn larger.
+const BLUR_SIDE: u32 = 32;
+
+/// How many of those are kept at the most, a few kilobytes each. They
+/// are all let go of then: the ones in view are drawn again.
+const BLURS_KEPT: usize = 256;
 
 impl ImageStore {
     /// An empty store keeping at most `budget` decoded bytes, and the
     /// receiving end of its requests.
     pub fn new(budget: usize) -> (Self, mpsc::Receiver<ImageRequest>) {
         let (requests, receiver) = Requests::new(REQUEST_QUEUE, MAX_IN_FLIGHT);
-        let store = Self { loaded: HashMap::new(), failed: HashMap::new(), requests, clock: Cell::new(0), bytes: 0, budget };
+        let store = Self {
+            loaded: HashMap::new(),
+            failed: HashMap::new(),
+            requests,
+            clock: Cell::new(0),
+            bytes: 0,
+            budget,
+            blurs: RefCell::default(),
+        };
         (store, receiver)
+    }
+
+    /// What `blurhash` says a picture looks like from far off, drawn:
+    /// to stand in the picture's room until it is there. Square,
+    /// whatever the picture is: it is made the size of that room. Drawn
+    /// the first time it is asked for, and the same picture from then
+    /// on, so that the renderer keeps one copy of it and not one a
+    /// frame.
+    pub fn blur(&self, blurhash: &Blurhash) -> Handle {
+        let mut blurs = self.blurs.borrow_mut();
+        if let Some(drawn) = blurs.get(blurhash) {
+            return drawn.clone();
+        }
+        if blurs.len() >= BLURS_KEPT {
+            blurs.clear();
+        }
+        let drawn = Handle::from_rgba(BLUR_SIDE, BLUR_SIDE, blurhash.pixels(BLUR_SIDE, BLUR_SIDE));
+        blurs.insert(blurhash.clone(), drawn.clone());
+        drawn
     }
 
     /// The picture at `url`, in the form `shape`, if it is loaded; otherwise
@@ -1395,6 +1441,34 @@ mod tests {
         assert!(matches!(store.get("https://a", ImageShape::Circle), ImageState::Loading));
         assert_eq!(requests.try_recv().ok(), Some(ImageRequest { url: "https://a".into(), shape: ImageShape::Circle }));
         assert!(is_ready(&store, "https://a"));
+    }
+
+    #[test]
+    fn what_stands_for_a_picture_on_its_way_is_drawn_once_and_small() {
+        use crate::blurhash::Blurhash;
+        let (store, mut requests) = ImageStore::new(1_000);
+        let (one, other) = (Blurhash::parse("LEHV6nWB2yk8pyo0adR*.7kCMdnj").unwrap(), Blurhash::parse("00OZZy").unwrap());
+        let drawn = store.blur(&one);
+        let Handle::Rgba { width, height, pixels, .. } = &drawn else {
+            unreachable!("it is drawn as pixels");
+        };
+        assert_eq!((*width, *height, pixels.len()), (32, 32, 32 * 32 * 4));
+        // The same picture the next time, and another for another.
+        assert_eq!(store.blur(&one).id(), drawn.id());
+        assert_ne!(store.blur(&other).id(), drawn.id());
+        // Nothing is fetched for it, and it is no part of what is kept
+        // of the pictures themselves.
+        assert!(requests.try_recv().is_err());
+        assert_eq!(store.bytes, 0);
+
+        // No more of them are kept than so many: one more, and those
+        // there were are let go of, to be drawn again when asked for.
+        for nth in 0..super::BLURS_KEPT {
+            let figure = char::from(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[nth % 62]);
+            store.blur(&Blurhash::parse(&format!("00{figure}{:03}", nth / 62)).unwrap());
+        }
+        assert!(store.blurs.borrow().len() <= super::BLURS_KEPT);
+        assert_ne!(store.blur(&one).id(), drawn.id());
     }
 
     #[test]

@@ -11,6 +11,11 @@ fuzz_target!(|data: &str| {
     // the text. Neither may make the parser panic.
     let (tag, text) = data.split_once('\n').unwrap_or(("", data));
     let tag: Vec<String> = tag.split('\t').map(str::to_string).collect();
+    // What the tag says a picture looks like from far off (its
+    // blurhash) is drawn, if it is taken for one that can be.
+    if let Some(blur) = content::imeta(&tag).and_then(|said| said.blur) {
+        let _ = blur.pixels(8, 8);
+    }
     // What it says of what it links to, and an emoji of its own named by
     // some of its words.
     let named: Vec<String> = ["emoji", text.split(':').nth(1).unwrap_or("a"), "https://example.com/a.png"].map(String::from).into();
