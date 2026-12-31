@@ -73,7 +73,7 @@ pub fn stream_card<'a>(link: &'a StreamLink, stream: Option<&'a Stream>, context
         let unknown = Page {
             over: fl!("stream-card").into(),
             badge: None,
-            title: called.map_or_else(|| Cow::Borrowed(link.label.as_str()), Cow::Borrowed),
+            title: called.map_or(Cow::Borrowed(link.label.as_str()), Cow::Borrowed),
             description: Some(fl!("stream-unknown").into()),
             leading: None,
             image: None,
