@@ -157,28 +157,39 @@ pub fn app_card_height(sizes: RowSizes, width: f32) -> f32 {
     2.0 * CARD_BORDER + banner_height(width) + under_banner_height(sizes) + body_height(sizes)
 }
 
+/// Kinds of event that are the same to whoever reads, and what they are
+/// called.
+type Named = (&'static [u16], fn() -> String);
+
+/// The kinds of event that have a name here. Every kind
+/// [shown here](is_shown) is among them.
+const KINDS_NAMED: [Named; 19] = [
+    (&[0], || fl!("app-kind-profiles")),
+    (&[1], || fl!("app-kind-notes")),
+    (&[6, 16], || fl!("app-kind-reposts")),
+    (&[7], || fl!("app-kind-reactions")),
+    (&[4, 14], || fl!("app-kind-messages")),
+    (&[20], || fl!("app-kind-pictures")),
+    (&[21, 22, 34235, 34236], || fl!("app-kind-videos")),
+    (&[1111], || fl!("app-kind-comments")),
+    (&[5128], || fl!("app-kind-snapshots")),
+    (&[9735], || fl!("app-kind-zaps")),
+    (&[9802], || fl!("app-kind-highlights")),
+    (&[15128, 35128], || fl!("app-kind-websites")),
+    (&[30023], || fl!("app-kind-articles")),
+    (&[30311], || fl!("app-kind-streams")),
+    (&[30402], || fl!("app-kind-listings")),
+    (&[30617], || fl!("app-kind-repository")),
+    (&[33953], || fl!("app-kind-ebooks")),
+    (&[34609], || fl!("app-kind-magazines")),
+    (&[39731], || fl!("app-kind-issues")),
+];
+
 /// What a kind of event an app shows is called, where it is one that
-/// has a name here; and its number, where it is not.
+/// [has a name here](KINDS_NAMED); and its number, where it is not.
 fn kind_named(kind: u16) -> String {
-    match kind {
-        0 => fl!("app-kind-profiles"),
-        1 => fl!("app-kind-notes"),
-        6 | 16 => fl!("app-kind-reposts"),
-        7 => fl!("app-kind-reactions"),
-        4 | 14 => fl!("app-kind-messages"),
-        20 => fl!("app-kind-pictures"),
-        21 | 22 | 34235 | 34236 => fl!("app-kind-videos"),
-        1111 => fl!("app-kind-comments"),
-        5128 => fl!("app-kind-snapshots"),
-        9735 => fl!("app-kind-zaps"),
-        9802 => fl!("app-kind-highlights"),
-        15128 | 35128 => fl!("app-kind-websites"),
-        30023 => fl!("app-kind-articles"),
-        30311 => fl!("app-kind-streams"),
-        30402 => fl!("app-kind-listings"),
-        30617 => fl!("app-kind-repository"),
-        other => fl!("app-kind-other", kind = other),
-    }
+    let named = KINDS_NAMED.iter().find(|(kinds, _)| kinds.contains(&kind));
+    named.map_or_else(|| fl!("app-kind-other", kind = kind), |(_, name)| name())
 }
 
 /// What a label says, whether it is set apart from the others, and
@@ -580,10 +591,11 @@ pub fn app_card<'a>(of: AppShown<'a>, showing: Showing, context: &RowContext<'a>
 
 #[cfg(test)]
 mod tests {
-    use super::{LABEL_GAP, app_chip, flowed, kinds_as_labels};
+    use super::{LABEL_GAP, app_chip, flowed, kind_named, kinds_as_labels};
     use crate::images::ImageStore;
     use crate::messages::Message;
     use crate::nostr::app::App;
+    use crate::nostr::client::is_shown;
     use cosmic::iced::core::{Event, Point, Size, clipboard, mouse};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
     use nostr_sdk::prelude::{EventBuilder, FinalizeEvent, Keys, Kind, Tag};
@@ -664,5 +676,17 @@ mod tests {
         assert_eq!(labels.len(), 4, "both sorts of repost are reposts");
         assert_eq!(apart, [true, true, false, false]);
         assert!(labels[3].says.contains("40000"));
+    }
+
+    #[test]
+    fn every_kind_shown_here_has_a_name() {
+        // What is shown here is known here, so it is not told by its
+        // number: that is for what only another app knows.
+        let unnamed: Vec<u16> = (0..=u16::MAX)
+            .filter(|kind| is_shown(Kind::from_u16(*kind)))
+            .filter(|kind| kind_named(*kind).contains(&kind.to_string()))
+            .collect();
+        assert_eq!(unnamed, [] as [u16; 0]);
+        assert!(is_shown(Kind::from_u16(39731)), "as an issue of a magazine is");
     }
 }
