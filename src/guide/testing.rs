@@ -255,7 +255,7 @@
 //! mkdir -p "$config" && printf '["ws://127.0.0.1:10999"]' > "$config/relays"
 //!
 //! # Outside the panel the button is a small window of its own; the popup opens by the screen's edge.
-//! RUST_LOG=cosmic_applet_avestruz=debug just run
+//! RUST_LOG=cosmic_ext_applet_avestruz=debug just run
 //! ```
 //!
 //! Signing in with an `nsec` there writes to the real keyring, under the

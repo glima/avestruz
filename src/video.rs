@@ -289,7 +289,8 @@ fn frame_of(sample: &gst::Sample) -> Option<Frame> {
 /// second try in one run.
 ///
 /// Before anything is played, what an earlier run left of sound it had
-/// fetched is cleared away (see [`clear_left_over`]).
+/// fetched is cleared away (see [`clear_left_over`]), by whichever name it
+/// ran.
 fn ready() -> Result<(), String> {
     static READY: OnceLock<Result<(), String>> = OnceLock::new();
     READY
@@ -298,6 +299,9 @@ fn ready() -> Result<(), String> {
             if let Some(program) = gst::glib::prgname() {
                 clear_left_over(&gst::glib::user_cache_dir(), &program);
             }
+            // And what a version up to 0.1.9 left, which ran by the name
+            // the data is still kept under: no run of it clears that now.
+            clear_left_over(&gst::glib::user_cache_dir(), crate::config::DATA_NAME);
             Ok(())
         })
         .clone()
@@ -1941,19 +1945,19 @@ mod tests {
 
     #[test]
     fn only_what_gstreamer_left_of_fetched_sound_is_cleared_away() {
-        let program = "cosmic-applet-avestruz";
+        let program = "cosmic-ext-applet-avestruz";
         let cache = std::env::temp_dir().join(format!("avestruz-test-{}-cache", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
-        std::fs::create_dir_all(cache.join("cosmic-applet-avestruz-images")).unwrap();
-        let left = ["cosmic-applet-avestruz-LTGCZ3", "cosmic-applet-avestruz-a1B2c3"];
+        std::fs::create_dir_all(cache.join("cosmic-ext-applet-avestruz-images")).unwrap();
+        let left = ["cosmic-ext-applet-avestruz-LTGCZ3", "cosmic-ext-applet-avestruz-a1B2c3"];
         let kept = [
-            "cosmic-applet-avestruz",
-            "cosmic-applet-avestruz-gpu",
-            "cosmic-applet-avestruz-LTGCZ3x",
-            "cosmic-applet-avestruz-LTG.Z3",
-            "cosmic-applet-avestruzLTGCZ3",
+            "cosmic-ext-applet-avestruz",
+            "cosmic-ext-applet-avestruz-gpu",
+            "cosmic-ext-applet-avestruz-LTGCZ3x",
+            "cosmic-ext-applet-avestruz-LTG.Z3",
+            "cosmic-ext-applet-avestruzLTGCZ3",
             "cosmic-applet-other-LTGCZ3",
-            "other-cosmic-applet-avestruz-LTGCZ3",
+            "other-cosmic-ext-applet-avestruz-LTGCZ3",
         ];
         for name in left.iter().chain(&kept) {
             std::fs::write(cache.join(name), b"fetched").unwrap();
@@ -1965,7 +1969,7 @@ mod tests {
         there.sort();
         // What is named so but is a folder stays too.
         let mut expected: Vec<String> = kept.iter().map(|name| (*name).to_string()).collect();
-        expected.push("cosmic-applet-avestruz-images".to_string());
+        expected.push("cosmic-ext-applet-avestruz-images".to_string());
         expected.sort();
         assert_eq!(there, expected);
 

@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use cosmic_applet_avestruz::media;
+use cosmic_ext_applet_avestruz::media;
 
 fuzz_target!(|data: &[u8]| {
     // A file picked or pasted to attach to a note. A JPEG, a PNG or a

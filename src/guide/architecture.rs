@@ -444,7 +444,7 @@
 //!
 //! | What | Where | Notes |
 //! |---|---|---|
-//! | Settings: relays, which account, text size, how long notes are kept, how much is logged, the emoji reacted with, when the notifications were last looked at | COSMIC config, under the app's id | [`Config`](crate::config::Config). Read at start, watched for changes |
+//! | Settings: relays, which account, text size, how long notes are kept, how much is logged, the emoji reacted with, when the notifications were last looked at | COSMIC config, under [`SETTINGS_ID`](crate::config::SETTINGS_ID) | [`Config`](crate::config::Config). Read at start, watched for changes |
 //! | An account's `nsec` or `bunker://` address | The system keyring, under its `npub` | Never in the config, the store or a log |
 //! | The key a remote signer knows this client by | The keyring, one for each signer | Kept when signing out |
 //! | Every event a relay sent | LMDB, under the data directory | The cache everything shows from first. Swept by age ([`crate::nostr::sweep`]) |
@@ -456,6 +456,10 @@
 //! | Link previews | Memory only | Asked once in a run |
 //! | The video that plays | Memory only | One at a time: its latest frame, and what GStreamer holds of it ([`crate::video`]) |
 //! | Which relays a note was seen on | Memory only | [`crate::nostr::sightings`] |
+//!
+//! The settings, the keyring's service and the folders in the data and
+//! cache directories go by `cosmic-applet-avestruz`, which is not the
+//! applet's name: [`crate::config`] says why.
 //!
 //! There is no database beside the event store. What Avestruz knows of the
 //! account that is not a setting is an *event*: who it follows is its
@@ -584,7 +588,7 @@
 //! | Drawing on the GPU | 11.5% | `naga` 5.5, `wgpu_core` 2.9, `wgpu_hal` 1.4, `iced_wgpu` 0.7, `wgpu` 0.4 |
 //! | D-Bus: the keyring, the desktop's portals | 11.1% | `zbus` 8.6, `dbus` 0.7, `zvariant` 0.6, `ashpd` 0.4 |
 //! | Windows, Wayland and X11 | 10.1% | `iced_winit` 2.2, `winit_wayland` 1.4, `winit_x11` 1.3, `wayland_client` 1.0, `wayland_protocols` 0.7, `clipboard_wayland` 0.7 |
-//! | Avestruz itself | 9.3% | `cosmic_applet_avestruz` |
+//! | Avestruz itself | 9.3% | `cosmic_ext_applet_avestruz` |
 //! | Pictures: decoding them, and drawing SVG | 7.6% | `image_webp` 1.3, `image` 1.2, `usvg` 1.1, `tiny_skia` 1.1, `zune_jpeg` 0.5, `resvg` 0.4 |
 //! | The toolkit: libcosmic and iced | 7.5% | `cosmic` 2.3, `cosmic_theme` 1.6, `iced_graphics` 0.5, `cosmic_config` 0.5 |
 //! | The web: TLS, HTTP, and what runs the tasks | 7.4% | `rustls` 1.6, `tokio` 1.3, `ring` 0.9, `reqwest` 0.8, `html5gum` 0.6 |

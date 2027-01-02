@@ -2,8 +2,8 @@
 Name=Avestruz
 Comment=Avestruz — a COSMIC desktop applet for Nostr
 Type=Application
-Icon=io.github.cosmic-applet-avestruz-symbolic
-Exec=cosmic-applet-avestruz
+Icon=io.github.glima.CosmicExtAppletAvestruz-symbolic
+Exec=cosmic-ext-applet-avestruz
 Terminal=false
 StartupNotify=true
 Categories=COSMIC;Network;

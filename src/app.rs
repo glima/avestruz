@@ -67,8 +67,10 @@ use crate::nostr::notifications::Tab;
 pub use crate::state::{AppModel, BookmarkState, FeedState, LoginProgress, MediaState, RelaysState, ViewState};
 use crate::state::{NotificationsState, PopupKeyboard, REACTIONS_OFFERED, Spelling, Step, Trust};
 
-/// The name the panel, the settings and the keyring know Avestruz by.
-pub const APP_ID: &str = "io.github.cosmic-applet-avestruz";
+/// The name the panel and the desktop know Avestruz by: what its desktop
+/// entry, its metadata and its icon are installed under. Its settings and
+/// the rest of its data are kept under other names (see [`crate::config`]).
+pub const APP_ID: &str = "io.github.glima.CosmicExtAppletAvestruz";
 
 /// Run the program as the window: the whole client, with no window of its
 /// own until the button in the panel asks for the popup (see
@@ -113,7 +115,7 @@ impl cosmic::Application for AppModel {
 
     /// Initializes the application with any given flags and startup commands.
     fn init(core: cosmic::Core, _flags: Self::Flags) -> (Self, Task<cosmic::Action<Self::Message>>) {
-        let config = cosmic_config::Config::new(Self::APP_ID, Config::VERSION)
+        let config = cosmic_config::Config::new(crate::config::SETTINGS_ID, Config::VERSION)
             .map(|context| match Config::get_entry(&context) {
                 Ok(config) => config,
                 Err((_errors, config)) => config,
@@ -365,7 +367,7 @@ impl cosmic::Application for AppModel {
             cosmic::iced::time::every(look_every).map(|_| Message::CheckForNewNotes),
             cosmic::iced::time::every(SWEEP_LOOK_EVERY).map(|_| Message::SweepStore),
             // Watch for application configuration changes.
-            self.core().watch_config::<Config>(Self::APP_ID).map(|update| Message::UpdateConfig(update.config)),
+            self.core().watch_config::<Config>(crate::config::SETTINGS_ID).map(|update| Message::UpdateConfig(update.config)),
             // Pictures the views asked for and didn't have: one `LoadImage`
             // each. `handle_load_image` decides which are actually fetched.
             requests::subscription(&self.image_requests, Message::LoadImage),

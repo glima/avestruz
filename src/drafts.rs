@@ -84,7 +84,7 @@ impl Drafts {
 /// Where the draft of a new note is kept: the user's data directory, beside
 /// the event store.
 pub fn default_draft_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("cosmic-applet-avestruz").join("draft.txt")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::config::DATA_NAME).join("draft.txt")
 }
 
 /// The draft kept at `path`. No file is no draft.

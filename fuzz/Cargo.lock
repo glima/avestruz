@@ -1125,55 +1125,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cosmic-applet-avestruz"
-version = "0.1.9"
-dependencies = [
- "base64 0.23.1",
- "dirs",
- "dns-lookup",
- "emojis",
- "futures-util",
- "gstreamer",
- "gstreamer-app",
- "gstreamer-video",
- "html5gum",
- "i18n-embed",
- "i18n-embed-fl",
- "image",
- "jiff",
- "keyring",
- "libcosmic",
- "nostr-connect",
- "nostr-lmdb",
- "nostr-sdk",
- "open",
- "qrcode",
- "reqwest",
- "resvg",
- "rust-embed",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "spellbook",
- "tokio",
- "tokio-tungstenite",
- "tracing",
- "tracing-subscriber",
- "unicode-script",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "cosmic-applet-avestruz-fuzz"
-version = "0.1.0"
-dependencies = [
- "cosmic-applet-avestruz",
- "libfuzzer-sys",
- "url",
-]
-
-[[package]]
 name = "cosmic-client-toolkit"
 version = "0.2.0"
 source = "git+https://github.com/pop-os/cosmic-protocols#815b2c5df84a4a82eb8fb505343f8ebde6aefc38"
@@ -1214,6 +1165,55 @@ source = "git+https://github.com/pop-os/libcosmic.git#ecc5fe4164e1c9024b932382d2
 dependencies = [
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "cosmic-ext-applet-avestruz"
+version = "0.1.9"
+dependencies = [
+ "base64 0.23.1",
+ "dirs",
+ "dns-lookup",
+ "emojis",
+ "futures-util",
+ "gstreamer",
+ "gstreamer-app",
+ "gstreamer-video",
+ "html5gum",
+ "i18n-embed",
+ "i18n-embed-fl",
+ "image",
+ "jiff",
+ "keyring",
+ "libcosmic",
+ "nostr-connect",
+ "nostr-lmdb",
+ "nostr-sdk",
+ "open",
+ "qrcode",
+ "reqwest",
+ "resvg",
+ "rust-embed",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "spellbook",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-script",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "cosmic-ext-applet-avestruz-fuzz"
+version = "0.1.0"
+dependencies = [
+ "cosmic-ext-applet-avestruz",
+ "libfuzzer-sys",
+ "url",
 ]
 
 [[package]]

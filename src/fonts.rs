@@ -47,7 +47,7 @@ use unicode_script::Script;
 /// Where the applet's own fonts are: the user's data directory, beside
 /// the event store.
 pub fn own_fonts_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("cosmic-applet-avestruz").join("fonts")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::config::DATA_NAME).join("fonts")
 }
 
 /// An emoji every font for emoji has a glyph for, and few others: by

@@ -5,7 +5,7 @@
 //! The panel button opens a popup holding the whole client: sign-in, and the
 //! feed in a scroller.
 
-use cosmic_applet_avestruz::{app, button, http, i18n, logging};
+use cosmic_ext_applet_avestruz::{app, button, http, i18n, logging};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, fmt};

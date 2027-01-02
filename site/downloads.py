@@ -18,7 +18,9 @@ import sys
 
 REPO = "https://github.com/glima/avestruz"
 MARKER = "<!-- downloads -->"
-PACKAGE = "cosmic-applet-avestruz"
+# The names the package goes by: cosmic-applet-avestruz in releases up to
+# v0.1.9.
+PACKAGE = "(?:cosmic-ext-applet-avestruz|cosmic-applet-avestruz)"
 ARCHES = ["x86_64", "aarch64"]
 DEB_ARCH = {"amd64": "x86_64", "arm64": "aarch64"}
 

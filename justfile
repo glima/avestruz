@@ -1,5 +1,10 @@
-name := 'cosmic-applet-avestruz'
-appid := 'io.github.cosmic-applet-avestruz'
+name := 'cosmic-ext-applet-avestruz'
+appid := 'io.github.glima.CosmicExtAppletAvestruz'
+# The applet's name and id in versions up to 0.1.9, whose place this one
+# takes (the `cosmic-` names are for COSMIC's own software). An install of one
+# of those has files by these names, which installing and uninstalling remove.
+replaced-name := 'cosmic-applet-avestruz'
+replaced-appid := 'io.github.cosmic-applet-avestruz'
 rootdir := ''
 prefix := '/usr'
 
@@ -306,9 +311,15 @@ site out=(cargo-target-dir / 'site'): doc
     # the top, so doc/ goes to the crate's.
     cp -r "{{ cargo-target-dir / 'doc' }}" "{{ out }}/doc"
     printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Avestruz documentation</title>' \
-        '<meta http-equiv="refresh" content="0; url=cosmic_applet_avestruz/index.html">' \
-        '<link rel="canonical" href="cosmic_applet_avestruz/index.html">' \
-        '<a href="cosmic_applet_avestruz/index.html">The documentation</a>' > "{{ out }}/doc/index.html"
+        '<meta http-equiv="refresh" content="0; url=cosmic_ext_applet_avestruz/index.html">' \
+        '<link rel="canonical" href="cosmic_ext_applet_avestruz/index.html">' \
+        '<a href="cosmic_ext_applet_avestruz/index.html">The documentation</a>' > "{{ out }}/doc/index.html"
+    # The addresses the documentation has under the crate's name in versions
+    # up to 0.1.9, each leading to the page it is now. A target directory
+    # that was documented under that name still has those pages, which
+    # rustdoc leaves: they are of no crate there is, and are not published.
+    rm -rf "{{ out }}/doc/{{ replace(replaced-name, '-', '_') }}" "{{ out }}/doc/src/{{ replace(replaced-name, '-', '_') }}"
+    python3 site/redirects.py "{{ out }}/doc" {{ replace(replaced-name, '-', '_') }} {{ replace(name, '-', '_') }}
     { gh release view --repo glima/avestruz --json tagName,url,assets 2>/dev/null || true; } \
         | python3 site/downloads.py "{{ out }}/index.html"
     echo "Site assembled in {{ out }}"
@@ -386,6 +397,19 @@ mermaid-check:
 run *args:
     env RUST_BACKTRACE=full cargo run --release {{ args }}
 
+# Internal: removes the files of an install of a version this one takes the
+# place of (see `replaced-name`). With those files left, the panel is
+# offered two applets, and a `nostr:` link two programs to open it.
+[private]
+_remove-replaced:
+    rm -f {{ base-dir / 'bin' / replaced-name }} \
+        {{ base-dir / 'share' / 'applications' / replaced-appid + '.desktop' }} \
+        {{ base-dir / 'share' / 'applications' / replaced-appid + '.open.desktop' }} \
+        {{ base-dir / 'share' / 'metainfo' / replaced-appid + '.metainfo.xml' }} \
+        {{ base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / replaced-appid + '.svg' }} \
+        {{ base-dir / 'share' / 'icons' / 'hicolor' / 'symbolic' / 'apps' / replaced-appid + '-symbolic.svg' }} \
+        {{ base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / replaced-appid + '-symbolic.svg' }}
+
 # Installs release build
 install: (_install 'release')
 
@@ -407,7 +431,7 @@ install-debug: (_install 'debug')
 # (see `tools/restart-applet.sh`): the panel itself, and whatever else is
 # on it, goes on as it was.
 [private]
-_install profile:
+_install profile: _remove-replaced
     install -Dm0755 {{ cargo-target-dir / profile / name }} {{ bin-dst }}
     install -Dm0644 resources/app.desktop {{ desktop-dst }}
     install -Dm0644 resources/app-open.desktop {{ open-desktop-dst }}
@@ -418,11 +442,11 @@ _install profile:
     install -Dm0644 resources/icon.svg {{ icon-symbolic-dst }}
     install -Dm0644 resources/icon.svg {{ icon-scalable-symbolic-dst }}
     -{{ if rootdir == '' { 'sh tools/yt-dlp-setup.sh' } else { 'true' } }}
-    -{{ if rootdir == '' { 'sh tools/restart-applet.sh ' + bin-dst + ' ' + appid } else { 'true' } }}
+    -{{ if rootdir == '' { 'sh tools/restart-applet.sh ' + bin-dst + ' ' + appid + ' ' + replaced-appid } else { 'true' } }}
 
 # Has the panel swap the applet it runs for the installed one, the panel itself left running (`install` ends with it)
 restart:
-    sh tools/restart-applet.sh {{ bin-dst }} {{ appid }}
+    sh tools/restart-applet.sh {{ bin-dst }} {{ appid }} {{ replaced-appid }}
 
 # Sees that yt-dlp can read YouTube when the applet runs it: adds a JavaScript
 # runtime, by its full path, to your yt-dlp configuration if it names none
@@ -435,7 +459,7 @@ emoji-font-setup:
     sh tools/emoji-font-setup.sh
 
 # Uninstalls installed files
-uninstall:
+uninstall: _remove-replaced
     rm -f {{ bin-dst }} {{ desktop-dst }} {{ open-desktop-dst }} {{ metainfo-dst }} {{ icon-dst }} {{ icon-symbolic-dst }} {{ icon-scalable-symbolic-dst }}
 
 # What the repository is called where it is mirrored on Nostr (NIP-34): what

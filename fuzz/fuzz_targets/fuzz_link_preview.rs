@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use cosmic_applet_avestruz::{previews, stacker_news, x_post};
+use cosmic_ext_applet_avestruz::{previews, stacker_news, x_post};
 
 fuzz_target!(|data: &str| {
     // The head of a page a note links to: fetched from wherever the note

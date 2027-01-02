@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use cosmic_applet_avestruz::nostr::content::{self, FEED_NOTE_MAX_CHARS};
+use cosmic_ext_applet_avestruz::nostr::content::{self, FEED_NOTE_MAX_CHARS};
 
 fuzz_target!(|data: &str| {
     // A note's text is whatever its author sent, and anyone can be an

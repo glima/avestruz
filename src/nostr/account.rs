@@ -70,7 +70,7 @@ use crate::links;
 
 /// The keyring service an account's secret is filed under; the entry's user
 /// name is the account's `npub`.
-const KEYRING_SERVICE: &str = "cosmic-applet-avestruz";
+const KEYRING_SERVICE: &str = crate::config::DATA_NAME;
 
 /// What the keyring user name of a client key starts with; the signer's
 /// public key, in hex, follows.

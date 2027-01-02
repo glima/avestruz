@@ -46,7 +46,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
   `p`…), every view pages with Page Down and Page Up, and Shift with
   an arrow to the side goes between **Notes**, **+ Replies** and
   **Articles**; `?` shows a navigation cheat sheet.
-- **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a
+- **Global shortcut** — bind `cosmic-ext-applet-avestruz --toggle` to a
   desktop shortcut to open and close the popup from anywhere. With the
   popup kept open, the shortcut first brings the keyboard focus back to it.
 - **Nostr links** — a `nostr:` link opened anywhere on the desktop, in
@@ -182,7 +182,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
   (NIP-57); Avestruz holds no money.
 - **Being zapped** — a bolt of lightning across the whole screen, from
   the panel button, when a verified zap comes in
-  (`cosmic-applet-avestruz --strike` to see one).
+  (`cosmic-ext-applet-avestruz --strike` to see one).
 - **Authors** — names and pictures from profiles, and a disc with an
   initial for whoever has no picture. A picture that moves (a GIF, an
   animated WebP or PNG) moves wherever it shows, while it is in
@@ -236,7 +236,7 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 
 Each feature is described in detail, with its limits, which servers it
 contacts and where its code lives, in the guide's
-[features page](https://glima.github.io/avestruz/doc/cosmic_applet_avestruz/guide/features/)
+[features page](https://glima.github.io/avestruz/doc/cosmic_ext_applet_avestruz/guide/features/)
 (`guide::features`).
 
 ## Installing
@@ -257,6 +257,21 @@ for YouTube; what yt-dlp itself needs to read YouTube is said under
 [Building](#building). Once installed, add **Avestruz** to the panel
 from COSMIC Settings → Desktop → Panel → Applets.
 
+**Upgrading from 0.1.9 or earlier.** Those versions are the package
+`cosmic-applet-avestruz`, and `cosmic-ext-applet-avestruz` takes its
+place (the `cosmic-` names are for COSMIC's own software): installing
+the new package removes the old one, and so does `just install`. Your
+settings, accounts, notes and drafts are where they were, and are the
+same for both. Three things name the applet and are yours to change:
+
+- **The panel** knows an applet by its id, which is another one too: add
+  Avestruz to the panel again, and take the old one off.
+- **A key bound to open it** runs `cosmic-ext-applet-avestruz --toggle`
+  now.
+- **What opens `nostr:` links**, if a package installed it (`just
+  install` sets it again):
+  `xdg-mime default io.github.glima.CosmicExtAppletAvestruz.open.desktop x-scheme-handler/nostr`.
+
 ### Fedora (COPR)
 
 The [COPR repository](https://copr.fedorainfracloud.org/coprs/limachaves/avestruz/)
@@ -267,7 +282,7 @@ install `dnf5-plugins` first (`dnf-plugins-core` for DNF4).
 
 ```sh
 sudo dnf copr enable limachaves/avestruz
-sudo dnf install cosmic-applet-avestruz
+sudo dnf install cosmic-ext-applet-avestruz
 ```
 
 Updates arrive with normal system updates (`sudo dnf upgrade`). What most
@@ -380,7 +395,7 @@ comments, and built into pages by `just doc-open`. The way in is the
 
 The documentation as it is on `main` is published at
 <https://glima.github.io/avestruz/doc/>, and the guide at
-<https://glima.github.io/avestruz/doc/cosmic_applet_avestruz/guide/>.
+<https://glima.github.io/avestruz/doc/cosmic_ext_applet_avestruz/guide/>.
 
 The diagrams are Mermaid, written in the doc comments as code blocks.
 `just doc` has rustdoc put a small script in each page
@@ -407,7 +422,7 @@ written by `build.rs` from the sources each time the crate is built.
 As an applet, Avestruz logs to the journal through cosmic-panel:
 
 ```sh
-journalctl --user -f | grep cosmic-applet-avestruz
+journalctl --user -f | grep -iE 'cosmic.?ext.?applet.?avestruz'
 ```
 
 How much it logs is chosen in its settings (the cog above the feed), kept

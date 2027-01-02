@@ -1,5 +1,5 @@
 [package]
-name = "cosmic-applet-avestruz-fuzz"
+name = "cosmic-ext-applet-avestruz-fuzz"
 version = "0.1.0"
 publish = false
 edition = "2024"
@@ -17,7 +17,7 @@ libfuzzer-sys = "0.4"
 # The address a linked page was fetched from, as the library takes it.
 url = "2"
 
-[dependencies.cosmic-applet-avestruz]
+[dependencies.cosmic-ext-applet-avestruz]
 path = ".."
 default-features = false
 

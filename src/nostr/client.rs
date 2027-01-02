@@ -438,7 +438,7 @@ const ABOUT_WAIT: Duration = Duration::from_secs(4);
 /// Where the event store lives: the user's data directory, not the cache.
 /// It is what the embedded relay will serve, so it is not disposable.
 pub fn default_store_path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("cosmic-applet-avestruz").join("events")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join(crate::config::DATA_NAME).join("events")
 }
 
 /// How many authors one filter names. Relays refuse filters past some size,

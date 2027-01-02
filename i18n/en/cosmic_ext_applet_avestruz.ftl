@@ -303,7 +303,7 @@ keys-who = On a note's count of reposts, of reactions or of zaps: who they were
 keys-open-share = On a note's share link: open it in the browser
 keys-spelling-click = On a word marked as misspelt, while writing: what it may have been meant to be
 keys-right-click = Right click
-keys-description = The keys work on any list of notes, and are the text's where something is being typed. To open Avestruz with a key from anywhere, bind one to “cosmic-applet-avestruz --toggle” in the desktop's Settings, under Keyboard, Shortcuts, Custom shortcuts.
+keys-description = The keys work on any list of notes, and are the text's where something is being typed. To open Avestruz with a key from anywhere, bind one to “cosmic-ext-applet-avestruz --toggle” in the desktop's Settings, under Keyboard, Shortcuts, Custom shortcuts.
 picture-copied = Copied
 
 # The composer

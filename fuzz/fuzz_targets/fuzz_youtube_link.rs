@@ -2,7 +2,7 @@
 
 use libfuzzer_sys::fuzz_target;
 
-use cosmic_applet_avestruz::youtube;
+use cosmic_ext_applet_avestruz::youtube;
 
 fuzz_target!(|data: &[u8]| {
     // A link in a note that may be to a YouTube video, and what YouTube

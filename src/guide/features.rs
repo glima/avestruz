@@ -188,7 +188,7 @@
 //!
 //! # Global shortcut
 //!
-//! `cosmic-applet-avestruz --toggle` opens the
+//! `cosmic-ext-applet-avestruz --toggle` opens the
 //! popup, or closes it, as a press of the panel button does, but for a
 //! popup that is kept open and is behind what is being typed in, which it
 //! brings the keyboard back to: it says so
@@ -199,7 +199,7 @@
 //! the same shortcut is:
 //!
 //! ```ron
-//! (modifiers: [], key: "F12", description: Some("Avestruz")): Spawn("cosmic-applet-avestruz --toggle"),
+//! (modifiers: [], key: "F12", description: Some("Avestruz")): Spawn("cosmic-ext-applet-avestruz --toggle"),
 //! ```
 //!
 //! A key bound this way is the desktop's, and no other application is
@@ -215,13 +215,13 @@
 //! listing the link names, and a website kept on Nostr is looked for
 //! and opened in the browser as from its card. It is installed as what
 //! opens such links, with a desktop entry of its own, apart from the
-//! applet's, which the panel runs: `cosmic-applet-avestruz --open` and
+//! applet's, which the panel runs: `cosmic-ext-applet-avestruz --open` and
 //! the link, which says it to the client that is running, at the socket
 //! the global shortcut is said at, and leaves. `just install` makes it
 //! what opens them for whoever installs; a package does not, and where
 //! another program has them since, the desktop is told otherwise, as
 //! the user and not as root, with
-//! `xdg-mime default io.github.cosmic-applet-avestruz.open.desktop x-scheme-handler/nostr`.
+//! `xdg-mime default io.github.glima.CosmicExtAppletAvestruz.open.desktop x-scheme-handler/nostr`.
 //!
 //! Only what has an address is opened so: what a link says is not
 //! searched for, no relay is connected to for it, and a secret key is
@@ -1215,7 +1215,7 @@
 //! wallet service signed counts, as for the notifications: nobody lights
 //! up a screen by claiming to have paid. It is as late as the relays are
 //! asked, which is every few minutes while the popup is closed.
-//! `cosmic-applet-avestruz --strike` has one strike without a zap, to
+//! `cosmic-ext-applet-avestruz --strike` has one strike without a zap, to
 //! see it.
 //!
 //! Where: [`crate::handlers::bolt`], [`crate::bolt`], [`crate::views::bolt`].

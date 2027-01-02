@@ -309,8 +309,9 @@ fn said(line: &str) -> Option<Said> {
 }
 
 /// What the socket the window listens at is called, in the session's
-/// runtime directory.
-const SOCKET_NAME: &str = "cosmic-applet-avestruz.sock";
+/// runtime directory: as the program is, which is what says something to
+/// it.
+const SOCKET_NAME: &str = concat!(env!("CARGO_PKG_NAME"), ".sock");
 
 /// How long whoever connects to the socket gets to say something.
 const SAID_WITHIN: Duration = Duration::from_secs(1);
@@ -655,7 +656,7 @@ mod tests {
     #[test]
     fn what_the_desktop_runs_for_a_nostr_link_is_the_program_with_the_link() {
         let entry = include_str!("../resources/app-open.desktop");
-        assert!(entry.lines().any(|line| line == format!("Exec=cosmic-applet-avestruz {} %u", super::OPEN_FLAG)));
+        assert!(entry.lines().any(|line| line == format!("Exec=cosmic-ext-applet-avestruz {} %u", super::OPEN_FLAG)));
         assert!(entry.lines().any(|line| line == "MimeType=x-scheme-handler/nostr;"));
         // The applet's own entry, which the panel runs, opens no links.
         assert!(!include_str!("../resources/app.desktop").contains("MimeType"));

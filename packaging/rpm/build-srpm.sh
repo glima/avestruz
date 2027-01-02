@@ -32,6 +32,19 @@ version=$(git -C "$repo" show "$commit:Cargo.toml" | python3 -c '
 import sys, tomllib
 print(tomllib.loads(sys.stdin.read())["package"]["version"])
 ')
+# The template names the package it builds, and the binary and application
+# id with it, which are the Cargo package's. A ref whose Cargo package has
+# another name (v0.1.9 and the tags before it) has other names throughout,
+# and is packaged by the template of its own checkout.
+crate=$(git -C "$repo" show "$commit:Cargo.toml" | python3 -c '
+import sys, tomllib
+print(tomllib.loads(sys.stdin.read())["package"]["name"])
+')
+if [[ "$crate" != cosmic-ext-applet-avestruz ]]; then
+    echo "The Cargo package at $ref is $crate, not cosmic-ext-applet-avestruz: this template cannot package it." >&2
+    echo "Use the packaging of a checkout of that ref." >&2
+    exit 1
+fi
 # Keep RPM ordering unambiguous. Prereleases need an explicit SemVer-to-RPM
 # policy; do not accidentally publish one as a stable update.
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -56,7 +69,8 @@ mkdir -p "$build/SOURCES" "$build/SPECS" "$build/SRPMS"
 
 # git archive excludes uncommitted changes, build products and user secrets.
 # The selected application's source is untouched; packaging uses this
-# checkout's template so packaging fixes can be applied to an existing tag.
+# checkout's template so packaging fixes can be applied to an existing tag
+# of the same Cargo package.
 git -C "$repo" archive --format=tar --prefix="avestruz-$version/" "$commit" > "$build/source.tar"
 tar -xf "$build/source.tar" -C "$build"
 source_dir="$build/avestruz-$version"
@@ -87,10 +101,10 @@ tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
     -cJf "$build/SOURCES/avestruz-$version-vendored.tar.xz" \
     -C "$build" "avestruz-$version"
 
-spec="$build/SPECS/cosmic-applet-avestruz.spec"
+spec="$build/SPECS/cosmic-ext-applet-avestruz.spec"
 sed -e "s/@VERSION@/$version/g" -e "s/@RELEASE@/$release/g" \
     -e "s/@CHANGELOG_DATE@/$changelog_date/g" \
-    "$repo/packaging/rpm/cosmic-applet-avestruz.spec.in" > "$spec"
+    "$repo/packaging/rpm/cosmic-ext-applet-avestruz.spec.in" > "$spec"
 rpmbuild -bs --define "_topdir $build" "$spec"
 
 # Publish the local output only once the source RPM has been written.

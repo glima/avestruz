@@ -1,5 +1,5 @@
 [package]
-name = "cosmic-applet-avestruz"
+name = "cosmic-ext-applet-avestruz"
 version = "0.1.9"
 edition = "2024"
 license = "MIT"
@@ -163,10 +163,14 @@ wgpu = ["libcosmic/wgpu"]
 # The packages the release workflow builds (.github/workflows/release.yml):
 # what `just install` installs, at the same places.
 [package.metadata.deb]
-name = "cosmic-applet-avestruz"
+name = "cosmic-ext-applet-avestruz"
 copyright = "© Avestruz authors"
 license-file = "LICENSE"
 section = "net"
+# Takes the place of the package cosmic-applet-avestruz, which versions up
+# to 0.1.9 are: installing this one removes that one.
+conflicts = "cosmic-applet-avestruz"
+replaces = "cosmic-applet-avestruz"
 # Said here, or cargo-deb takes the whole README for it.
 extended-description = """\
 A Nostr client that lives in the COSMIC panel: a button in the panel, and \
@@ -185,31 +189,36 @@ played in the feed."""
 depends = "libc6, libdbus-1-3, libxkbcommon0, libwayland-client0, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, publicsuffix"
 recommends = "gstreamer1.0-plugins-bad, gstreamer1.0-libav, yt-dlp"
 assets = [
-    ["target/release/cosmic-applet-avestruz", "usr/bin/", "755"],
-    ["resources/app.desktop", "usr/share/applications/io.github.cosmic-applet-avestruz.desktop", "644"],
+    ["target/release/cosmic-ext-applet-avestruz", "usr/bin/", "755"],
+    ["resources/app.desktop", "usr/share/applications/io.github.glima.CosmicExtAppletAvestruz.desktop", "644"],
     # What opens a `nostr:` link: the program, with the link.
-    ["resources/app-open.desktop", "usr/share/applications/io.github.cosmic-applet-avestruz.open.desktop", "644"],
-    ["resources/app.metainfo.xml", "usr/share/metainfo/io.github.cosmic-applet-avestruz.metainfo.xml", "644"],
+    ["resources/app-open.desktop", "usr/share/applications/io.github.glima.CosmicExtAppletAvestruz.open.desktop", "644"],
+    ["resources/app.metainfo.xml", "usr/share/metainfo/io.github.glima.CosmicExtAppletAvestruz.metainfo.xml", "644"],
     # The one icon, under its own name and under the symbolic one the
     # desktop entry asks for (see `_install` in the justfile).
-    ["resources/icon.svg", "usr/share/icons/hicolor/scalable/apps/io.github.cosmic-applet-avestruz.svg", "644"],
-    ["resources/icon.svg", "usr/share/icons/hicolor/symbolic/apps/io.github.cosmic-applet-avestruz-symbolic.svg", "644"],
-    ["resources/icon.svg", "usr/share/icons/hicolor/scalable/apps/io.github.cosmic-applet-avestruz-symbolic.svg", "644"],
-    ["LICENSE", "usr/share/doc/cosmic-applet-avestruz/LICENSE", "644"],
+    ["resources/icon.svg", "usr/share/icons/hicolor/scalable/apps/io.github.glima.CosmicExtAppletAvestruz.svg", "644"],
+    ["resources/icon.svg", "usr/share/icons/hicolor/symbolic/apps/io.github.glima.CosmicExtAppletAvestruz-symbolic.svg", "644"],
+    ["resources/icon.svg", "usr/share/icons/hicolor/scalable/apps/io.github.glima.CosmicExtAppletAvestruz-symbolic.svg", "644"],
+    ["LICENSE", "usr/share/doc/cosmic-ext-applet-avestruz/LICENSE", "644"],
 ]
 
 [package.metadata.generate-rpm]
-name = "cosmic-applet-avestruz"
+name = "cosmic-ext-applet-avestruz"
 assets = [
-    { source = "target/release/cosmic-applet-avestruz", dest = "/usr/bin/", mode = "755" },
-    { source = "resources/app.desktop", dest = "/usr/share/applications/io.github.cosmic-applet-avestruz.desktop", mode = "644" },
-    { source = "resources/app-open.desktop", dest = "/usr/share/applications/io.github.cosmic-applet-avestruz.open.desktop", mode = "644" },
-    { source = "resources/app.metainfo.xml", dest = "/usr/share/metainfo/io.github.cosmic-applet-avestruz.metainfo.xml", mode = "644" },
-    { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.cosmic-applet-avestruz.svg", mode = "644" },
-    { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/io.github.cosmic-applet-avestruz-symbolic.svg", mode = "644" },
-    { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.cosmic-applet-avestruz-symbolic.svg", mode = "644" },
-    { source = "LICENSE", dest = "/usr/share/doc/cosmic-applet-avestruz/LICENSE", doc = true, mode = "644" },
+    { source = "target/release/cosmic-ext-applet-avestruz", dest = "/usr/bin/", mode = "755" },
+    { source = "resources/app.desktop", dest = "/usr/share/applications/io.github.glima.CosmicExtAppletAvestruz.desktop", mode = "644" },
+    { source = "resources/app-open.desktop", dest = "/usr/share/applications/io.github.glima.CosmicExtAppletAvestruz.open.desktop", mode = "644" },
+    { source = "resources/app.metainfo.xml", dest = "/usr/share/metainfo/io.github.glima.CosmicExtAppletAvestruz.metainfo.xml", mode = "644" },
+    { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.glima.CosmicExtAppletAvestruz.svg", mode = "644" },
+    { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/symbolic/apps/io.github.glima.CosmicExtAppletAvestruz-symbolic.svg", mode = "644" },
+    { source = "resources/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.glima.CosmicExtAppletAvestruz-symbolic.svg", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/cosmic-ext-applet-avestruz/LICENSE", doc = true, mode = "644" },
 ]
+
+# As for the .deb: takes the place of every version of
+# cosmic-applet-avestruz, the last of which is 0.1.9.
+[package.metadata.generate-rpm.obsoletes]
+cosmic-applet-avestruz = "< 0.1.10"
 
 [package.metadata.generate-rpm.requires]
 glibc = "*"

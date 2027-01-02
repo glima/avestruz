@@ -10,8 +10,8 @@ permissions: read-all
 
 env:
   CARGO_TERM_COLOR: always
-  APP_ID: io.github.cosmic-applet-avestruz
-  BINARY: cosmic-applet-avestruz
+  APP_ID: io.github.glima.CosmicExtAppletAvestruz
+  BINARY: cosmic-ext-applet-avestruz
   # Retry transient crates.io/registry download failures instead of failing.
   CARGO_NET_RETRY: "10"
 

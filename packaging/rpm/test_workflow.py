@@ -23,7 +23,7 @@ WORKFLOW = yaml.load((ROOT / ".github/workflows/release.yml").read_text(), Loade
 COPR = WORKFLOW["jobs"]["copr"]
 SRPM = WORKFLOW["jobs"]["srpm"]
 RELEASE = WORKFLOW["jobs"]["release"]
-PACKAGE = "cosmic-applet-avestruz"
+PACKAGE = "cosmic-ext-applet-avestruz"
 PROJECT = "limachaves/avestruz"
 
 

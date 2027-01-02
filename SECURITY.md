@@ -103,7 +103,7 @@ pointing it at a server they run.
 
 ### Local surface
 
-- **A Unix socket**, `$XDG_RUNTIME_DIR/cosmic-applet-avestruz.sock`, takes
+- **A Unix socket**, `$XDG_RUNTIME_DIR/cosmic-ext-applet-avestruz.sock`, takes
   one command: open or close the popup. It is reachable by other processes
   running as your user.
 - **Two processes.** The button in the panel starts the window as a child
@@ -192,10 +192,10 @@ A Nostr key cannot be changed: whoever has your `nsec` can sign as you.
 sha256sum --check --ignore-missing SHA256SUMS
 
 # GitHub build provenance (needs the GitHub CLI)
-gh attestation verify cosmic-applet-avestruz-x86_64.tar.gz --repo glima/avestruz
+gh attestation verify cosmic-ext-applet-avestruz-x86_64.tar.gz --repo glima/avestruz
 
 # SLSA provenance (needs slsa-verifier)
-slsa-verifier verify-artifact cosmic-applet-avestruz-x86_64.tar.gz \
+slsa-verifier verify-artifact cosmic-ext-applet-avestruz-x86_64.tar.gz \
   --provenance-path multiple.intoto.jsonl \
   --source-uri github.com/glima/avestruz \
   --source-tag v0.1.1

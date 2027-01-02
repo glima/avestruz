@@ -23,9 +23,9 @@ From this repository:
 
 ```sh
 # Use a reviewed release tag whose Cargo version matches the tag.
-just build-srpm v0.1.6
+just build-srpm vX.Y.Z
 # Equivalent without just:
-# bash packaging/rpm/build-srpm.sh v0.1.6 1
+# bash packaging/rpm/build-srpm.sh vX.Y.Z 1
 ```
 
 `HEAD` is the default for local testing if no ref is supplied; prefer a reviewed
@@ -34,13 +34,18 @@ included, not working-tree changes. The RPM template comes from your current
 checkout, allowing packaging fixes for an existing application release. The
 source archive records the selected commit in `RPM-SOURCE-REVISION`.
 
+The template names the package `cosmic-ext-applet-avestruz`, which is the
+Cargo package's name. v0.1.9 and the tags before it are
+`cosmic-applet-avestruz`: the helper refuses them, and they are packaged
+from a checkout of their own.
+
 The helper fetches dependencies pinned by `Cargo.lock`, vendors registry and
 Git sources, and verifies resolution offline with an empty Cargo cache. It
 needs `git`, `cargo`, `python3`, `tar`, `xz` and `rpmbuild` (`rpm-build`).
 
 Output goes into `target/srpm/<full-commit>-<rpm-release>/`:
 
-- `cosmic-applet-avestruz-<version>-<release>.<dist>.src.rpm`
+- `cosmic-ext-applet-avestruz-<version>-<release>.<dist>.src.rpm`
 
 It contains the complete vendored source and no prebuilt binary. COPR
 reevaluates `%{?dist}` for each target Fedora release.
@@ -50,7 +55,7 @@ packaging-only update at the same Cargo version, increment the RPM release:
 
 ```sh
 # 0.1.6-1 was the first COPR upload; choose a release newer than the latest one.
-just build-srpm v0.1.6 2
+just build-srpm vX.Y.Z 2
 ```
 
 For the next application version, use its tag and start at release `1` again.
@@ -68,7 +73,7 @@ in [Mock's documentation](https://rpm-software-management.github.io/mock/)):
 ```sh
 # Replace this with the exact output directory printed by build-srpm.
 SRPM_DIR=target/srpm/REPLACE_WITH_COMMIT-1
-mock -r fedora-45-x86_64 --rebuild "$SRPM_DIR"/cosmic-applet-avestruz-*.src.rpm
+mock -r fedora-45-x86_64 --rebuild "$SRPM_DIR"/cosmic-ext-applet-avestruz-*.src.rpm
 ```
 
 A successful SRPM creation alone does not establish binary-build or runtime
@@ -97,7 +102,7 @@ Once COPR reports successful builds, use a clean Fedora machine/VM:
 ```sh
 COPR_OWNER=limachaves
 sudo dnf copr enable "$COPR_OWNER/avestruz"
-sudo dnf install cosmic-applet-avestruz
+sudo dnf install cosmic-ext-applet-avestruz
 ```
 
 Validate before announcing the channel:
@@ -106,7 +111,7 @@ Validate before announcing the channel:
 - Sign in, read the feed, and open a `nostr:` link from a browser. The RPM
   registers a URI handler but never rewrites a user's preferred handler. If
   another app owns it, run
-  `xdg-mime default io.github.cosmic-applet-avestruz.open.desktop x-scheme-handler/nostr`
+  `xdg-mime default io.github.glima.CosmicExtAppletAvestruz.open.desktop x-scheme-handler/nostr`
   **as the user, not root**.
 - Play a video with the runtime GStreamer plugins. What most videos are encoded
   in may require [RPM Fusion](https://rpmfusion.org/Howto/Multimedia); COPR

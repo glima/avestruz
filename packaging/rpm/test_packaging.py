@@ -10,7 +10,7 @@ import unittest
 
 PACKAGING = Path(__file__).resolve().parent
 ROOT = PACKAGING.parents[1]
-APPID = "io.github.cosmic-applet-avestruz"
+APPID = "io.github.glima.CosmicExtAppletAvestruz"
 
 
 class CommandLineTests(unittest.TestCase):
@@ -37,9 +37,27 @@ class CommandLineTests(unittest.TestCase):
     def test_rejects_extra_arguments(self):
         self.assertEqual(self.run_helper("HEAD", "1", "unexpected").returncode, 2)
 
+    def test_refuses_a_ref_whose_cargo_package_has_another_name(self):
+        # The helper packages the checkout it is in: a copy of it, in a
+        # repository whose only commit has the Cargo package of v0.1.9.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "packaging/rpm").mkdir(parents=True)
+            shutil.copyfile(PACKAGING / "build-srpm.sh", root / "packaging/rpm/build-srpm.sh")
+            (root / "Cargo.toml").write_text('[package]\nname = "cosmic-applet-avestruz"\nversion = "0.1.9"\n')
+            git = ["git", "-C", str(root), "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
+            subprocess.run([*git, "init", "--quiet"], check=True)
+            subprocess.run([*git, "add", "Cargo.toml"], check=True)
+            subprocess.run([*git, "commit", "--quiet", "--no-gpg-sign", "-m", "another name"], check=True)
+            result = subprocess.run(["bash", str(root / "packaging/rpm/build-srpm.sh"), "HEAD"],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("is cosmic-applet-avestruz, not cosmic-ext-applet-avestruz", result.stderr)
+            self.assertFalse((root / "target").exists(), "nothing was prepared")
+
 
 def rendered_spec():
-    text = (PACKAGING / "cosmic-applet-avestruz.spec.in").read_text()
+    text = (PACKAGING / "cosmic-ext-applet-avestruz.spec.in").read_text()
     for key, value in {"VERSION": "0.1.6", "RELEASE": "1", "CHANGELOG_DATE": "Wed Dec 09 2026"}.items():
         text = text.replace(f"@{key}@", value)
     return text
@@ -85,6 +103,16 @@ class SpecMatchesTheOtherPackagesTests(unittest.TestCase):
             self.assertIn(path, installed, asset)
             self.assertIn(f"{asset['source']} %{{buildroot}}{path}", expand(install))
 
+    def test_it_takes_the_place_of_the_package_versions_up_to_0_1_9_are(self):
+        # The release's .rpm and the COPR package, the same: an upgrade
+        # from cosmic-applet-avestruz replaces it.
+        self.assertEqual(self.rpm["obsoletes"], {"cosmic-applet-avestruz": "< 0.1.10"})
+        self.assertIn("Obsoletes:      cosmic-applet-avestruz < 0.1.10\n", self.spec)
+        self.assertIn("Provides:       cosmic-applet-avestruz = %{version}-%{release}\n", self.spec)
+        # And the .deb.
+        deb = self.cargo["metadata"]["deb"]
+        self.assertEqual((deb["conflicts"], deb["replaces"]), ("cosmic-applet-avestruz", "cosmic-applet-avestruz"))
+
     def test_what_it_needs_at_run_time_is_named(self):
         for plugin in ("gstreamer1-plugins-base", "gstreamer1-plugins-good"):
             self.assertIn(plugin, self.rpm["requires"])
@@ -118,7 +146,9 @@ class SpecTests(unittest.TestCase):
             spec = Path(tmp) / "package.spec"
             spec.write_text(rendered_spec())
             parsed = subprocess.check_output(["rpmspec", "--parse", str(spec)], text=True)
-            self.assertIn("Name:           cosmic-applet-avestruz", parsed)
+            self.assertIn("Name:           cosmic-ext-applet-avestruz", parsed)
+            self.assertIn("Obsoletes:      cosmic-applet-avestruz < 0.1.10", parsed)
+            self.assertIn("Provides:       cosmic-applet-avestruz = 0.1.6-1", parsed)
             self.assertIn("Version:        0.1.6", parsed)
             self.assertIn("%license LICENSE bundled-licenses", parsed)
             self.assertIn("ExclusiveArch:  x86_64 aarch64", parsed)

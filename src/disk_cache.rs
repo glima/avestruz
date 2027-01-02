@@ -74,7 +74,7 @@ impl DiskCache {
     /// The cache of avatars, and of the emoji kept with them: under the
     /// user's cache directory, which is what may be deleted at any time.
     pub fn of_avatars() -> Self {
-        let directory = dirs::cache_dir().map(|cache| cache.join("cosmic-applet-avestruz").join("avatars"));
+        let directory = dirs::cache_dir().map(|cache| cache.join(crate::config::DATA_NAME).join("avatars"));
         Self { directory, fresh_for: FRESH_FOR, kept_for: KEPT_FOR, max_bytes: MAX_BYTES }
     }
 
@@ -85,7 +85,7 @@ impl DiskCache {
     /// not change as a person's picture does: one is fresh for as long
     /// as it is kept.
     pub fn of_stills() -> Self {
-        let directory = dirs::cache_dir().map(|cache| cache.join("cosmic-applet-avestruz").join("stills"));
+        let directory = dirs::cache_dir().map(|cache| cache.join(crate::config::DATA_NAME).join("stills"));
         Self { directory, fresh_for: KEPT_FOR, kept_for: KEPT_FOR, max_bytes: MAX_BYTES }
     }
 
