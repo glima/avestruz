@@ -1110,6 +1110,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            work: None,
             article: None,
             site: None,
             sites: Vec::new(),

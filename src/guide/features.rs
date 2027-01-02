@@ -628,7 +628,14 @@
 //! store is read and the relays are asked at once: the account's own,
 //! those whoever signed the event writes to, and the one the tag names,
 //! if it names one; the newest counts, and what was found is the
-//! store's from then on ([`crate::handlers::via`]). What is written
+//! store's from then on ([`crate::handlers::via`]). After that, as
+//! small and quietly, a note for which work was done says how much
+//! (NIP-13): "PoW" and a number of bits, which is how many of the first
+//! bits of its id its `nonce` tag says were to be nothing, if they are.
+//! It is what the note says was aimed at, and not what its id came by:
+//! half of all ids start with such a bit by chance, so one that says
+//! nothing of work shows none, and one that aimed at more than it has
+//! shows none either ([`work_of`](crate::nostr::models::work_of)). What is written
 //! and not published is kept:
 //! leaving the composer, or the popup, loses nothing, and a draft, of a
 //! new note, a reply or a quote, is still there after a restart: see **Its

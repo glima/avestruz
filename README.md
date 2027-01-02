@@ -161,6 +161,9 @@ It is pure Rust on libcosmic: no webview, no Tauri.
   NIP-89) says so after its author's name: "via …". Where the client
   also says where it describes itself, a click on that shows its name,
   picture, website and what it is.
+- **Proof of work** — a note that was worked for says how much after
+  that: "PoW" and the number of bits its `nonce` tag commits to, if
+  its id has them (NIP-13).
 - **Notifications** — replies, mentions, quotes, reactions, reposts
   and verified zaps, with how many are new and a dot on the panel
   button. Notes from people outside your network (see Threads) are

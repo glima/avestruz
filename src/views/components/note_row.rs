@@ -1782,9 +1782,22 @@ fn via_card<'a>(menu: &'a ViaMenu, named: &'a str, context: &RowContext<'a>) -> 
     container(body).padding(12).width(Length::Fixed(VIA_WIDTH)).class(cosmic::theme::Container::Dropdown).into()
 }
 
+/// The work that was done for a note (NIP-13, see
+/// [`work_of`](crate::nostr::models::work_of)), in small print and
+/// quietly: "PoW" and how many `bits`, on one line. Whoever points at it
+/// is told what that is.
+fn work<'a>(bits: u8, context: &RowContext<'a>) -> Element<'a, Message> {
+    let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let said = text(fl!("note-work", bits = bits))
+        .size(context.sizes.time())
+        .wrapping(Wrapping::None)
+        .class(cosmic::theme::Text::Color(Color { a: NOTE_ACTION_DIM, ..on_background }));
+    widget::tooltip(said, text(fl!("note-work-tip", bits = bits)).size(12), widget::tooltip::Position::Bottom).into()
+}
+
 /// The first line of a row: the picture of who wrote `note`, their name,
-/// what it says it was written with, if it says, and how long ago they
-/// wrote it.
+/// what it says it was written with, if it says, the work that was done
+/// for it, if any was, and how long ago they wrote it.
 fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Message> {
     let RowContext { profiles, images, now, sizes, .. } = *context;
     let name = display_name(profiles, &note.author);
@@ -1793,9 +1806,12 @@ fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
     // After the name, smaller than it: the line is no taller for it, and
     // it is what is cut first when the two don't fit.
     let via = note.client.as_ref().map(|client| via(note, client, context));
+    // And after that, as small: the work that was done for it, if any.
+    let work = note.work.map(|bits| work(bits, context));
     let who = widget::Row::new()
         .push(opening_profile(emoji_text::name(profiles, images, &note.author, sizes.name(), cosmic::font::bold()), note.author))
         .push_maybe(via)
+        .push_maybe(work)
         .spacing(NOTE_AVATAR_GAP)
         .align_y(Alignment::Center);
 
@@ -1873,6 +1889,7 @@ mod tests {
             quoted: Vec::new(),
             repost: None,
             client: None,
+            work: None,
             article: None,
             site: None,
             sites: Vec::new(),
@@ -2111,6 +2128,34 @@ mod tests {
                 let sizes = RowSizes::new(size);
                 assert!(
                     (estimated_note_height(&named, sizes, width, false) - estimated_note_height(&plain, sizes, width, false))
+                        .abs()
+                        < 0.01
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_work_done_for_a_note_makes_its_row_no_taller() {
+        let plain = note("gm");
+        let client = Client { name: "W".repeat(33), handler: None };
+        // After the name alone, and after a name of a client that takes
+        // the whole line: it is cut, and wraps nowhere.
+        for worked in [Note { work: Some(24), ..plain.clone() }, Note { work: Some(255), client: Some(client), ..plain.clone() }]
+        {
+            for (size, width) in [(10, WIDTH), (13, WIDTH), (24, WIDTH), (13, 200.0)] {
+                let (with, without) = (
+                    measured_height_with(&worked, &no_images(), size, width),
+                    measured_height_with(&plain, &no_images(), size, width),
+                );
+                assert!(
+                    (with - without).abs() < 0.01,
+                    "{with} with {:?}, {without} without, at size {size} in {width}",
+                    worked.work
+                );
+                let sizes = RowSizes::new(size);
+                assert!(
+                    (estimated_note_height(&worked, sizes, width, false) - estimated_note_height(&plain, sizes, width, false))
                         .abs()
                         < 0.01
                 );

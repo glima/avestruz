@@ -121,6 +121,21 @@ pub(crate) fn client_of<'a>(tags: impl IntoIterator<Item = &'a [String]>) -> Opt
     Some(Client { name: truncate_chars(&name, CLIENT_NAME_MAX_CHARS).into_owned(), handler })
 }
 
+/// The work that was done for `event` (NIP-13): how many of the first
+/// bits of its id were to be nothing, as its `nonce` tag says, if they
+/// are. Work is trying one id after another until one starts with that
+/// many; what it proves is that a note cost something to send.
+///
+/// It is the number the event commits to, not the number of such bits
+/// its id happens to have: half of all ids start with one by chance, and
+/// one aimed at a little may come by a lot. `None` for an event that
+/// commits to nothing, or to more than its id has.
+pub(crate) fn work_of(event: &Event) -> Option<u8> {
+    let nonce = event.tags.iter().map(Tag::as_slice).find(|tag| tag.first().is_some_and(|kind| kind == "nonce"))?;
+    let aimed = nonce.get(2).filter(|aimed| aimed.bytes().all(|byte| byte.is_ascii_digit()))?.parse::<u8>().ok()?;
+    (aimed > 0 && event.id.check_pow(aimed)).then_some(aimed)
+}
+
 /// What `event` says it replies to, if to anything that can be named as a
 /// note is: a text note by its `e` tags (NIP-10), a comment by the tags of
 /// the comment it answers and of what the comments are about (NIP-22). An
@@ -207,6 +222,9 @@ pub struct Note {
     /// What it says it was written with, if it says: what its `client`
     /// tag names (NIP-89, see [`client_of`]).
     pub client: Option<Client>,
+    /// The work that was done for it, if it says how much and that much
+    /// was done: a number of bits (NIP-13, see [`work_of`]).
+    pub work: Option<u8>,
     /// What it says of itself, if it is an article (NIP-23). What such a
     /// one says is then in [`content`](Self::content) only where
     /// [all of it](Article::whole) is; elsewhere it shows as a card, and
@@ -306,6 +324,7 @@ impl Note {
             quoted: Vec::new(),
             repost: None,
             client: client_of(event.tags.iter().map(Tag::as_slice)),
+            work: work_of(event),
             article: Article::of(event),
             site: Site::of(event),
             sites: Vec::new(),
@@ -512,6 +531,8 @@ impl Note {
             quoted: Vec::new(),
             repost: None,
             client: client_of(said.iter().map(Tag::as_slice)),
+            // Nothing is worked for until it goes out.
+            work: None,
             article: None,
             site: None,
             sites: Vec::new(),
@@ -742,11 +763,11 @@ pub fn display_name<'a>(profiles: &'a HashMap<PublicKey, Profile>, public_key: &
 mod tests {
     use super::{
         ABOUT_MAX_CHARS, CLIENT_NAME_MAX_CHARS, Client, HANDLER_KIND, HandlerAddress, Note, Profile, ReplyTo, client_of,
-        display_name, note_reply_to, reply_to, short_npub,
+        display_name, note_reply_to, reply_to, short_npub, work_of,
     };
     use crate::nostr::article::ArticleLink;
     use crate::nostr::content::{self, Content, FEED_NOTE_MAX_CHARS, Tagged};
-    use nostr_sdk::prelude::{EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Tags, ToBech32};
+    use nostr_sdk::prelude::{Event, EventBuilder, EventId, FinalizeEvent, Keys, Kind, PublicKey, Tag, Tags, ToBech32};
     use std::collections::HashMap;
 
     fn id(byte: u8) -> EventId {
@@ -789,6 +810,49 @@ mod tests {
         let alone = Note::highlight_being_written(&highlighted, "  ", &[], me, 100);
         assert!(alone.content.segments.is_empty(), "{:?}", alone.content.segments);
         assert!(alone.content.highlight.is_some());
+    }
+
+    #[test]
+    fn the_work_done_for_a_note_is_what_it_says_was_to_be_done_if_it_was() {
+        // The note NIP-13 gives for one: it says twenty bits, and its id
+        // starts with twenty-one that are nothing.
+        let shown = Event::from_json(
+            r#"{"id":"000006d8c378af1779d2feebc7603a125d99eca0ccf1085959b307f64e5dd358",
+                "pubkey":"a48380f4cfcc1ad5378294fcac36439770f9c878dd880ffa94bb74ea54a6f243",
+                "created_at":1651794653,"kind":1,"tags":[["nonce","776797","20"]],
+                "content":"It's just me mining my own business",
+                "sig":"284622fc0a3f4f1303455d5175f7ba962a3300d136085b9566801bc2e0699de0c7e31e44c81fb40ad9049173742e904713c3594a1da0fc5d2382a25c11aba977"}"#,
+        )
+        .unwrap();
+        assert!(shown.id.check_pow(21) && !shown.id.check_pow(22));
+        assert_eq!(work_of(&shown), Some(20), "what it says, not what it came by");
+        assert_eq!(Note::from(shown).work, Some(20));
+
+        // Others, worked for here: the first of each whose id starts with
+        // `bits` that are nothing, which a few tries find for a few bits.
+        let keys = Keys::generate();
+        let worked = |bits: u8, nonce: &dyn Fn(u32) -> Vec<String>| -> Event {
+            let tried = |tries: u32| {
+                let said = EventBuilder::new(Kind::TextNote, format!("gm {tries}"));
+                let tags = nonce(tries);
+                let said = if tags.is_empty() { said } else { said.tag(Tag::parse(tags).unwrap()) };
+                said.finalize(&keys).unwrap()
+            };
+            (0..).map(tried).find(|event| event.id.check_pow(bits)).unwrap()
+        };
+        let says = |said: &'static str| move |tries: u32| vec!["nonce".to_string(), tries.to_string(), said.to_string()];
+        assert_eq!(work_of(&worked(6, &says("6"))), Some(6));
+        // Bits that are nothing and were not said to be worked for are
+        // chance: half of all ids start with one.
+        assert_eq!(work_of(&worked(6, &|_| Vec::new())), None);
+        assert_eq!(work_of(&worked(6, &|tries| vec!["nonce".to_string(), tries.to_string()])), None);
+        // Nor is it work that was said and not done.
+        let undone = worked(0, &says("200"));
+        assert_eq!(work_of(&undone), None);
+        // And what is said is a number of bits an id can start with.
+        for said in ["", "0", "+6", "six", "6.0", " 6", "256", "-1"] {
+            assert_eq!(work_of(&worked(6, &says(said))), None, "{said:?}");
+        }
     }
 
     #[test]

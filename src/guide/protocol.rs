@@ -88,6 +88,7 @@
 //! | 05 | Names at a domain | Checked with the domain when a profile is open, and resolved when one is typed in a search | [`crate::nostr::nip05`] |
 //! | 10 | Replies to text notes | Threads are put in order by it, and replies are tagged by it | [`crate::nostr::thread`], [`crate::nostr::compose`] |
 //! | 11 | What a relay says of itself | Asked on the relays page, and for a relay typed in a search | [`crate::nostr::relay_info`] |
+//! | 13 | Proof of work | Read: a note says how much work it commits to in its `nonce` tag, if its id has that much. Notes are not worked for here | [`crate::nostr::models`] |
 //! | 17 | Private direct messages | Only the list of relays they go to (kind 10050) is shown and changed. Messages are not read or written | [`crate::nostr::relay_lists`] |
 //! | 18 | Reposts and quotes | Reposts are listed in the feed, counted and made. A quote is a note with another's address in it | [`crate::nostr::engagement`], [`crate::nostr::compose`] |
 //! | 19 | Addresses: `npub`, `nsec`, `note`, `nevent`, `nprofile`, `naddr` | Read wherever one is typed or written in a note, relay hints included; an `naddr` where it names an article. Written in a quote, and in a note's share link, which names the relays it was seen on | [`crate::nostr::content`], [`crate::nostr::search`], [`crate::nostr::account`], [`crate::nostr::share`] |
