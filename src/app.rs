@@ -448,6 +448,16 @@ impl cosmic::Application for AppModel {
     }
 }
 
+/// Do `$done`, which starts nothing: what it leaves to be done is no
+/// task. For the arms of [`AppModel::handle`] that have one thing to do
+/// and nothing to wait for, which is a line each that way.
+macro_rules! quiet {
+    ($done:expr) => {{
+        $done;
+        Task::none()
+    }};
+}
+
 impl AppModel {
     /// Do what `message` asks: the one place every message goes through.
     fn handle(&mut self, message: Message) -> Task<cosmic::Action<Message>> {
@@ -487,228 +497,96 @@ impl AppModel {
             Message::Strike => self.handle_strike(),
             Message::BoltTick => self.handle_bolt_tick(),
             Message::ButtonGone => cosmic::iced::exit(),
-            Message::ScreenMeasured(screen) => {
-                self.handle_screen_measured(screen);
-                Task::none()
-            }
+            Message::ScreenMeasured(screen) => quiet!(self.handle_screen_measured(screen)),
             Message::ClosePage => self.handle_close_page(),
-            Message::ToggleMenu => {
-                self.menu_open = !self.menu_open;
-                Task::none()
-            }
-            Message::CloseMenu => {
-                self.menu_open = false;
-                Task::none()
-            }
-            Message::OpenSettings => {
-                self.handle_open_settings();
-                Task::none()
-            }
+            Message::ToggleMenu => quiet!(self.menu_open = !self.menu_open),
+            Message::CloseMenu => quiet!(self.menu_open = false),
+            Message::OpenSettings => quiet!(self.handle_open_settings()),
             Message::CloseSettings | Message::CloseKeys => self.show_list_view(),
-            Message::OpenKeys => {
-                self.handle_open_keys();
-                Task::none()
-            }
+            Message::OpenKeys => quiet!(self.handle_open_keys()),
 
             // Search handlers
             Message::OpenSearch => self.handle_open_search(),
-            Message::SearchTyped(page, typed) => {
-                self.handle_search_typed(page, typed);
-                Task::none()
-            }
+            Message::SearchTyped(page, typed) => quiet!(self.handle_search_typed(page, typed)),
             Message::Search(page) => self.handle_search(page),
             Message::SearchShow(page, what) => self.handle_search_show(page, what),
             Message::SearchFound { page, serial, what, result } => self.handle_search_found(page, serial, what, result),
 
             Message::SearchNamed { page, name, person } => self.handle_search_named(page, &name, person),
-            Message::RelayInfoLoaded { page, serial, info } => {
-                self.handle_relay_info_loaded(page, serial, info);
-                Task::none()
-            }
+            Message::RelayInfoLoaded { page, serial, info } => quiet!(self.handle_relay_info_loaded(page, serial, info)),
 
             // Relays handlers
             Message::OpenRelays => self.handle_open_relays(),
             Message::CloseRelays => self.show_list_view(),
             Message::RelayListsLoaded { account, source, result } => self.handle_relay_lists_loaded(account, source, result),
-            Message::RelayUseLoaded(in_use) => {
-                self.relays.in_use = in_use;
-                Task::none()
-            }
-            Message::RelaySaid { relay, info } => {
-                self.relays.said.insert(relay, info);
-                Task::none()
-            }
-            Message::RelayTyped(section, typed) => {
-                self.relays.typed.insert(section, typed);
-                Task::none()
-            }
+            Message::RelayUseLoaded(in_use) => quiet!(self.relays.in_use = in_use),
+            Message::RelaySaid { relay, info } => quiet!(self.relays.said.insert(relay, info)),
+            Message::RelayTyped(section, typed) => quiet!(self.relays.typed.insert(section, typed)),
             Message::AddRelay(section) => self.handle_add_relay(section),
-            Message::RemoveRelay(section, relay) => {
-                self.handle_remove_relay(section, &relay);
-                Task::none()
-            }
-            Message::ShiftRelay(section, relay, up) => {
-                self.handle_shift_relay(section, &relay, up);
-                Task::none()
-            }
+            Message::RemoveRelay(section, relay) => quiet!(self.handle_remove_relay(section, &relay)),
+            Message::ShiftRelay(section, relay, up) => quiet!(self.handle_shift_relay(section, &relay, up)),
             Message::SaveRelays => self.handle_save_relays(),
-            Message::RelaysSaved { account, advertised, listed } => {
-                self.handle_relays_saved(account, advertised, listed);
-                Task::none()
-            }
+            Message::RelaysSaved { account, advertised, listed } => quiet!(self.handle_relays_saved(account, advertised, listed)),
             // Media handlers
             Message::OpenMedia => self.handle_open_media(),
             Message::CloseMedia => self.handle_close_media(),
             Message::MediaServersLoaded { account, source, result } => self.handle_media_servers_loaded(account, source, result),
-            Message::MediaServerTyped(typed) => {
-                self.media.typed = typed;
-                Task::none()
-            }
-            Message::AddMediaServer => {
-                self.handle_add_media_server();
-                Task::none()
-            }
-            Message::RemoveMediaServer(server) => {
-                self.handle_remove_media_server(&server);
-                Task::none()
-            }
-            Message::ShiftMediaServer(server, up) => {
-                self.handle_shift_media_server(&server, up);
-                Task::none()
-            }
+            Message::MediaServerTyped(typed) => quiet!(self.media.typed = typed),
+            Message::AddMediaServer => quiet!(self.handle_add_media_server()),
+            Message::RemoveMediaServer(server) => quiet!(self.handle_remove_media_server(&server)),
+            Message::ShiftMediaServer(server, up) => quiet!(self.handle_shift_media_server(&server, up)),
             Message::SaveMediaServers => self.handle_save_media_servers(),
-            Message::MediaServersSaved { account, result } => {
-                self.handle_media_servers_saved(account, result);
-                Task::none()
-            }
+            Message::MediaServersSaved { account, result } => quiet!(self.handle_media_servers_saved(account, result)),
             Message::AttachMedia => self.handle_attach_media(),
             Message::MediaPicked(picked) => self.handle_media_picked(picked),
             Message::ComposePaste => self.handle_compose_paste(),
             Message::ComposePasted(pasted) => self.handle_compose_pasted(pasted),
             Message::ComposePastedText { text, from } => self.handle_compose_pasted_text(text, from),
             Message::PasteAs(meant) => self.handle_paste_as(meant),
-            Message::HintStep(step) => {
-                self.handle_hint_step(step);
-                Task::none()
-            }
+            Message::HintStep(step) => quiet!(self.handle_hint_step(step)),
             Message::HintChoose(which) => self.handle_hint_choose(which),
-            Message::HintClose => {
-                self.handle_hint_close();
-                Task::none()
-            }
-            Message::DictionaryRead(read) => {
-                self.handle_dictionary_read(read);
-                Task::none()
-            }
+            Message::HintClose => quiet!(self.handle_hint_close()),
+            Message::DictionaryRead(read) => quiet!(self.handle_dictionary_read(read)),
             Message::SpellSuggest(at) => self.handle_spell_suggest(at),
             Message::DropHighlight => self.handle_drop_highlight(),
             Message::MediaUploaded { id, result } => self.handle_media_uploaded(id, result),
-            Message::CancelUpload(id) => {
-                self.handle_cancel_upload(id);
-                Task::none()
-            }
+            Message::CancelUpload(id) => quiet!(self.handle_cancel_upload(id)),
             // Nothing changed but how far they have got, which is read
             // when the view is drawn.
             Message::UploadTick => Task::none(),
-            Message::ClearError => {
-                self.error_message = None;
-                Task::none()
-            }
+            Message::ClearError => quiet!(self.error_message = None),
             Message::SetCheckForUpdates(check) => self.handle_set_check_for_updates(check),
-            Message::UpdateChecked(result) => {
-                self.handle_update_checked(result);
-                Task::none()
-            }
-            Message::OpenReleaseNotes => {
-                self.handle_open_release_notes();
-                Task::none()
-            }
-            Message::DismissUpdate => {
-                self.available_update = None;
-                Task::none()
-            }
+            Message::UpdateChecked(result) => quiet!(self.handle_update_checked(result)),
+            Message::OpenReleaseNotes => quiet!(self.handle_open_release_notes()),
+            Message::DismissUpdate => quiet!(self.available_update = None),
             // Image handlers
             Message::CopyPicture(url) => self.handle_copy_picture(url),
             Message::LoadImage(request) => self.handle_load_image(request),
-            Message::ImageLoaded(request, result) => {
-                self.handle_image_loaded(request, result);
-                Task::none()
-            }
+            Message::ImageLoaded(request, result) => quiet!(self.handle_image_loaded(request, result)),
             // Link preview handlers
             Message::LoadPreview(url) => self.handle_load_preview(url),
-            Message::PreviewLoaded(url, result) => {
-                self.handle_preview_loaded(url, result);
-                Task::none()
-            }
+            Message::PreviewLoaded(url, result) => quiet!(self.handle_preview_loaded(url, result)),
 
             // Videos: the one that plays is the model's, and all there is
             // to do is tell it.
             Message::VideoPress(url) => self.handle_video_press(url),
-            Message::SoundPress(url) => {
-                self.videos.press_sound(&url);
-                Task::none()
-            }
-            Message::VideoWhole(url) => {
-                self.videos.fetch_whole(&url);
-                Task::none()
-            }
-            Message::VideoFound(url, result) => {
-                self.handle_video_found(&url, result);
-                Task::none()
-            }
-            Message::VideoMute => {
-                self.videos.toggle_mute();
-                Task::none()
-            }
-            Message::VideoVolume(shown) => {
-                self.videos.set_volume(shown);
-                Task::none()
-            }
-            Message::VideoVolumeSet => {
-                self.videos.volume_set();
-                Task::none()
-            }
-            Message::VideoSound(over) => {
-                self.videos.sound_over(over);
-                Task::none()
-            }
-            Message::VideoSpeedMenu => {
-                self.videos.toggle_speed_menu();
-                Task::none()
-            }
-            Message::CloseVideoSpeedMenu => {
-                self.videos.close_speed_menu();
-                Task::none()
-            }
-            Message::VideoSpeed(speed) => {
-                self.videos.set_speed(speed);
-                Task::none()
-            }
-            Message::VideoSeeking(seconds) => {
-                self.videos.seeking(seconds);
-                Task::none()
-            }
-            Message::VideoSeek => {
-                self.videos.seek();
-                Task::none()
-            }
-            Message::VideoSkip { on } => {
-                self.videos.skip(on);
-                Task::none()
-            }
-            Message::VideoTick => {
-                self.videos.tick();
-                Task::none()
-            }
+            Message::SoundPress(url) => quiet!(self.videos.press_sound(&url)),
+            Message::VideoWhole(url) => quiet!(self.videos.fetch_whole(&url)),
+            Message::VideoFound(url, result) => quiet!(self.handle_video_found(&url, result)),
+            Message::VideoMute => quiet!(self.videos.toggle_mute()),
+            Message::VideoVolume(shown) => quiet!(self.videos.set_volume(shown)),
+            Message::VideoVolumeSet => quiet!(self.videos.volume_set()),
+            Message::VideoSound(over) => quiet!(self.videos.sound_over(over)),
+            Message::VideoSpeedMenu => quiet!(self.videos.toggle_speed_menu()),
+            Message::CloseVideoSpeedMenu => quiet!(self.videos.close_speed_menu()),
+            Message::VideoSpeed(speed) => quiet!(self.videos.set_speed(speed)),
+            Message::VideoSeeking(seconds) => quiet!(self.videos.seeking(seconds)),
+            Message::VideoSeek => quiet!(self.videos.seek()),
+            Message::VideoSkip { on } => quiet!(self.videos.skip(on)),
+            Message::VideoTick => quiet!(self.videos.tick()),
 
-            Message::ToggleShareMenu(id) => {
-                self.handle_toggle_share_menu(id);
-                Task::none()
-            }
-            Message::CloseShareMenu => {
-                self.share_menu = None;
-                Task::none()
-            }
+            Message::ToggleShareMenu(id) => quiet!(self.handle_toggle_share_menu(id)),
+            Message::CloseShareMenu => quiet!(self.share_menu = None),
             Message::Share(id, how) => self.handle_share(id, how),
 
             Message::OpenNotifications => self.handle_open_notifications(),
@@ -717,84 +595,39 @@ impl AppModel {
             }
             Message::LoadOlderNotifications => self.handle_load_older_notifications(),
             Message::SelectNotificationsTab(chosen) => self.handle_select_notifications_tab(chosen),
-            Message::ZapperKnown(account, result) => {
-                self.handle_zapper_known(account, result);
-                Task::none()
-            }
+            Message::ZapperKnown(account, result) => quiet!(self.handle_zapper_known(account, result)),
 
-            Message::ExpandNote(id) => {
-                self.handle_expand_note(id);
-                Task::none()
-            }
+            Message::ExpandNote(id) => quiet!(self.handle_expand_note(id)),
             Message::CollapseNote(id) => self.handle_collapse_note(id),
             Message::AboutNamed { person, about } => self.handle_about_named(person, *about),
             Message::RecommendedApps { person, asked, apps } => self.handle_recommended_apps(person, asked, apps),
             Message::PersonListsLoaded { person, asked, lists } => self.handle_person_lists_loaded(person, asked, lists),
             Message::OpenFollowing(person) => self.handle_open_following(person),
-            Message::ToggleProfileRelays(person) => {
-                self.handle_toggle_profile_relays(person);
-                Task::none()
-            }
-            Message::ShowRecommendedApp(person, which) => {
-                self.handle_show_recommended_app(person, which);
-                Task::none()
-            }
-            Message::ToggleRecommendedAppCard(person) => {
-                self.handle_toggle_recommended_app_card(person);
-                Task::none()
-            }
-            Message::ToggleAppCard(note, which) => {
-                self.handle_toggle_app_card(note, which);
-                Task::none()
-            }
-            Message::TogglePostCard(note, which) => {
-                self.handle_toggle_post_card(note, which);
-                Task::none()
-            }
+            Message::ToggleProfileRelays(person) => quiet!(self.handle_toggle_profile_relays(person)),
+            Message::ShowRecommendedApp(person, which) => quiet!(self.handle_show_recommended_app(person, which)),
+            Message::ToggleRecommendedAppCard(person) => quiet!(self.handle_toggle_recommended_app_card(person)),
+            Message::ToggleAppCard(note, which) => quiet!(self.handle_toggle_app_card(note, which)),
+            Message::TogglePostCard(note, which) => quiet!(self.handle_toggle_post_card(note, which)),
 
-            Message::OpenUrl(url) => {
-                self.handle_open_url(&url);
-                Task::none()
-            }
+            Message::OpenUrl(url) => quiet!(self.handle_open_url(&url)),
             Message::UpdateConfig(config) => self.handle_update_config(config),
-            Message::SetLogLevel(level) => {
-                self.handle_set_log_level(level);
-                Task::none()
-            }
-            Message::SetNoteTextSize(size) => {
-                self.handle_set_note_text_size(size);
-                Task::none()
-            }
+            Message::SetLogLevel(level) => quiet!(self.handle_set_log_level(level)),
+            Message::SetNoteTextSize(size) => quiet!(self.handle_set_note_text_size(size)),
             Message::SetKeepDays(days) => self.handle_set_keep_days(days),
             Message::SetKeepOpen(keep) => self.handle_set_keep_open(keep),
-            Message::SetNameClient(name) => {
-                self.handle_set_name_client(name);
-                Task::none()
-            }
+            Message::SetNameClient(name) => quiet!(self.handle_set_name_client(name)),
             Message::SweepStore => self.sweep_store(),
 
             // Auth handlers
-            Message::LoginInputChanged(input) => {
-                self.handle_login_input_changed(input);
-                Task::none()
-            }
-            Message::ToggleLoginInputVisibility => {
-                self.login_input_hidden = !self.login_input_hidden;
-                Task::none()
-            }
+            Message::LoginInputChanged(input) => quiet!(self.handle_login_input_changed(input)),
+            Message::ToggleLoginInputVisibility => quiet!(self.login_input_hidden = !self.login_input_hidden),
             Message::SubmitLogin => self.handle_submit_login(),
-            Message::CancelLogin => {
-                self.signer.cancel_sign_in();
-                Task::none()
-            }
+            Message::CancelLogin => quiet!(self.signer.cancel_sign_in()),
             Message::CopyClientKey => self.handle_copy_client_key(),
             Message::LoginComplete(result) => self.handle_login_complete(result),
             Message::AccountRestored(result) => self.handle_account_restored(result),
             Message::SignOut => self.handle_sign_out(),
-            Message::SignedOut(result) => {
-                self.handle_signed_out(result);
-                Task::none()
-            }
+            Message::SignedOut(result) => quiet!(self.handle_signed_out(result)),
 
             // Feed handlers
             Message::NostrReady(result) => self.handle_nostr_ready(result),
@@ -815,15 +648,9 @@ impl AppModel {
             Message::OpenArticle(link) => self.handle_open_article(link),
             Message::ArticleFound(found) => self.handle_article_found(found),
             Message::OpenSite(link) => self.handle_open_site(link),
-            Message::SiteOpened(opened) => {
-                self.handle_site_opened(opened);
-                Task::none()
-            }
+            Message::SiteOpened(opened) => quiet!(self.handle_site_opened(opened)),
             Message::ThreadLoaded { focused, source, result, ranks } => self.handle_thread_loaded(focused, source, result, ranks),
-            Message::ShowReply(id) => {
-                self.handle_show_reply(id);
-                Task::none()
-            }
+            Message::ShowReply(id) => quiet!(self.handle_show_reply(id)),
             Message::TrustProviderLoaded { account, source, result } => {
                 self.handle_trust_provider_loaded(account, source, result)
             }
@@ -834,101 +661,46 @@ impl AppModel {
             // Profile handlers
             Message::OpenProfile(public_key) => self.handle_open_profile(public_key),
             Message::CopyNpub(public_key) => self.handle_copy_npub(public_key),
-            Message::EnlargePicture(person) => {
-                self.handle_enlarge_picture(person);
-                Task::none()
-            }
-            Message::CloseEnlarged => {
-                self.enlarged = None;
-                Task::none()
-            }
-            Message::ShowProfileCode(person) => {
-                self.handle_show_profile_code(person);
-                Task::none()
-            }
-            Message::Nip05Checked { person, name, verified } => {
-                self.handle_nip05_checked(person, &name, verified);
-                Task::none()
-            }
+            Message::EnlargePicture(person) => quiet!(self.handle_enlarge_picture(person)),
+            Message::CloseEnlarged => quiet!(self.enlarged = None),
+            Message::ShowProfileCode(person) => quiet!(self.handle_show_profile_code(person)),
+            Message::Nip05Checked { person, name, verified } => quiet!(self.handle_nip05_checked(person, &name, verified)),
             Message::Follow { person, follow, first_list } => self.handle_follow(person, follow, first_list),
             Message::FollowChanged { account, person, result } => self.handle_follow_changed(account, person, result),
 
             // Engagement handlers
             Message::EngagementLoaded { source, account, result } => {
-                self.handle_engagement_loaded(source, account, result);
-                Task::none()
+                quiet!(self.handle_engagement_loaded(source, account, result))
             }
-            Message::ToggleReactionMenu(id) => {
-                self.handle_toggle_reaction_menu(id);
-                Task::none()
-            }
-            Message::CloseReactionMenu => {
-                self.reaction_menu = None;
-                Task::none()
-            }
+            Message::ToggleReactionMenu(id) => quiet!(self.handle_toggle_reaction_menu(id)),
+            Message::CloseReactionMenu => quiet!(self.reaction_menu = None),
             Message::OpenEmojiPicker => self.handle_open_emoji_picker(),
             Message::EmojiSearchSubmitted => self.handle_emoji_search_submitted(),
-            Message::EmojiSearchTyped(typed) => {
-                self.handle_emoji_search_typed(typed);
-                Task::none()
-            }
-            Message::EmojiGroup(group) => {
-                self.handle_emoji_group(group);
-                Task::none()
-            }
+            Message::EmojiSearchTyped(typed) => quiet!(self.handle_emoji_search_typed(typed)),
+            Message::EmojiGroup(group) => quiet!(self.handle_emoji_group(group)),
             Message::React(id, reaction) => self.handle_react(id, reaction),
-            Message::ToggleRepostMenu(id) => {
-                self.handle_toggle_repost_menu(id);
-                Task::none()
-            }
-            Message::CloseRepostMenu => {
-                self.repost_menu = None;
-                Task::none()
-            }
+            Message::ToggleRepostMenu(id) => quiet!(self.handle_toggle_repost_menu(id)),
+            Message::CloseRepostMenu => quiet!(self.repost_menu = None),
             Message::Repost(id) => self.handle_mark(id, Mark::Repost),
             Message::ShowWho(note, what) => self.handle_show_who(note, what),
             Message::WhoLoaded { note, what, result } => self.handle_who_loaded(note, what, result),
-            Message::CloseWho => {
-                self.who_menu = None;
-                Task::none()
-            }
+            Message::CloseWho => quiet!(self.who_menu = None),
             Message::ShowVia(note, address) => self.handle_show_via(note, address),
-            Message::ViaLoaded { address, asked, said } => {
-                self.handle_via_loaded(&address, asked, said);
-                Task::none()
-            }
-            Message::CloseVia => {
-                self.via_menu = None;
-                Task::none()
-            }
-            Message::ToggleSeenOn(note) => {
-                self.handle_toggle_seen_on(note);
-                Task::none()
-            }
-            Message::CloseSeenOn => {
-                self.seen_menu = None;
-                Task::none()
-            }
+            Message::ViaLoaded { address, asked, said } => quiet!(self.handle_via_loaded(&address, asked, said)),
+            Message::CloseVia => quiet!(self.via_menu = None),
+            Message::ToggleSeenOn(note) => quiet!(self.handle_toggle_seen_on(note)),
+            Message::CloseSeenOn => quiet!(self.seen_menu = None),
             Message::OpenRelay(relay) => self.handle_open_relay(relay),
             Message::LoadOlderRelayNotes(page) => self.handle_load_older_relay_notes(page),
             Message::OlderRelayNotesLoaded { page, serial, result } => self.handle_older_relay_notes_loaded(page, serial, result),
             Message::TakeScreenshot => self.handle_take_screenshot(),
-            Message::ScreenshotTaken(taken) => {
-                self.handle_screenshot_taken(taken);
-                Task::none()
-            }
-            Message::Marked { note, mark, result } => {
-                self.handle_marked(note, mark, result);
-                Task::none()
-            }
+            Message::ScreenshotTaken(taken) => quiet!(self.handle_screenshot_taken(taken)),
+            Message::Marked { note, mark, result } => quiet!(self.handle_marked(note, mark, result)),
 
             // Bookmark handlers
             Message::BookmarksLoaded { account, source, result } => self.handle_bookmarks_loaded(account, source, result),
             Message::Bookmark(id) => self.handle_bookmark(id),
-            Message::Bookmarked { account, note, result } => {
-                self.handle_bookmarked(account, note, result);
-                Task::none()
-            }
+            Message::Bookmarked { account, note, result } => quiet!(self.handle_bookmarked(account, note, result)),
             Message::OpenBookmarks => self.handle_open_bookmarks(),
             Message::LoadBookmarkedNotes(page) => self.handle_load_bookmarked_notes(page),
             Message::BookmarkedNotesLoaded { page, taken, from, to, notes } => {
@@ -938,14 +710,8 @@ impl AppModel {
             // Zap handlers
             Message::ZapNote(id) => self.handle_zap_note(id),
             Message::ZapPerson(person) => self.handle_zap_person(person),
-            Message::ZapAmountChanged(amount) => {
-                self.handle_zap_amount_changed(&amount);
-                Task::none()
-            }
-            Message::ZapCommentChanged(comment) => {
-                self.handle_zap_comment_changed(&comment);
-                Task::none()
-            }
+            Message::ZapAmountChanged(amount) => quiet!(self.handle_zap_amount_changed(&amount)),
+            Message::ZapCommentChanged(comment) => quiet!(self.handle_zap_comment_changed(&comment)),
             Message::RequestZapInvoice => self.handle_request_zap_invoice(),
             Message::ZapInvoiceReady { zapped, result } => self.handle_zap_invoice_ready(zapped, result),
             Message::CopyZapInvoice => self.handle_copy_zap_invoice(),
@@ -954,21 +720,12 @@ impl AppModel {
 
             // Composer handlers
             Message::DraftKept { account, target, draft, result } => self.handle_draft_kept(account, target, draft, result),
-            Message::KeptDraftsLoaded { account, result } => {
-                self.handle_kept_drafts_loaded(account, result);
-                Task::none()
-            }
-            Message::DraftLoaded(text) => {
-                self.handle_draft_loaded(text);
-                Task::none()
-            }
+            Message::KeptDraftsLoaded { account, result } => quiet!(self.handle_kept_drafts_loaded(account, result)),
+            Message::DraftLoaded(text) => quiet!(self.handle_draft_loaded(text)),
             Message::ComposeNote => self.handle_compose_note(),
             Message::ComposeReply(id) => self.handle_compose_reply(id),
             Message::ComposeQuote(id) => self.handle_compose_quote(id),
-            Message::ComposeEdited(action) => {
-                self.handle_compose_edited(action);
-                Task::none()
-            }
+            Message::ComposeEdited(action) => quiet!(self.handle_compose_edited(action)),
             Message::SelectComposeTab(chosen) => self.handle_select_compose_tab(chosen),
             Message::ToggleComposePreview => self.handle_toggle_compose_preview(),
             Message::ComposePreviewed(note) => self.handle_compose_previewed(note),
