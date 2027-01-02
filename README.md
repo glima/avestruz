@@ -196,7 +196,7 @@ one in its place. The panel itself is not restarted, so what else is on it
 goes on as it was.
 
 ```sh
-just check          # formatting, clippy, unused dependencies, commit messages, the docs and their diagrams, licences, security advisories
+just check          # formatting, clippy, complexity, unused dependencies, commit messages, the docs and their diagrams, licences, security advisories
 just test           # unit tests
 just coverage       # HTML and LCOV coverage reports, via cargo-llvm-cov
 just coverage-summary  # coverage as a table in the terminal
@@ -206,6 +206,7 @@ just fuzz           # fuzz what reads untrusted input, a minute a target (nightl
 just doc            # build the docs, private items included, diagrams drawn
 just doc-open       # build the docs and open them in the browser
 just mermaid-check  # parse the diagrams in the docs (needs Node.js, see below)
+just complexity     # hold every function to a ceiling on its cyclomatic complexity (needs rust-code-analysis-cli, built from its repository)
 just site           # assemble the website, with the docs under it (needs npm)
 just handler        # publish what Avestruz says of itself: name, icon, website (NIP-89; needs nak and a signer)
 just mirror-nostr   # push main and the tags to the repository's Nostr mirrors (NIP-34; needs nak and a signer)
@@ -304,7 +305,7 @@ packaging/          # The Fedora source package COPR builds from, and how it is 
 .github/            # What GitHub runs: the checks and tests on every push, code scanning, dependency updates, the website, and a release for every `vX.Y.Z` tag
 fuzz/               # The fuzz targets, a crate of their own (cargo-fuzz)
 docs/               # The script that draws the docs' diagrams
-tools/              # Parsing the diagrams in the doc comments (mermaid-check), and the scripts `just` runs (setting up yt-dlp and the emoji font, swapping the running applet)
+tools/              # Parsing the diagrams in the doc comments (mermaid-check), the ceiling on how tangled a function may be (complexity), and the scripts `just` runs (setting up yt-dlp and the emoji font, swapping the running applet)
 ```
 
 ## Key Dependencies

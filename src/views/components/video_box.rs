@@ -315,19 +315,7 @@ fn screen<'a>(
         Standing::OnItsWay => (None, true),
         Standing::None => (None, false),
     };
-    let said = |said: String| text(said).size(context.sizes.time()).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
-    let over: Option<Element<'a, Message>> = match playback {
-        Some(Playback { error: Some(why), .. }) => {
-            let why = truncate_chars(why.lines().next().unwrap_or_default(), VIDEO_REASON_MAX_CHARS);
-            Some(container(said(fl!("video-failed", error = why.as_ref()))).padding(PLAY_PADDING).into())
-        }
-        Some(playback) if playback.stalled() => Some(stalled(url, playback.fetched_whole(), context)),
-        Some(playback) if playback.loading() => Some(on_dark(said(fl!("video-loading")), CARD_RADIUS)),
-        Some(playback) if playback.playing => None,
-        _ if awaited => Some(spinner()),
-        _ => Some(play_button()),
-    };
-
+    let over = over_the_picture(url, playback, awaited, context);
     let layers = cosmic::iced::widget::stack(picture.into_iter().chain(over.map(centred)));
     container(layers)
         .width(Length::Fill)
@@ -339,6 +327,31 @@ fn screen<'a>(
             ..container::Style::default()
         }))
         .into()
+}
+
+/// What is over the picture of the video at `url`, where it plays: why
+/// it can't be played, the offer to fetch all of it once it has been on
+/// its way too long, that it is on its way, nothing while it plays, and
+/// otherwise the play button, or a [`spinner`] in its place while the
+/// picture it is to be over is `awaited`.
+fn over_the_picture<'a>(
+    url: &str,
+    playback: Option<&'a Playback>,
+    awaited: bool,
+    context: &RowContext<'a>,
+) -> Option<Element<'a, Message>> {
+    let said = |said: String| text(said).size(context.sizes.time()).align_x(Alignment::Center).wrapping(Wrapping::WordOrGlyph);
+    match playback {
+        Some(Playback { error: Some(why), .. }) => {
+            let why = truncate_chars(why.lines().next().unwrap_or_default(), VIDEO_REASON_MAX_CHARS);
+            Some(container(said(fl!("video-failed", error = why.as_ref()))).padding(PLAY_PADDING).into())
+        }
+        Some(playback) if playback.stalled() => Some(stalled(url, playback.fetched_whole(), context)),
+        Some(playback) if playback.loading() => Some(on_dark(said(fl!("video-loading")), CARD_RADIUS)),
+        Some(playback) if playback.playing => None,
+        _ if awaited => Some(spinner()),
+        _ => Some(play_button()),
+    }
 }
 
 /// What a press of what is at `url` asks of the app: to play it or hold

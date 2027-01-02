@@ -873,37 +873,86 @@ fn breaks(line: &str) -> bool {
     line.ends_with("  ") || line.ends_with('\\')
 }
 
+/// The line `at` of `lines`, without what ends a line where lines end in
+/// two characters.
+fn unbroken<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
+    lines.get(at).map(|line| line.strip_suffix('\r').unwrap_or(line))
+}
+
+/// The code between the fence that `said`, the line `at` of `lines`,
+/// opens and the one that closes it, and how many lines of code that is.
+/// `None` if `said` opens none, or none that is closed: such a one is
+/// added to `unclosed`, the fences that were looked for a closing one of
+/// and had none, since no fence of that character and as long or longer
+/// is closed further on.
+fn fenced(lines: &[&str], at: usize, said: &str, unclosed: &mut Vec<(char, usize)>) -> Option<(String, usize)> {
+    let (mark, count) =
+        fence(said, true).filter(|(mark, count)| !unclosed.iter().any(|(same, shorter)| same == mark && shorter <= count))?;
+    let closes =
+        |line: &&str| fence(line.trim_end_matches('\r'), false).is_some_and(|(same, longer)| same == mark && longer >= count);
+    let Some(lines_of_code) = lines.iter().skip(at + 1).position(closes) else {
+        unclosed.push((mark, count));
+        return None;
+    };
+    let code: Vec<&str> = lines.iter().skip(at + 1).take(lines_of_code).map(|line| line.trim_end_matches('\r')).collect();
+    Some((code.join("\n"), lines_of_code))
+}
+
+/// What the quote that starts on the line `at` of `lines` says, and how
+/// many lines it is: the quoted lines that follow one another are one
+/// quote. `None` if that line is not quoted.
+fn quoted_from(lines: &[&str], at: usize, written: Written) -> Option<(Vec<Run>, usize)> {
+    let is_quoted = |at: &usize| unbroken(lines, *at).is_some_and(|line| quoted(line).is_some());
+    let lines_of_it = (at..).take_while(is_quoted).count();
+    let said: Vec<&str> = (at..at + lines_of_it).filter_map(|at| unbroken(lines, at)).filter_map(quoted).collect();
+    (lines_of_it > 0).then(|| (quote(&said, written.known(), written == Written::Prose), lines_of_it))
+}
+
+/// Read the line `at` of `lines`, which is text and no block, into
+/// `runs`, after what stands between it and the text before it if there
+/// was text before it (`after_text`). Returns how many lines that was:
+/// two for a heading with what it is underlined by, and otherwise one.
+fn text_line(lines: &[&str], at: usize, written: Written, after_text: bool, runs: &mut Runs) -> usize {
+    let (prose, known) = (written == Written::Prose, written.known());
+    let said = unbroken(lines, at).unwrap_or_default();
+    if after_text {
+        // In prose, a line of a paragraph goes on from the one before.
+        let before = at.checked_sub(1).and_then(|at| unbroken(lines, at)).unwrap_or_default();
+        let joined = prose && of_a_paragraph(before) && of_a_paragraph(said) && !breaks(before);
+        runs.text(if joined { " " } else { "\n" }, Style::default());
+    }
+    // A line of text with `===` under it is a heading.
+    let plainly_text = !said.trim().is_empty() && heading(said).is_none() && quoted(said).is_none() && item(said).is_none();
+    if plainly_text && unbroken(lines, at + 1).is_some_and(underlines) {
+        Inline::new(said.trim(), known).read(Style { bold: true, heading: 1, ..Style::default() }, 0, runs);
+        return 2;
+    }
+    // An item of a list has another on the line before it or after.
+    let is_item = |at: Option<usize>| at.and_then(|at| unbroken(lines, at)).is_some_and(|line| item(line).is_some());
+    let listed = known || is_item(at.checked_sub(1)) || is_item(Some(at + 1));
+    let as_written = lines.get(at).copied().unwrap_or_default();
+    // What asked for a line break is no part of what the line says.
+    let as_written = if prose && breaks(said) { said.trim_end_matches('\\').trim_end() } else { as_written };
+    line(as_written, listed, known, runs);
+    1
+}
+
 /// What `content` says, as runs, read as what it was `written` as.
 fn read(content: &str, written: Written) -> Vec<Run> {
-    let (prose, known) = (written == Written::Prose, written.known());
+    let known = written.known();
     let lines: Vec<&str> = content.split('\n').collect();
-    let unbroken = |at: usize| lines.get(at).map(|line| line.strip_suffix('\r').unwrap_or(line));
     let mut runs = Runs::default();
-    // The fences that were looked for a closing one of and had none: no
-    // fence of that character and as long or longer is closed further on.
     let mut unclosed: Vec<(char, usize)> = Vec::new();
     // Whether a line of text was the last thing read: a line break stands
     // between it and the next. None does on either side of a block, and
     // the empty lines there are left out: a block stands apart as it is.
     let mut after_text = false;
     let mut at = 0;
-    while let Some(said) = unbroken(at) {
-        let opened =
-            fence(said, true).filter(|(mark, count)| !unclosed.iter().any(|(same, shorter)| same == mark && shorter <= count));
-        if let Some((mark, count)) = opened {
-            let closes = |line: &&str| {
-                fence(line.trim_end_matches('\r'), false).is_some_and(|(same, longer)| same == mark && longer >= count)
-            };
-            match lines.iter().skip(at + 1).position(closes) {
-                Some(lines_of_code) => {
-                    let code: Vec<&str> =
-                        lines.iter().skip(at + 1).take(lines_of_code).map(|line| line.trim_end_matches('\r')).collect();
-                    runs.block(Block::Code(code.join("\n")));
-                    (after_text, at) = (false, at + lines_of_code + 2);
-                    continue;
-                }
-                None => unclosed.push((mark, count)),
-            }
+    while let Some(said) = unbroken(&lines, at) {
+        if let Some((code, lines_of_code)) = fenced(&lines, at, said, &mut unclosed) {
+            runs.block(Block::Code(code));
+            (after_text, at) = (false, at + lines_of_code + 2);
+            continue;
         }
         if let Some((table, lines_of_it)) = lines.get(at..).and_then(|lines| table(lines, known)) {
             runs.block(Block::Table(table));
@@ -915,11 +964,7 @@ fn read(content: &str, written: Written) -> Vec<Run> {
             (after_text, at) = (false, at + 1);
             continue;
         }
-        // The quoted lines that follow one another are one quote.
-        if quoted(said).is_some() {
-            let lines_of_it = (at..).take_while(|at| unbroken(*at).is_some_and(|line| quoted(line).is_some())).count();
-            let said: Vec<&str> = (at..at + lines_of_it).filter_map(unbroken).filter_map(quoted).collect();
-            let said = quote(&said, known, prose);
+        if let Some((said, lines_of_it)) = quoted_from(&lines, at, written) {
             at += lines_of_it;
             // One that quotes nothing is nothing: the text goes on
             // after it as if it were not there.
@@ -934,28 +979,8 @@ fn read(content: &str, written: Written) -> Vec<Run> {
             at += 1;
             continue;
         }
-        if after_text {
-            // In prose, a line of a paragraph goes on from the one before.
-            let before = at.checked_sub(1).and_then(unbroken).unwrap_or_default();
-            let joined = prose && of_a_paragraph(before) && of_a_paragraph(said) && !breaks(before);
-            runs.text(if joined { " " } else { "\n" }, Style::default());
-        }
+        at += text_line(&lines, at, written, after_text, &mut runs);
         after_text = true;
-        // A line of text with `===` under it is a heading.
-        let plainly_text = !said.trim().is_empty() && heading(said).is_none() && quoted(said).is_none() && item(said).is_none();
-        if plainly_text && unbroken(at + 1).is_some_and(underlines) {
-            Inline::new(said.trim(), known).read(Style { bold: true, heading: 1, ..Style::default() }, 0, &mut runs);
-            at += 2;
-            continue;
-        }
-        // An item of a list has another on the line before it or after.
-        let is_item = |at: Option<usize>| at.and_then(unbroken).is_some_and(|line| item(line).is_some());
-        let listed = known || is_item(at.checked_sub(1)) || is_item(Some(at + 1));
-        let as_written = lines.get(at).copied().unwrap_or_default();
-        // What asked for a line break is no part of what the line says.
-        let as_written = if prose && breaks(said) { said.trim_end_matches('\\').trim_end() } else { as_written };
-        line(as_written, listed, known, &mut runs);
-        at += 1;
     }
     runs.0
 }

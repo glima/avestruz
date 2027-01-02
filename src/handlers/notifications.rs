@@ -55,6 +55,32 @@ use crate::state::{AppModel, NotificationsPage, NotificationsState, Page, ViewSt
 /// after they say they were written.
 const CHECK_OVERLAP: Duration = Duration::from_secs(10 * 60);
 
+/// Take into `state` what `page`, which the relays sent, says of where
+/// the list ends: a page of what is `older` than the list, or the newest
+/// there are, which may be the `first` the relays sent.
+fn placed(state: &mut NotificationsState, page: &Notified, older: bool, first: bool) {
+    if older {
+        state.end_reached = !page.full || page.oldest.is_none();
+        state.oldest = page.oldest.or(state.oldest);
+        return;
+    }
+    // The newest there are. The first answer says where the page before
+    // it ends, and whether there is one. So does one that is as long as
+    // was asked for and ends after everything known (what the store had
+    // from last week, say): there may be more in between, so what is
+    // older is let go of, and comes back as the list is scrolled to its
+    // end. A list with a hole in it would be filled in above whoever had
+    // read past the hole.
+    (state.settled, state.failed) = (true, false);
+    let apart = page.full && page.oldest.zip(state.list.newest()).is_some_and(|(oldest, known)| oldest > known);
+    if first || apart {
+        (state.oldest, state.end_reached) = (page.oldest, !page.full);
+    }
+    if let Some(oldest) = page.oldest.filter(|_| apart) {
+        state.list.forget_before(oldest);
+    }
+}
+
 impl AppModel {
     /// The public key of the account, if somebody is signed in.
     fn account_key(&self) -> Option<PublicKey> {
@@ -205,29 +231,8 @@ impl AppModel {
             page.notifications.len(),
             if older { ", further back" } else { "" }
         );
-        match (source, older) {
-            (Source::Store, _) => {}
-            // The newest there are. The first answer says where the page
-            // before it ends, and whether there is one. So does one that
-            // is as long as was asked for and ends after everything known
-            // (what the store had from last week, say): there may be more
-            // in between, so what is older is let go of, and comes back
-            // as the list is scrolled to its end. A list with a hole in
-            // it would be filled in above whoever had read past the hole.
-            (Source::Relays, false) => {
-                (state.settled, state.failed) = (true, false);
-                let apart = page.full && page.oldest.zip(state.list.newest()).is_some_and(|(oldest, known)| oldest > known);
-                if first || apart {
-                    (state.oldest, state.end_reached) = (page.oldest, !page.full);
-                }
-                if let Some(oldest) = page.oldest.filter(|_| apart) {
-                    state.list.forget_before(oldest);
-                }
-            }
-            (Source::Relays, true) => {
-                state.end_reached = !page.full || page.oldest.is_none();
-                state.oldest = page.oldest.or(state.oldest);
-            }
+        if source == Source::Relays {
+            placed(state, &page, older, first);
         }
         let people: Vec<PublicKey> = page
             .notifications

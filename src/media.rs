@@ -140,7 +140,14 @@ pub enum MediaError {
 /// say, by what the name `name` ends in.
 pub fn kind_of(bytes: &[u8], name: &str) -> &'static str {
     let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).unwrap_or_default();
-    match bytes {
+    kind_by_start(bytes, &extension).unwrap_or_else(|| kind_by_name(&extension))
+}
+
+/// What kind of file `bytes` are, if how they start says. Where two
+/// kinds start alike, what the name ends in (`extension`) tells them
+/// apart.
+fn kind_by_start(bytes: &[u8], extension: &str) -> Option<&'static str> {
+    Some(match bytes {
         [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
         [0x89, b'P', b'N', b'G', ..] => "image/png",
         [b'G', b'I', b'F', b'8', ..] => "image/gif",
@@ -152,23 +159,35 @@ pub fn kind_of(bytes: &[u8], name: &str) -> &'static str {
         [b'O', b'g', b'g', b'S', ..] => "audio/ogg",
         [b'f', b'L', b'a', b'C', ..] => "audio/flac",
         [b'I', b'D', b'3', ..] => "audio/mpeg",
-        [_, _, _, _, b'f', b't', b'y', b'p', brand @ ..] => match brand.get(..4) {
-            Some(b"avif" | b"avis") => "image/avif",
-            Some(b"heic" | b"heix" | b"heif" | b"mif1") => "image/heic",
-            Some(b"qt  ") => "video/quicktime",
-            Some(b"M4A " | b"M4B ") => "audio/mp4",
-            _ => "video/mp4",
-        },
-        _ => match extension.as_str() {
-            "svg" => "image/svg+xml",
-            "mp3" => "audio/mpeg",
-            "mp4" | "m4v" => "video/mp4",
-            "mov" => "video/quicktime",
-            "webm" => "video/webm",
-            "pdf" => "application/pdf",
-            "txt" => "text/plain",
-            _ => ANY,
-        },
+        [_, _, _, _, b'f', b't', b'y', b'p', brand @ ..] => kind_by_brand(brand),
+        _ => return None,
+    })
+}
+
+/// What kind of file one made of boxes is (MP4 and those like it), by
+/// the brand its first box gives.
+fn kind_by_brand(brand: &[u8]) -> &'static str {
+    match brand.get(..4) {
+        Some(b"avif" | b"avis") => "image/avif",
+        Some(b"heic" | b"heix" | b"heif" | b"mif1") => "image/heic",
+        Some(b"qt  ") => "video/quicktime",
+        Some(b"M4A " | b"M4B ") => "audio/mp4",
+        _ => "video/mp4",
+    }
+}
+
+/// What kind of file one whose name ends in `extension` is taken to be,
+/// where the file itself does not say.
+fn kind_by_name(extension: &str) -> &'static str {
+    match extension {
+        "svg" => "image/svg+xml",
+        "mp3" => "audio/mpeg",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        _ => ANY,
     }
 }
 
@@ -310,6 +329,24 @@ fn end_of_scan(bytes: &[u8], from: usize) -> usize {
     marker.map_or(bytes.len(), |marker| from + marker)
 }
 
+/// The segment of the JPEG `bytes` that starts at `at` and says how long
+/// it is: its marker, its length, and that much data, the two bytes of
+/// the length counted in. `None` if there is no such there.
+fn jpeg_segment(bytes: &[u8], at: usize) -> Option<&[u8]> {
+    let length = usize::from(u16::from_be_bytes(bytes.get(at + 2..at + 4)?.try_into().ok()?));
+    if length < 2 {
+        return None;
+    }
+    bytes.get(at..at + 2 + length)
+}
+
+/// The EXIF segment of a JPEG that says `orientation` and no more.
+fn jpeg_orientation(orientation: u16) -> Option<Vec<u8>> {
+    let tiff = orientation_only(orientation);
+    let length = u16::try_from(2 + JPEG_EXIF.len() + tiff.len()).ok()?;
+    Some([&[0xFF, 0xE1][..], &length.to_be_bytes(), JPEG_EXIF, &tiff].concat())
+}
+
 /// The JPEG `bytes` as the picture and no more. `None` if it is not put
 /// together as a JPEG is.
 ///
@@ -347,12 +384,7 @@ fn bare_jpeg(bytes: &[u8]) -> Option<Bare> {
                 at += 2;
             }
             _ => {
-                let length = usize::from(u16::from_be_bytes(bytes.get(at + 2..at + 4)?.try_into().ok()?));
-                if length < 2 {
-                    return None;
-                }
-                let end = at + 2 + length;
-                let segment = bytes.get(at..end)?;
+                let segment = jpeg_segment(bytes, at)?;
                 let payload = segment.get(4..)?;
                 if marker == 0xE1
                     && let Some(tiff) = payload.strip_prefix(JPEG_EXIF)
@@ -365,7 +397,7 @@ fn bare_jpeg(bytes: &[u8]) -> Option<Bare> {
                         exif_at = out.len();
                     }
                 }
-                at = end;
+                at += segment.len();
                 if marker == 0xDA {
                     let scan_end = end_of_scan(bytes, at);
                     out.extend_from_slice(bytes.get(at..scan_end)?);
@@ -375,10 +407,7 @@ fn bare_jpeg(bytes: &[u8]) -> Option<Bare> {
         }
     }
     if let Some(orientation) = to_say(orientation) {
-        let tiff = orientation_only(orientation);
-        let length = u16::try_from(2 + JPEG_EXIF.len() + tiff.len()).ok()?;
-        let segment: Vec<u8> = [&[0xFF, 0xE1][..], &length.to_be_bytes(), JPEG_EXIF, &tiff].concat();
-        out.splice(exif_at..exif_at, segment);
+        out.splice(exif_at..exif_at, jpeg_orientation(orientation)?);
     }
     Some(Bare { bytes: out, orientation })
 }
@@ -463,6 +492,57 @@ const WEBP_KEPT: [&[u8; 4]; 7] = [b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ICCP", b
 const WEBP_HAS_EXIF: u8 = 0x08;
 const WEBP_HAS_XMP: u8 = 0x04;
 
+/// A chunk of a WebP: what it is called, what it holds, and how much of
+/// the file it takes up, its name, its length and its padding counted
+/// in.
+struct WebpChunk<'a> {
+    name: &'a [u8; 4],
+    data: &'a [u8],
+    takes: usize,
+}
+
+/// The chunks of the WebP `bytes`: what follows its header, as far as
+/// the header counts. What follows that is no part of the file. `None`
+/// if it does not start as a WebP does.
+fn webp_chunks(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let said = usize::try_from(u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?)).ok()?;
+    bytes.get(12..said.checked_add(8)?.min(bytes.len()))
+}
+
+/// The chunk `rest`, which is what is left of a WebP, starts with. `None`
+/// if it starts with none that fits.
+fn webp_chunk(rest: &[u8]) -> Option<WebpChunk<'_>> {
+    let name: &[u8; 4] = rest.get(..4)?.try_into().ok()?;
+    let length = usize::try_from(u32::from_le_bytes(rest.get(4..8)?.try_into().ok()?)).ok()?;
+    let data = rest.get(8..length.checked_add(8)?)?;
+    // The last chunk may come without its padding.
+    let takes = (8 + length + length % 2).min(rest.len());
+    Some(WebpChunk { name, data, takes })
+}
+
+/// Have the WebP `out`, which is a picture and no more, say so where it
+/// says what is in it, and say `orientation` again if there is one to
+/// say. Only the extended format has anything but the picture data, and
+/// says in its header what.
+fn webp_says_what_is_left(out: &mut Vec<u8>, orientation: Option<u16>) -> Option<()> {
+    if out.get(12..16) != Some(b"VP8X") {
+        return Some(());
+    }
+    let flags = out.get_mut(20)?;
+    *flags &= !(WEBP_HAS_EXIF | WEBP_HAS_XMP);
+    if let Some(orientation) = to_say(orientation) {
+        *flags |= WEBP_HAS_EXIF;
+        let tiff = orientation_only(orientation);
+        out.extend_from_slice(b"EXIF");
+        out.extend_from_slice(&u32::try_from(tiff.len()).ok()?.to_le_bytes());
+        out.extend_from_slice(&tiff);
+    }
+    Some(())
+}
+
 /// The WebP `bytes` as the picture and no more. `None` if it is not put
 /// together as a WebP is.
 ///
@@ -471,47 +551,26 @@ const WEBP_HAS_XMP: u8 = 0x04;
 /// even length. In the extended format the first chunk is a header whose
 /// flags say which others there are.
 fn bare_webp(bytes: &[u8]) -> Option<Bare> {
-    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WEBP" {
-        return None;
-    }
-    let said = usize::try_from(u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?)).ok()?;
-    // What follows what the header counts is no part of the file.
-    let mut rest = bytes.get(12..said.checked_add(8)?.min(bytes.len()))?;
+    let mut rest = webp_chunks(bytes)?;
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(bytes.get(..12)?);
     let mut orientation = None;
     while !rest.is_empty() {
-        let name: &[u8; 4] = rest.get(..4)?.try_into().ok()?;
-        let length = usize::try_from(u32::from_le_bytes(rest.get(4..8)?.try_into().ok()?)).ok()?;
-        let data = rest.get(8..length.checked_add(8)?)?;
-        // The last chunk may come without its padding.
-        let padded = (8 + length + length % 2).min(rest.len());
-        if name == b"EXIF" {
+        let chunk = webp_chunk(rest)?;
+        if chunk.name == b"EXIF" {
             // Some write it as a JPEG does, after a header of its own.
-            let tiff = data.strip_prefix(JPEG_EXIF).unwrap_or(data);
+            let tiff = chunk.data.strip_prefix(JPEG_EXIF).unwrap_or(chunk.data);
             orientation = orientation.or_else(|| orientation_in(tiff));
         }
-        if WEBP_KEPT.contains(&name) {
-            out.extend_from_slice(rest.get(..8 + length)?);
-            if length % 2 == 1 {
+        if WEBP_KEPT.contains(&chunk.name) {
+            out.extend_from_slice(rest.get(..8 + chunk.data.len())?);
+            if chunk.data.len() % 2 == 1 {
                 out.push(0);
             }
         }
-        rest = rest.get(padded..)?;
+        rest = rest.get(chunk.takes..)?;
     }
-    // Only the extended format has anything but the picture data, and
-    // says in its header what.
-    if out.get(12..16) == Some(b"VP8X") {
-        let flags = out.get_mut(20)?;
-        *flags &= !(WEBP_HAS_EXIF | WEBP_HAS_XMP);
-        if let Some(orientation) = to_say(orientation) {
-            *flags |= WEBP_HAS_EXIF;
-            let tiff = orientation_only(orientation);
-            out.extend_from_slice(b"EXIF");
-            out.extend_from_slice(&u32::try_from(tiff.len()).ok()?.to_le_bytes());
-            out.extend_from_slice(&tiff);
-        }
-    }
+    webp_says_what_is_left(&mut out, orientation)?;
     let length = u32::try_from(out.len() - 8).ok()?;
     out.get_mut(4..8)?.copy_from_slice(&length.to_le_bytes());
     Some(Bare { bytes: out, orientation })

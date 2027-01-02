@@ -1139,55 +1139,66 @@ impl<'a> Builder<'a> {
             // not twice.
             let was_gap = std::mem::take(&mut self.gap);
             match token {
-                Token::Nostr(uri) => match named(uri) {
-                    Named::Quote(quote) => {
-                        self.quote(quote);
-                        self.gap = true;
-                    }
-                    Named::Article(article) => {
-                        self.article(article);
-                        self.gap = true;
-                    }
-                    Named::Site(site) => {
-                        self.site(site);
-                        self.gap = true;
-                    }
-                    Named::Stream(stream) => {
-                        self.stream(stream);
-                        self.gap = true;
-                    }
-                    Named::App(app) => self.app(app),
-                    // Past the cut, only what is set aside is still looked
-                    // for: images, videos, quoted notes, and the page to
-                    // preview.
-                    Named::Inline(_) if self.full => {}
-                    Named::Inline(segment) => {
-                        let chars = match &segment {
-                            Segment::Reference(label) => label.chars().count(),
-                            _ => MENTION_CHARS,
-                        };
-                        self.whole(segment, chars);
-                    }
-                },
+                Token::Nostr(uri) => self.names(named(uri)),
                 _ if self.full => {}
                 Token::Whitespace if was_gap && self.repeats(' ') => self.gap = true,
                 Token::LineBreak if was_gap && self.repeats('\n') => self.gap = true,
                 Token::Text(text) => self.plain(text, style),
                 Token::Whitespace => self.text(" ", style),
                 Token::LineBreak => self.text("\n", style),
-                Token::Hashtag(tag) => {
-                    let tag = tag.trim_start_matches('#');
-                    // A number is a number: the second of something
-                    // (`#2`), and no subject anybody writes under.
-                    if tag.bytes().all(|byte| byte.is_ascii_digit()) {
-                        self.text(&format!("#{tag}"), style);
-                    } else {
-                        self.whole(Segment::Hashtag(tag.to_string()), tag.chars().count() + 1);
-                    }
-                }
+                Token::Hashtag(tag) => self.hashtag(tag, style),
                 // Links were seen to above.
                 Token::Url(_) => {}
             }
+        }
+    }
+
+    /// Take in what a `nostr:` address in the note's text names. A note,
+    /// an article, a website or a live stream is set aside, and leaves
+    /// its place in the text empty; an app is set aside where it is; and
+    /// anything else stays in the text, as a word of it.
+    fn names(&mut self, named: Named) {
+        match named {
+            Named::Quote(quote) => {
+                self.quote(quote);
+                self.gap = true;
+            }
+            Named::Article(article) => {
+                self.article(article);
+                self.gap = true;
+            }
+            Named::Site(site) => {
+                self.site(site);
+                self.gap = true;
+            }
+            Named::Stream(stream) => {
+                self.stream(stream);
+                self.gap = true;
+            }
+            Named::App(app) => self.app(app),
+            // Past the cut, only what is set aside is still looked
+            // for: images, videos, quoted notes, and the page to
+            // preview.
+            Named::Inline(_) if self.full => {}
+            Named::Inline(segment) => {
+                let chars = match &segment {
+                    Segment::Reference(label) => label.chars().count(),
+                    _ => MENTION_CHARS,
+                };
+                self.whole(segment, chars);
+            }
+        }
+    }
+
+    /// Add the hashtag `tag`, as it was written in `style`.
+    fn hashtag(&mut self, tag: &str, style: Style) {
+        let tag = tag.trim_start_matches('#');
+        // A number is a number: the second of something (`#2`), and no
+        // subject anybody writes under.
+        if tag.bytes().all(|byte| byte.is_ascii_digit()) {
+            self.text(&format!("#{tag}"), style);
+        } else {
+            self.whole(Segment::Hashtag(tag.to_string()), tag.chars().count() + 1);
         }
     }
 

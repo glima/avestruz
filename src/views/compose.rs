@@ -140,24 +140,45 @@ fn command_line_binding(press: &KeyPress, editing: Editing) -> Option<Binding<Me
     if press.modifiers.shift() || press.modifiers.logo() || alt == ctrl {
         return None;
     }
-    let rub_out = |up_to: Motion, back: bool| {
-        Binding::Sequence(vec![Binding::Select(up_to), if back { Binding::Backspace } else { Binding::Delete }])
-    };
-    let nothing = || Binding::Sequence(Vec::new());
+    match press.key.as_ref() {
+        Key::Named(Named::Backspace) => return Some(rub_out(Motion::WordLeft, true)),
+        Key::Named(Named::Delete) if ctrl => return Some(rub_out(Motion::WordRight, false)),
+        _ => {}
+    }
     // Whatever case it comes in: Caps Lock is no part of these.
-    let letter = press.key.to_latin(press.physical_key).map(|letter| letter.to_ascii_lowercase());
-    match (press.key.as_ref(), letter) {
-        (Key::Named(Named::Backspace), _) => Some(rub_out(Motion::WordLeft, true)),
-        (Key::Named(Named::Delete), _) if ctrl => Some(rub_out(Motion::WordRight, false)),
-        (_, Some('b')) if alt => Some(Binding::Move(Motion::WordLeft)),
-        (_, Some('f')) if alt => Some(Binding::Move(Motion::WordRight)),
-        (_, Some('d')) if alt => Some(rub_out(Motion::WordRight, false)),
-        (_, Some('w')) if ctrl => Some(rub_out(Motion::WordLeft, true)),
-        (_, Some('e')) if ctrl => Some(Binding::Move(Motion::End)),
-        (_, Some('u')) if ctrl && editing.line_start => Some(nothing()),
-        (_, Some('u')) if ctrl => Some(rub_out(Motion::Home, true)),
-        (_, Some('k')) if ctrl && editing.line_end => Some(nothing()),
-        (_, Some('k')) if ctrl => Some(rub_out(Motion::End, false)),
+    let letter = press.key.to_latin(press.physical_key)?.to_ascii_lowercase();
+    if alt { by_the_word(letter) } else { by_the_line(letter, editing) }
+}
+
+/// Rubbing out up to where `up_to` would move the cursor, which is before
+/// it or, if not `back`, after it: selecting, and deleting what is
+/// selected.
+fn rub_out(up_to: Motion, back: bool) -> Binding<Message> {
+    Binding::Sequence(vec![Binding::Select(up_to), if back { Binding::Backspace } else { Binding::Delete }])
+}
+
+/// What a letter does with Alt, on a command line: by the word.
+fn by_the_word(letter: char) -> Option<Binding<Message>> {
+    match letter {
+        'b' => Some(Binding::Move(Motion::WordLeft)),
+        'f' => Some(Binding::Move(Motion::WordRight)),
+        'd' => Some(rub_out(Motion::WordRight, false)),
+        _ => None,
+    }
+}
+
+/// What a letter does with Ctrl, on a command line: to an end of the
+/// line, but for W, which rubs out the word before. At the end it would
+/// rub out up to, nothing is done.
+fn by_the_line(letter: char, editing: Editing) -> Option<Binding<Message>> {
+    let nothing = || Binding::Sequence(Vec::new());
+    match letter {
+        'w' => Some(rub_out(Motion::WordLeft, true)),
+        'e' => Some(Binding::Move(Motion::End)),
+        'u' if editing.line_start => Some(nothing()),
+        'u' => Some(rub_out(Motion::Home, true)),
+        'k' if editing.line_end => Some(nothing()),
+        'k' => Some(rub_out(Motion::End, false)),
         _ => None,
     }
 }
@@ -176,48 +197,59 @@ fn command_line_binding(press: &KeyPress, editing: Editing) -> Option<Binding<Me
 /// mark another, Enter or Tab takes the one marked, and Escape puts
 /// them away (see [`crate::handlers::completing`]).
 fn key_binding(press: KeyPress, editing: Editing) -> Option<Binding<Message>> {
-    let Editing { empty, offered, .. } = editing;
     if press.key == Key::Named(Named::Enter) && press.modifiers.command() {
         return Some(Binding::Custom(Message::Publish));
     }
-    let plain = !press.modifiers.command() && !press.modifiers.alt() && !press.modifiers.shift();
-    if offered && plain && matches!(press.status, Status::Focused { .. }) {
-        let theirs = match press.key {
-            Key::Named(Named::ArrowDown) => Some(Message::HintStep(Step::Next)),
-            Key::Named(Named::ArrowUp) => Some(Message::HintStep(Step::Previous)),
-            Key::Named(Named::Enter | Named::Tab) => Some(Message::HintChoose(None)),
-            Key::Named(Named::Escape) => Some(Message::HintClose),
-            _ => None,
-        };
-        if let Some(theirs) = theirs {
-            return Some(Binding::Custom(theirs));
-        }
-    }
-    // Ctrl+. asks what the word the cursor is at may have been meant to
-    // be (see `handlers::spelling`).
-    if press.modifiers.control()
-        && !press.modifiers.alt()
-        && !press.modifiers.shift()
-        && matches!(press.key.as_ref(), Key::Character("."))
-        && matches!(press.status, Status::Focused { .. })
+    // What the keys are while the keyboard is in the text, before they
+    // are the editor's.
+    let in_the_text = || {
+        offered_binding(&press, editing.offered)
+            .or_else(|| composer_binding(&press, editing.empty))
+            .or_else(|| command_line_binding(&press, editing))
+    };
+    if matches!(press.status, Status::Focused { .. })
+        && let Some(binding) = in_the_text()
     {
-        return Some(Binding::Custom(Message::SpellSuggest(None)));
+        return Some(binding);
     }
     // Ctrl+P is the composer's, wherever the keyboard is: nothing of the
     // text's.
     if press.modifiers.command() && matches!(press.key.as_ref(), Key::Character("p" | "P")) {
         return None;
     }
-    if empty && press.key == Key::Named(Named::Backspace) && matches!(press.status, Status::Focused { .. }) {
-        return Some(Binding::Custom(Message::ComposerRubbedOut));
-    }
-    if let Some(binding) = command_line_binding(&press, editing).filter(|_| matches!(press.status, Status::Focused { .. })) {
-        return Some(binding);
-    }
     match Binding::from_key_press(press) {
         Some(Binding::Paste) => Some(Binding::Custom(Message::ComposePaste)),
         binding => binding,
     }
+}
+
+/// While something is `offered` under the text, what the keys that go
+/// through a list do: they are its.
+fn offered_binding(press: &KeyPress, offered: bool) -> Option<Binding<Message>> {
+    let plain = !press.modifiers.command() && !press.modifiers.alt() && !press.modifiers.shift();
+    if !offered || !plain {
+        return None;
+    }
+    let theirs = match press.key {
+        Key::Named(Named::ArrowDown) => Message::HintStep(Step::Next),
+        Key::Named(Named::ArrowUp) => Message::HintStep(Step::Previous),
+        Key::Named(Named::Enter | Named::Tab) => Message::HintChoose(None),
+        Key::Named(Named::Escape) => Message::HintClose,
+        _ => return None,
+    };
+    Some(Binding::Custom(theirs))
+}
+
+/// The keys the composer has a use of its own for: Ctrl+. asks what the
+/// word the cursor is at may have been meant to be (see
+/// `handlers::spelling`), and Backspace leaves, where the text is `empty`
+/// and has nothing for it to rub out.
+fn composer_binding(press: &KeyPress, empty: bool) -> Option<Binding<Message>> {
+    let asks = press.modifiers.control() && !press.modifiers.alt() && !press.modifiers.shift();
+    if asks && matches!(press.key.as_ref(), Key::Character(".")) {
+        return Some(Binding::Custom(Message::SpellSuggest(None)));
+    }
+    (empty && press.key == Key::Named(Named::Backspace)).then_some(Binding::Custom(Message::ComposerRubbedOut))
 }
 
 /// `shown`, which is what is being written as it would show, in the frame
@@ -517,19 +549,9 @@ impl AppModel {
         framed(shown, (self.popup_max_height() - AROUND_THE_PREVIEW).max(EDITOR_MIN_HEIGHT))
     }
 
-    /// Render the composer. With nothing being written there is nothing to
-    /// show but what is under it.
-    pub fn view_compose(&self) -> Element<'_, Message> {
-        let Some(composer) = &self.composer else {
-            return self.view_feed();
-        };
-        let (placeholder, publish) = match composer.target {
-            Target::Note if composer.highlight.is_some() => (fl!("compose-placeholder-highlight"), fl!("compose-publish")),
-            Target::Note => (fl!("compose-placeholder-note"), fl!("compose-publish")),
-            Target::Reply(_) => (fl!("compose-placeholder-reply"), fl!("compose-reply")),
-            Target::Quote(_) => (fl!("compose-placeholder-quote"), fl!("compose-publish")),
-        };
-
+    /// The text being written, or in its place how it would show while
+    /// that is looked at; and under it, what is offered for what is typed.
+    fn view_compose_editor<'a>(&'a self, composer: &'a Composer, placeholder: String) -> Element<'a, Message> {
         // Not a blank line or a space: those are something to rub out.
         let empty = composer.content.text().is_empty();
         // Asked whether it is kept as a draft, or what was pasted is
@@ -584,20 +606,22 @@ impl AppModel {
             (None, None, Some(spelling)) => under.popup(view_spell_hint(spelling)),
             (None, None, None) => under,
         };
-        let editor: Element<'_, Message> = widget::Column::new().push(editor).push(under).into();
+        widget::Column::new().push(editor).push(under).into()
+    }
 
+    /// What is under the text: the way to attach a file, how much is
+    /// written, the way out that keeps nothing, and the way to publish,
+    /// which says `publish` and is there while there is something to
+    /// publish and no file is still on its way (`uploading`).
+    fn view_compose_footer(&self, composer: &Composer, publish: String, uploading: bool) -> Element<'_, Message> {
         let written = composer.content.text().trim().chars().count();
         // A quote needs nothing said: the note quoted is something to
-        // publish.
-        let quoting = matches!(composer.target, Target::Quote(_));
+        // publish. Nor does a passage from a page: it is what is
+        // published, with or without anything said of it.
+        let said = written > 0 || matches!(composer.target, Target::Quote(_)) || composer.highlight.is_some();
         // Nor does anything go out while a file attached to it is still
         // on its way.
-        let uploads: Vec<&Upload> = self.uploads_for(composer.target).collect();
-        // Nor does a passage from a page: it is what is published, with
-        // or without anything said of it.
-        let marked = composer.highlight.is_some();
-        let can_publish =
-            (written > 0 || quoting || marked) && !composer.publishing && self.nostr.is_some() && uploads.is_empty();
+        let can_publish = said && !composer.publishing && self.nostr.is_some() && !uploading;
         let publish_label = if composer.publishing { fl!("compose-publishing") } else { publish };
         let attach = button::icon(widget::icon::from_name("mail-attachment-symbolic"))
             .tooltip(fl!("compose-attach"))
@@ -608,7 +632,7 @@ impl AppModel {
         let cancel = button::standard(fl!("compose-cancel"))
             .tooltip(fl!("compose-cancel-tip"))
             .on_press_maybe((!composer.publishing).then_some(Message::DiscardDraft));
-        let footer = widget::Row::new()
+        widget::Row::new()
             .push(attach)
             .push(
                 container(text(fl!("compose-count", count = written)).size(11).wrapping(Wrapping::None))
@@ -619,11 +643,28 @@ impl AppModel {
             .push(text(fl!("compose-shortcut")).size(11).wrapping(Wrapping::None))
             .push(button::suggested(publish_label).on_press_maybe(can_publish.then_some(Message::Publish)))
             .spacing(8)
-            .align_y(Alignment::Center);
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    /// Render the composer. With nothing being written there is nothing to
+    /// show but what is under it.
+    pub fn view_compose(&self) -> Element<'_, Message> {
+        let Some(composer) = &self.composer else {
+            return self.view_feed();
+        };
+        let (placeholder, publish) = match composer.target {
+            Target::Note if composer.highlight.is_some() => (fl!("compose-placeholder-highlight"), fl!("compose-publish")),
+            Target::Note => (fl!("compose-placeholder-note"), fl!("compose-publish")),
+            Target::Reply(_) => (fl!("compose-placeholder-reply"), fl!("compose-reply")),
+            Target::Quote(_) => (fl!("compose-placeholder-quote"), fl!("compose-publish")),
+        };
+        let editor = self.view_compose_editor(composer, placeholder);
+        let uploads: Vec<&Upload> = self.uploads_for(composer.target).collect();
 
         let mut body = widget::Column::new().spacing(8).padding([8, 12]).width(Length::Fill);
         match &composer.about {
-            Some(quoted) if quoting => {
+            Some(quoted) if matches!(composer.target, Target::Quote(_)) => {
                 let quoted = container(self.view_note_in_brief(quoted)).padding(8).width(Length::Fill).class(quoted_style());
                 body = body.push(editor).push(quoted);
             }
@@ -635,19 +676,20 @@ impl AppModel {
                 body = body.push_maybe(passage.map(|passage| view_highlight(passage, composer.publishing))).push(editor);
             }
         }
+        // The question is asked where the way to publish was: nothing
+        // goes out while leaving is being thought about.
+        let under = match &composer.pasting {
+            Some(pasting) => view_pasting(pasting),
+            None if composer.leaving => view_leaving(),
+            None => self.view_compose_footer(composer, publish, !uploads.is_empty()),
+        };
         for upload in uploads {
             body = body.push(view_upload(upload));
         }
         if let Some(error) = &composer.error {
             body = body.push(text(error.as_str()).size(12).class(cosmic::theme::Text::Accent).wrapping(Wrapping::WordOrGlyph));
         }
-        // The question is asked where the way to publish was: nothing
-        // goes out while leaving is being thought about.
-        body = body.push(match &composer.pasting {
-            Some(pasting) => view_pasting(pasting),
-            None if composer.leaving => view_leaving(),
-            None => footer.into(),
-        });
+        body = body.push(under);
 
         widget::Column::new()
             .push(self.view_compose_header(composer))

@@ -40,7 +40,7 @@ says, and has to pass clippy with warnings as errors and the lints in
 ## Before a change goes in
 
 ```sh
-just check   # formatting, clippy, unused dependencies, commit messages, the docs and their diagrams, licences, advisories
+just check   # formatting, clippy, complexity, unused dependencies, commit messages, the docs and their diagrams, licences, advisories
 just test    # the tests
 ```
 

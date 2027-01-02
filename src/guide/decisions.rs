@@ -381,6 +381,7 @@
 //! | Nothing in `src/` may panic: no `unwrap`, `expect`, `panic!`, or indexing | Clippy lints, denied in `Cargo.toml`; tests may |
 //! | No wildcard imports | The same |
 //! | No dependency under a licence that would bind the whole (the project is MIT) | `cargo deny`, with the allow list in `deny.toml` |
+//! | No function more tangled than a cyclomatic complexity of 20, but for the one match over every message | `just complexity`, with what it lets be, and why, in `tools/complexity/exempt.toml` |
 //! | No dependency that isn't used | `cargo machete` |
 //! | One TLS crypto provider | A test: with two compiled in, the first connection panics |
 //! | A view takes `&AppModel` | The types |
@@ -389,7 +390,7 @@
 //! | Every module says what it is for, in its first lines | Read by whoever opens the file |
 //! | A test is named for what it holds to be so | See [`crate::guide::testing`] |
 //!
-//! All of the first four, the formatting, and that these pages build, are
+//! All of the first five, the formatting, and that these pages build, are
 //! one command: `just check`.
 //!
 //! # What is not there yet

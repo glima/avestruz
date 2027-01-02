@@ -214,6 +214,36 @@ fn preview(note: &Note) -> String {
     mentions::cut(&said, PREVIEW_MAX_CHARS).into_owned()
 }
 
+/// What `note`, which names `account`, is to it: an answer to a note of
+/// its own, or one in a conversation it is named in; a quote of a note
+/// of its own; or a mention, which is what it is wherever the account is
+/// named in what it says. `of_its_own` is whether the note it is about
+/// is the account's.
+fn said_to(note: &Note, account: PublicKey, of_its_own: bool) -> What {
+    if note.content.mentions().any(|named| named == account) {
+        What::Mention
+    } else if note.reply_to.is_some() {
+        if of_its_own { What::Reply } else { What::ThreadReply }
+    } else if !note.content.quotes.is_empty() && of_its_own {
+        What::Quote
+    } else {
+        What::Mention
+    }
+}
+
+/// Who zapped, and what, as the receipt `event` has it. `None` if it
+/// does not say, or says less than a sat.
+fn zapped(event: &Event) -> Option<(PublicKey, What)> {
+    let request = zap_request(event)?;
+    let invoice = event.tags.iter().find(|tag| tag.kind() == "bolt11")?.content()?;
+    let sats = invoice_millisats(invoice)? / 1000;
+    if sats == 0 {
+        return None;
+    }
+    let comment = truncate_chars(request.content.trim(), COMMENT_MAX_CHARS).into_owned();
+    Some((request.pubkey, What::Zap { sats, comment, issuer: event.pubkey }))
+}
+
 /// What `event` tells `account` of, if anything, with `at_hand` the notes
 /// such events are [`about`], as far as they were found.
 ///
@@ -231,15 +261,7 @@ pub fn read(event: &Event, account: PublicKey, at_hand: &HashMap<EventId, Note>)
     let (who, what, note) = match event.kind {
         Kind::TextNote | Kind::Comment => {
             let note = Note::from(event.clone());
-            let what = if note.content.mentions().any(|named| named == account) {
-                What::Mention
-            } else if note.reply_to.is_some() {
-                if target.is_some_and(of_account) { What::Reply } else { What::ThreadReply }
-            } else if !note.content.quotes.is_empty() && target.is_some_and(of_account) {
-                What::Quote
-            } else {
-                What::Mention
-            };
+            let what = said_to(&note, account, target.is_some_and(of_account));
             (event.pubkey, what, Some(note))
         }
         Kind::Reaction => {
@@ -258,14 +280,8 @@ pub fn read(event: &Event, account: PublicKey, at_hand: &HashMap<EventId, Note>)
             (event.pubkey, What::Repost, None)
         }
         Kind::ZapReceipt => {
-            let request = zap_request(event)?;
-            let invoice = event.tags.iter().find(|tag| tag.kind() == "bolt11")?.content()?;
-            let sats = invoice_millisats(invoice)? / 1000;
-            if sats == 0 {
-                return None;
-            }
-            let comment = truncate_chars(request.content.trim(), COMMENT_MAX_CHARS).into_owned();
-            (request.pubkey, What::Zap { sats, comment, issuer: event.pubkey }, None)
+            let (who, what) = zapped(event)?;
+            (who, what, None)
         }
         _ => return None,
     };

@@ -381,89 +381,7 @@ impl cosmic::Application for AppModel {
             // the keys of a list, where no widget had a use for the key: a
             // text being typed takes them for itself. What they do is in
             // `handlers::keys`.
-            cosmic::iced::event::listen_with(|event, status, window| match event {
-                // A picture of the popup, wherever the keyboard is in it:
-                // no text takes Ctrl+Shift+S for itself.
-                cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, repeat: false, .. })
-                    if modifiers.control() && modifiers.shift() && matches!(key.as_ref(), Key::Character("s" | "S")) =>
-                {
-                    Some(Message::TakeScreenshot)
-                }
-                // Nor Ctrl+P: what is being written, as it would show, and
-                // back to writing it.
-                cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, repeat: false, .. })
-                    if modifiers.control()
-                        && !modifiers.shift()
-                        && !modifiers.alt()
-                        && !modifiers.logo()
-                        && matches!(key.as_ref(), Key::Character("p" | "P")) =>
-                {
-                    Some(Message::ToggleComposePreview)
-                }
-                // Ctrl+Enter is the text's while the keyboard is in it. Where
-                // it is not, as when the text is not what shows, it
-                // publishes all the same.
-                cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: Key::Named(Named::Enter),
-                    modifiers,
-                    repeat: false,
-                    ..
-                }) if status == Status::Ignored && modifiers.control() && !modifiers.alt() && !modifiers.logo() => {
-                    Some(Message::Publish)
-                }
-                cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, repeat, .. })
-                    if status == Status::Ignored && !modifiers.command() && !modifiers.alt() && !modifiers.logo() =>
-                {
-                    match key.as_ref() {
-                        Key::Character("j") => Some(Message::StepNote(Step::Next)),
-                        Key::Character("k") => Some(Message::StepNote(Step::Previous)),
-                        Key::Named(Named::Home) => Some(Message::StepNote(Step::Top)),
-                        Key::Named(Named::PageDown) => Some(Message::Page { down: true }),
-                        Key::Named(Named::PageUp) => Some(Message::Page { down: false }),
-                        Key::Named(Named::Enter) => Some(Message::OpenMarked),
-                        Key::Character("l") => Some(Message::ReactMarked),
-                        Key::Character("h") => Some(Message::GoBack),
-                        Key::Named(Named::Backspace) => Some(Message::Backspace { held: repeat }),
-                        Key::Character(".") => Some(Message::ShowWaiting),
-                        Key::Character("y") => Some(Message::ShareMarked),
-                        Key::Character(" ") => Some(Message::PlayMarked),
-                        // With Shift, the arrows to the side are the
-                        // choice's above the list.
-                        Key::Named(Named::ArrowRight) if modifiers.shift() => Some(Message::StepFeedMode { after: true }),
-                        Key::Named(Named::ArrowLeft) if modifiers.shift() => Some(Message::StepFeedMode { after: false }),
-                        Key::Named(Named::ArrowRight) => Some(Message::FoldMarked { in_full: true }),
-                        Key::Named(Named::ArrowLeft) => Some(Message::FoldMarked { in_full: false }),
-                        Key::Character("c") => Some(Message::GoToComposer),
-                        Key::Character("r") => Some(Message::ReplyMarked),
-                        Key::Character("R") => Some(Message::RepostMarked),
-                        Key::Named(Named::ArrowDown) => Some(Message::StepChoice(Step::Next)),
-                        Key::Named(Named::ArrowUp) => Some(Message::StepChoice(Step::Previous)),
-                        Key::Character("z") => Some(Message::ZapMarked),
-                        Key::Character("b") => Some(Message::BookmarkMarked),
-                        Key::Character("B") => Some(Message::GoToBookmarks),
-                        Key::Character("s") => Some(Message::GoToSearch),
-                        Key::Character("n") => Some(Message::GoToNotifications),
-                        Key::Character("p") => Some(Message::GoToOwnProfile),
-                        Key::Character("a") => Some(Message::GoToAuthor),
-                        Key::Character("?") => Some(Message::ShowKeys),
-                        _ => None,
-                    }
-                }
-                cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Layer(
-                    LayerEvent::Unfocused,
-                    _,
-                    id,
-                ))) => Some(Message::PopupUnfocused(id)),
-                cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Layer(
-                    LayerEvent::Focused,
-                    _,
-                    id,
-                ))) => Some(Message::PopupFocused(id)),
-                cosmic::iced::Event::Window(
-                    cosmic::iced::window::Event::Opened { size, .. } | cosmic::iced::window::Event::Resized(size),
-                ) => Some(Message::SurfaceSized(window, size)),
-                _ => None,
-            }),
+            cosmic::iced::event::listen_with(from_event),
         ])
     }
 
@@ -1064,6 +982,119 @@ impl AppModel {
     }
 }
 
+/// What an event asks for, if anything: a key pressed, the popup getting
+/// the keyboard or losing it, a surface getting its size.
+fn from_event(event: cosmic::iced::Event, status: Status, window: Id) -> Option<Message> {
+    match event {
+        cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, repeat, .. }) => {
+            from_key(&key, modifiers, repeat, status)
+        }
+        cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Layer(LayerEvent::Unfocused, _, id))) => {
+            Some(Message::PopupUnfocused(id))
+        }
+        cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(wayland::Event::Layer(LayerEvent::Focused, _, id))) => {
+            Some(Message::PopupFocused(id))
+        }
+        cosmic::iced::Event::Window(
+            cosmic::iced::window::Event::Opened { size, .. } | cosmic::iced::window::Event::Resized(size),
+        ) => Some(Message::SurfaceSized(window, size)),
+        _ => None,
+    }
+}
+
+/// What a key pressed asks for: what it asks wherever the keyboard is,
+/// and otherwise, where no widget had a use for it (a text being typed
+/// takes its keys for itself), what it asks of a list. What those do is
+/// in `handlers::keys`.
+fn from_key(key: &Key, modifiers: keyboard::Modifiers, repeat: bool, status: Status) -> Option<Message> {
+    if !repeat && let Some(asked) = key_anywhere(key, modifiers) {
+        return Some(asked);
+    }
+    if status != Status::Ignored || modifiers.alt() || modifiers.logo() {
+        return None;
+    }
+    // Ctrl+Enter is the text's while the keyboard is in it. Where it is
+    // not, as when the text is not what shows, it publishes all the same.
+    if !repeat && modifiers.control() && matches!(key, Key::Named(Named::Enter)) {
+        return Some(Message::Publish);
+    }
+    if modifiers.command() {
+        return None;
+    }
+    key_around_a_list(key, modifiers, repeat).or_else(|| key_on_the_marked(key)).or_else(|| key_to_a_place(key))
+}
+
+/// What a key asks for wherever the keyboard is in the popup: no text
+/// takes these for itself.
+fn key_anywhere(key: &Key, modifiers: keyboard::Modifiers) -> Option<Message> {
+    if !modifiers.control() {
+        return None;
+    }
+    match key.as_ref() {
+        // A picture of the popup.
+        Key::Character("s" | "S") if modifiers.shift() => Some(Message::TakeScreenshot),
+        // What is being written, as it would show, and back to writing
+        // it.
+        Key::Character("p" | "P") if !modifiers.shift() && !modifiers.alt() && !modifiers.logo() => {
+            Some(Message::ToggleComposePreview)
+        }
+        _ => None,
+    }
+}
+
+/// The keys that move around a list and what is over it: from row to
+/// row, by the page, back, and between the choices above it.
+fn key_around_a_list(key: &Key, modifiers: keyboard::Modifiers, repeat: bool) -> Option<Message> {
+    match key.as_ref() {
+        Key::Character("j") => Some(Message::StepNote(Step::Next)),
+        Key::Character("k") => Some(Message::StepNote(Step::Previous)),
+        Key::Named(Named::Home) => Some(Message::StepNote(Step::Top)),
+        Key::Named(Named::PageDown) => Some(Message::Page { down: true }),
+        Key::Named(Named::PageUp) => Some(Message::Page { down: false }),
+        Key::Character("h") => Some(Message::GoBack),
+        Key::Named(Named::Backspace) => Some(Message::Backspace { held: repeat }),
+        Key::Character(".") => Some(Message::ShowWaiting),
+        // With Shift, the arrows to the side are the choice's above the
+        // list. Without, they are the marked note's.
+        Key::Named(Named::ArrowRight) if modifiers.shift() => Some(Message::StepFeedMode { after: true }),
+        Key::Named(Named::ArrowLeft) if modifiers.shift() => Some(Message::StepFeedMode { after: false }),
+        Key::Named(Named::ArrowDown) => Some(Message::StepChoice(Step::Next)),
+        Key::Named(Named::ArrowUp) => Some(Message::StepChoice(Step::Previous)),
+        _ => None,
+    }
+}
+
+/// The keys that do something to the note that is marked, or with it.
+fn key_on_the_marked(key: &Key) -> Option<Message> {
+    match key.as_ref() {
+        Key::Named(Named::Enter) => Some(Message::OpenMarked),
+        Key::Character("l") => Some(Message::ReactMarked),
+        Key::Character("y") => Some(Message::ShareMarked),
+        Key::Character(" ") => Some(Message::PlayMarked),
+        Key::Named(Named::ArrowRight) => Some(Message::FoldMarked { in_full: true }),
+        Key::Named(Named::ArrowLeft) => Some(Message::FoldMarked { in_full: false }),
+        Key::Character("r") => Some(Message::ReplyMarked),
+        Key::Character("R") => Some(Message::RepostMarked),
+        Key::Character("z") => Some(Message::ZapMarked),
+        Key::Character("b") => Some(Message::BookmarkMarked),
+        Key::Character("a") => Some(Message::GoToAuthor),
+        _ => None,
+    }
+}
+
+/// The keys that go somewhere else in the popup.
+fn key_to_a_place(key: &Key) -> Option<Message> {
+    match key.as_ref() {
+        Key::Character("c") => Some(Message::GoToComposer),
+        Key::Character("B") => Some(Message::GoToBookmarks),
+        Key::Character("s") => Some(Message::GoToSearch),
+        Key::Character("n") => Some(Message::GoToNotifications),
+        Key::Character("p") => Some(Message::GoToOwnProfile),
+        Key::Character("?") => Some(Message::ShowKeys),
+        _ => None,
+    }
+}
+
 /// What is said to the window from outside, as messages: a keyboard
 /// shortcut of the desktop's was pressed. Its own message, and not the
 /// button's: a popup that is kept open is given the keyboard back by the
@@ -1083,4 +1114,75 @@ fn from_outside() -> impl cosmic::iced::futures::Stream<Item = Message> {
 /// What the button in the panel says, as messages.
 fn from_button() -> impl cosmic::iced::futures::Stream<Item = Message> {
     button::from_button(Message::TogglePopup, Message::ButtonGone)
+}
+
+#[cfg(test)]
+mod tests {
+    use cosmic::iced::event::Status;
+    use cosmic::iced::keyboard::key::Named;
+    use cosmic::iced::keyboard::{Key, Modifiers};
+
+    use super::from_key;
+    use crate::messages::Message;
+    use crate::state::Step;
+
+    /// What `key`, pressed once with `modifiers` held, asks for.
+    fn pressed(key: Key, modifiers: Modifiers, status: Status) -> Option<Message> {
+        from_key(&key, modifiers, false, status)
+    }
+
+    fn letter(letter: &str) -> Key {
+        Key::Character(letter.into())
+    }
+
+    #[test]
+    fn a_key_asks_something_of_a_list_only_where_no_widget_had_a_use_for_it() {
+        let none = Modifiers::empty();
+        assert!(matches!(pressed(letter("j"), none, Status::Ignored), Some(Message::StepNote(Step::Next))));
+        assert!(pressed(letter("j"), none, Status::Captured).is_none(), "a text being typed took it");
+        for held in [Modifiers::CTRL, Modifiers::ALT, Modifiers::LOGO] {
+            assert!(pressed(letter("j"), held, Status::Ignored).is_none(), "{held:?}");
+        }
+        // Shift is part of which letter it is.
+        assert!(matches!(pressed(letter("b"), none, Status::Ignored), Some(Message::BookmarkMarked)));
+        assert!(matches!(pressed(letter("B"), Modifiers::SHIFT, Status::Ignored), Some(Message::GoToBookmarks)));
+        assert!(pressed(letter("x"), none, Status::Ignored).is_none());
+        // A key held down asks again, and Backspace says that it is.
+        let held = from_key(&Key::Named(Named::Backspace), none, true, Status::Ignored);
+        assert!(matches!(held, Some(Message::Backspace { held: true })));
+    }
+
+    #[test]
+    fn the_arrows_to_the_side_are_the_marked_notes_and_with_shift_the_choices() {
+        let (right, left) = (Key::Named(Named::ArrowRight), Key::Named(Named::ArrowLeft));
+        let none = Modifiers::empty();
+        assert!(matches!(pressed(right.clone(), none, Status::Ignored), Some(Message::FoldMarked { in_full: true })));
+        assert!(matches!(pressed(left.clone(), none, Status::Ignored), Some(Message::FoldMarked { in_full: false })));
+        assert!(matches!(pressed(right, Modifiers::SHIFT, Status::Ignored), Some(Message::StepFeedMode { after: true })));
+        assert!(matches!(pressed(left, Modifiers::SHIFT, Status::Ignored), Some(Message::StepFeedMode { after: false })));
+    }
+
+    #[test]
+    fn the_keys_of_the_popup_are_its_wherever_the_keyboard_is_and_ctrl_enter_where_the_text_left_it() {
+        let both = Modifiers::CTRL | Modifiers::SHIFT;
+        for status in [Status::Ignored, Status::Captured] {
+            assert!(matches!(pressed(letter("S"), both, status), Some(Message::TakeScreenshot)));
+            assert!(matches!(pressed(letter("p"), Modifiers::CTRL, status), Some(Message::ToggleComposePreview)));
+        }
+        // Once for a press, however long the key is held; and Ctrl+Shift+P
+        // is neither of them.
+        assert!(from_key(&letter("S"), both, true, Status::Ignored).is_none());
+        assert!(pressed(letter("P"), both, Status::Ignored).is_none());
+        // Without Ctrl they are what they are on a list.
+        assert!(matches!(pressed(letter("p"), Modifiers::empty(), Status::Ignored), Some(Message::GoToOwnProfile)));
+        assert!(matches!(pressed(letter("s"), Modifiers::empty(), Status::Ignored), Some(Message::GoToSearch)));
+
+        let enter = Key::Named(Named::Enter);
+        assert!(matches!(pressed(enter.clone(), Modifiers::CTRL, Status::Ignored), Some(Message::Publish)));
+        assert!(matches!(pressed(enter.clone(), both, Status::Ignored), Some(Message::Publish)));
+        assert!(pressed(enter.clone(), Modifiers::CTRL, Status::Captured).is_none(), "the text publishes with it itself");
+        assert!(pressed(enter.clone(), Modifiers::CTRL | Modifiers::ALT, Status::Ignored).is_none());
+        assert!(from_key(&enter, Modifiers::CTRL, true, Status::Ignored).is_none());
+        assert!(matches!(pressed(enter, Modifiers::empty(), Status::Ignored), Some(Message::OpenMarked)));
+    }
 }

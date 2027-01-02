@@ -1381,50 +1381,78 @@ impl Playback {
         if self.playing && self.unseen(views) {
             self.pause();
         }
-        let Some(player) = &self.player else {
+        if self.player.is_none() {
             return;
-        };
+        }
+        let at = self.look();
+        let at = self.go_where_it_was_left(at);
+        self.tell_speed(at);
+        self.hear();
+    }
+
+    /// Take its newest picture, and note how long it is and how far in
+    /// it is: which is returned, if it says.
+    fn look(&mut self) -> Option<f64> {
+        let player = self.player.as_ref()?;
         if let Some(frame) = player.take_frame() {
             self.frame = Some(Handle::from_rgba(frame.width, frame.height, frame.rgba));
         }
         if self.duration.is_none() {
             self.duration = player.duration().filter(|all| *all > 0.0);
         }
-        let mut at = player.position();
+        let at = player.position();
         if let Some(at) = at {
             self.position = at;
         }
-        // Where it was left the last time, once there is something of it
-        // and it is known how long it is: it goes there, if that is still
-        // some way from its end. One that would not go plays from its
-        // start.
-        if let (Resume::To(left), Some(all)) = (self.resume, self.duration)
-            && self.started()
-        {
-            self.resume = Resume::Settled;
-            if all - left >= LEFT_MARGIN_SECONDS && player.seek(left, self.speed) {
-                self.speed_told = self.speed;
-                self.position = left;
-                at = Some(left);
-            }
+        at
+    }
+
+    /// Where it was left the last time, once there is something of it
+    /// and it is known how long it is: it goes there, if that is still
+    /// some way from its end. One that would not go plays from its
+    /// start. Returns where it is after that, which is `at` if it went
+    /// nowhere.
+    fn go_where_it_was_left(&mut self, at: Option<f64>) -> Option<f64> {
+        let (Resume::To(left), Some(all), Some(player)) = (self.resume, self.duration, &self.player) else {
+            return at;
+        };
+        if !self.started() {
+            return at;
         }
-        // Told how fast to play once there is something of it, which is
-        // when it can be told anything; and where it is, so that it plays on from
-        // there. One that can't change its speed stays at the one it has.
-        // One with no length is live, and is not told: played faster it
-        // would run out of what there is of it, and stall there.
-        if self.speed != self.speed_told
-            && self.started()
-            && self.duration.is_some()
-            && let Some(at) = at
-        {
-            if player.seek(at, self.speed) {
-                self.speed_told = self.speed;
-            } else {
-                tracing::warn!("a video would not play at {}", self.speed.label());
-                self.speed = self.speed_told;
-            }
+        self.resume = Resume::Settled;
+        if all - left >= LEFT_MARGIN_SECONDS && player.seek(left, self.speed) {
+            self.speed_told = self.speed;
+            self.position = left;
+            return Some(left);
         }
+        at
+    }
+
+    /// Tell it how fast to play once there is something of it, which is
+    /// when it can be told anything; and where it is (`at`), so that it
+    /// plays on from there. One that can't change its speed stays at the
+    /// one it has. One with no length is live, and is not told: played
+    /// faster it would run out of what there is of it, and stall there.
+    fn tell_speed(&mut self, at: Option<f64>) {
+        if self.speed == self.speed_told || !self.started() || self.duration.is_none() {
+            return;
+        }
+        let (Some(at), Some(player)) = (at, &self.player) else {
+            return;
+        };
+        if player.seek(at, self.speed) {
+            self.speed_told = self.speed;
+        } else {
+            tracing::warn!("a video would not play at {}", self.speed.label());
+            self.speed = self.speed_told;
+        }
+    }
+
+    /// Hear how loud it is, now and then, and whether it ended or failed.
+    fn hear(&mut self) {
+        let Some(player) = &self.player else {
+            return;
+        };
         if self.sound_asked.elapsed() >= SOUND_EVERY {
             self.muted = player.muted();
             self.volume = shown_volume(player.volume());

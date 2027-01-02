@@ -139,6 +139,7 @@
 //! | `cargo fmt --check` | One way of laying the code out (`rustfmt.toml`) |
 //! | `cargo clippy`, warnings denied | Nothing in `src/` that can panic, no dead code, no wildcard imports (see [`crate::guide::decisions`]) |
 //! | `cargo test --no-run` | That the tests compile, which clippy, run without them, doesn't see |
+//! | `just complexity` | No function or closure under `src/` with a cyclomatic complexity over 20, measured by `rust-code-analysis-cli`; what is over it and let be is listed in `tools/complexity/exempt.toml`, with why |
 //! | `cargo machete` | No dependency that isn't used |
 //! | `cog check` | That every commit since the last release is a Conventional Commit, of a type the release notes have a section for (`cog.toml`, `cliff.toml`, `CONTRIBUTING.md`) |
 //! | `just doc` | That the documentation builds, with no link that leads nowhere |
@@ -148,6 +149,15 @@
 //!
 //! The tools that are not part of Rust are skipped, with a line saying
 //! so, where they are not installed.
+//!
+//! A function's complexity is its own: a closure in it is measured for
+//! itself, and held to the same ceiling. The step says which functions
+//! are over it and let be, and fails on any other, and on an entry of
+//! the list that no longer excuses anything. `just complexity --list 11`
+//! lists everything at 11 or above. The release of
+//! `rust-code-analysis-cli` on crates.io is older than some of the Rust
+//! written here and can't parse it, which the step says rather than
+//! give numbers that would be wrong: it is built from its repository.
 //!
 //! On GitHub every push to `main`, and every pull request to it, is put
 //! through `just check` and `just test` (`.github/workflows/ci.yml`),

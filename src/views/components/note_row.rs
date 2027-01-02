@@ -2405,55 +2405,74 @@ mod tests {
     fn clicked_down(x: f32, click: impl Fn(Point) -> Vec<Message>) -> Vec<String> {
         let mut told: Vec<String> = Vec::new();
         for y in (0..300).step_by(4) {
-            let came: Vec<&str> = click(Point::new(x, y as f32))
-                .iter()
-                .map(|message| match message {
-                    Message::OpenProfile(_) => "profile",
-                    Message::OpenThread(..) => "thread",
-                    Message::OpenUrl(_) => "page",
-                    Message::ToggleRepostMenu(_) => "menu",
-                    Message::CloseRepostMenu => "close",
-                    Message::Repost(_) => "repost",
-                    Message::ComposeQuote(_) => "quote",
-                    Message::Bookmark(_) => "bookmark",
-                    Message::ComposeReply(_) => "reply",
-                    Message::ToggleReactionMenu(_) => "reactions",
-                    Message::CloseReactionMenu => "close",
-                    Message::React(_, Reaction::Like) => "like",
-                    Message::React(_, Reaction::Emoji(_)) => "emoji",
-                    Message::OpenEmojiPicker => "more",
-                    Message::EmojiGroup(_) => "group",
-                    Message::ToggleShareMenu(_) => "share",
-                    Message::CloseShareMenu => "close",
-                    Message::Share(_, Sharing::CopyLink) => "copy link",
-                    Message::Share(_, Sharing::CopyAddress) => "copy address",
-                    Message::Share(_, Sharing::Open) => "open",
-                    Message::ExpandNote(_) => "show more",
-                    Message::CollapseNote(_) => "show less",
-                    Message::VideoPress(_) => "play",
-                    Message::TogglePostCard(..) => "post",
-                    Message::VideoWhole(_) => "whole",
-                    Message::VideoMute => "mute",
-                    Message::VideoSpeedMenu => "speeds",
-                    Message::CloseVideoSpeedMenu => "close",
-                    Message::VideoSpeed(_) => "speed",
-                    Message::VideoVolume(_) => "volume",
-                    Message::VideoVolumeSet => "set",
-                    Message::VideoSound(true) => "over",
-                    Message::VideoSound(false) => "left",
-                    Message::VideoSeeking(_) => "seeking",
-                    Message::VideoSeek => "seek",
-                    Message::VideoSkip { on: false } => "back",
-                    Message::VideoSkip { on: true } => "on",
-                    other => panic!("nothing a click here asks for: {other:?}"),
-                })
-                .collect();
+            let came: Vec<&str> = click(Point::new(x, y as f32)).iter().map(in_brief).collect();
             let came = came.join("+");
             if told.last() != Some(&came) {
                 told.push(came);
             }
         }
         told
+    }
+
+    /// What a click on a row asked for, in a word or two.
+    fn in_brief(message: &Message) -> &'static str {
+        match message {
+            Message::OpenProfile(_) => "profile",
+            Message::OpenThread(..) => "thread",
+            Message::OpenUrl(_) => "page",
+            Message::Bookmark(_) => "bookmark",
+            Message::ComposeReply(_) => "reply",
+            Message::ExpandNote(_) => "show more",
+            Message::CollapseNote(_) => "show less",
+            Message::TogglePostCard(..) => "post",
+            other => of_a_menu_in_brief(other)
+                .or_else(|| of_a_video_in_brief(other))
+                .unwrap_or_else(|| panic!("nothing a click here asks for: {other:?}")),
+        }
+    }
+
+    /// What a click on one of a row's menus asked for, or on what opens
+    /// one: reposting, reacting, sharing.
+    fn of_a_menu_in_brief(message: &Message) -> Option<&'static str> {
+        Some(match message {
+            Message::ToggleRepostMenu(_) => "menu",
+            Message::CloseRepostMenu => "close",
+            Message::Repost(_) => "repost",
+            Message::ComposeQuote(_) => "quote",
+            Message::ToggleReactionMenu(_) => "reactions",
+            Message::CloseReactionMenu => "close",
+            Message::React(_, Reaction::Like) => "like",
+            Message::React(_, Reaction::Emoji(_)) => "emoji",
+            Message::OpenEmojiPicker => "more",
+            Message::EmojiGroup(_) => "group",
+            Message::ToggleShareMenu(_) => "share",
+            Message::CloseShareMenu => "close",
+            Message::Share(_, Sharing::CopyLink) => "copy link",
+            Message::Share(_, Sharing::CopyAddress) => "copy address",
+            Message::Share(_, Sharing::Open) => "open",
+            _ => return None,
+        })
+    }
+
+    /// What a click on a video, or on what is under it, asked for.
+    fn of_a_video_in_brief(message: &Message) -> Option<&'static str> {
+        Some(match message {
+            Message::VideoPress(_) => "play",
+            Message::VideoWhole(_) => "whole",
+            Message::VideoMute => "mute",
+            Message::VideoSpeedMenu => "speeds",
+            Message::CloseVideoSpeedMenu => "close",
+            Message::VideoSpeed(_) => "speed",
+            Message::VideoVolume(_) => "volume",
+            Message::VideoVolumeSet => "set",
+            Message::VideoSound(true) => "over",
+            Message::VideoSound(false) => "left",
+            Message::VideoSeeking(_) => "seeking",
+            Message::VideoSeek => "seek",
+            Message::VideoSkip { on: false } => "back",
+            Message::VideoSkip { on: true } => "on",
+            _ => return None,
+        })
     }
 
     /// What comes of clicks down the middle of the repost action of `note`.
