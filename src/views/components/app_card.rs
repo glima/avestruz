@@ -85,8 +85,8 @@ const NAME_LARGER: u16 = 2;
 /// row and between two rows, and how strongly what is behind one shows,
 /// plain and set apart.
 const LABEL_PADDING: [f32; 2] = [2.0, 8.0];
-const LABEL_GAP: f32 = 4.0;
-const LABEL_ALPHA: f32 = 0.10;
+pub(super) const LABEL_GAP: f32 = 4.0;
+pub(super) const LABEL_ALPHA: f32 = 0.10;
 const LABEL_APART_ALPHA: f32 = 0.28;
 
 /// How wide a character of a label is taken to be, as a share of its
@@ -279,7 +279,7 @@ struct Look {
 
 /// What is behind a label `height` tall: `fill`, with ends as round as
 /// the label is tall.
-fn pill(fill: Color, height: f32) -> cosmic::theme::Container<'static> {
+pub(super) fn pill(fill: Color, height: f32) -> cosmic::theme::Container<'static> {
     cosmic::theme::Container::custom(move |_theme| container::Style {
         background: Some(Background::Color(fill)),
         border: Border { radius: (height / 2.0).into(), ..Border::default() },

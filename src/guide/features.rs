@@ -617,7 +617,8 @@
 //! `just handler` publishes that event from `resources/handler.json`
 //! ([`client_tag`](crate::nostr::compose::client_tag)). A note that
 //! carries such a tag, whoever wrote it and with whatever,
-//! shows the name in small print after its author's: "via" and the name,
+//! shows the name in a small rounded label after its author's, as the
+//! labels of an app's card are: "via" and the name,
 //! on one line, cut where the two don't fit, and made fit to show first,
 //! since it is a stranger's to write
 //! ([`client_of`](crate::nostr::models::client_of)). Where the tag also
@@ -628,8 +629,8 @@
 //! store is read and the relays are asked at once: the account's own,
 //! those whoever signed the event writes to, and the one the tag names,
 //! if it names one; the newest counts, and what was found is the
-//! store's from then on ([`crate::handlers::via`]). After that, as
-//! small and quietly, a note for which work was done says how much
+//! store's from then on ([`crate::handlers::via`]). After that, in a
+//! label of its own like it, a note for which work was done says how much
 //! (NIP-13): "PoW" and a number of bits, which is how many of the first
 //! bits of its id its `nonce` tag says were to be nothing, if they are.
 //! It is what the note says was aimed at, and not what its id came by:

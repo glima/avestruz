@@ -47,7 +47,7 @@ use crate::nostr::outbox::Whereabouts;
 use crate::previews::{PreviewState, PreviewStore};
 use crate::state::{Expanded, HandlerSaid, Passing, ReactionMenu, RepostMenu, ShareMenu, Sharing, ViaMenu, WHO_SHOWN, WhoMenu};
 use crate::video::Videos;
-use crate::views::components::app_card::{AppShown, Showing, app_card, app_card_height};
+use crate::views::components::app_card::{AppShown, LABEL_ALPHA, LABEL_GAP, Showing, app_card, app_card_height, pill};
 use crate::views::components::article::{
     article_card, article_card_height, article_head, article_head_height, article_link, article_topics, article_topics_height,
 };
@@ -1729,8 +1729,31 @@ const VIA_WIDTH: f32 = 280.0;
 const VIA_PICTURE_SIZE: f32 = 40.0;
 const VIA_ABOUT_MAX_CHARS: usize = 280;
 
-/// What `note` says it was written with, `client`, in small print: "via"
-/// and its name, on one line.
+/// The room in a small rounded label after the name of who wrote a
+/// note, around its words: above and under them no more than leaves it
+/// shorter than the name, which is two sizes larger, so that the line is
+/// no taller for it.
+const AFTER_NAME_PADDING: [f32; 2] = [1.0, 7.0];
+
+/// A small rounded label after the name of who wrote a note, as those of
+/// an app's card are: what it `says` in small print, in `ink`, on one
+/// line, on what the labels of a card are on.
+fn after_name<'a>(says: String, ink: Color, context: &RowContext<'a>) -> container::Container<'a, Message, cosmic::Theme> {
+    let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    let size = context.sizes.time();
+    container(text(says).size(size).wrapping(Wrapping::None).class(cosmic::theme::Text::Color(ink)))
+        .padding(AFTER_NAME_PADDING)
+        .class(pill(Color { a: LABEL_ALPHA, ..on_background }, line_height(size) + 2.0 * AFTER_NAME_PADDING[0]))
+}
+
+/// What is written quietly in a label after a name.
+fn quiet_ink() -> Color {
+    let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
+    Color { a: NOTE_ACTION_DIM, ..on_background }
+}
+
+/// What `note` says it was written with, `client`, as a label after its
+/// author's name: "via" and its name.
 ///
 /// A client that says where it says what it is (see
 /// [`HandlerAddress`](crate::nostr::models::HandlerAddress))
@@ -1739,12 +1762,11 @@ const VIA_ABOUT_MAX_CHARS: usize = 280;
 /// away. One that only gives its name has it quietly, and nothing to
 /// press.
 fn via<'a>(note: &'a Note, client: &'a Client, context: &RowContext<'a>) -> Element<'a, Message> {
-    let said = text(fl!("note-via", client = client.name.as_str())).size(context.sizes.time()).wrapping(Wrapping::None);
+    let said = fl!("note-via", client = client.name.as_str());
     let Some(address) = &client.handler else {
-        let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
-        return said.class(cosmic::theme::Text::Color(Color { a: NOTE_ACTION_DIM, ..on_background })).into();
+        return after_name(said, quiet_ink(), context).into();
     };
-    let pressed = widget::mouse_area(said.class(cosmic::theme::Text::Color(context.accent)))
+    let pressed = widget::mouse_area(after_name(said, context.accent, context))
         .on_press(Message::ShowVia(note.id, address.clone()))
         .interaction(mouse::Interaction::Pointer);
     let under = popover(pressed).position(Position::Bottom).on_close(Message::CloseVia);
@@ -1783,15 +1805,11 @@ fn via_card<'a>(menu: &'a ViaMenu, named: &'a str, context: &RowContext<'a>) -> 
 }
 
 /// The work that was done for a note (NIP-13, see
-/// [`work_of`](crate::nostr::models::work_of)), in small print and
-/// quietly: "PoW" and how many `bits`, on one line. Whoever points at it
-/// is told what that is.
+/// [`work_of`](crate::nostr::models::work_of)), as a label after its
+/// author's name, quietly: "PoW" and how many `bits`. Whoever points at
+/// it is told what that is.
 fn work<'a>(bits: u8, context: &RowContext<'a>) -> Element<'a, Message> {
-    let on_background: Color = cosmic::theme::active().cosmic().on_bg_color().into();
-    let said = text(fl!("note-work", bits = bits))
-        .size(context.sizes.time())
-        .wrapping(Wrapping::None)
-        .class(cosmic::theme::Text::Color(Color { a: NOTE_ACTION_DIM, ..on_background }));
+    let said = after_name(fl!("note-work", bits = bits), quiet_ink(), context);
     widget::tooltip(said, text(fl!("note-work-tip", bits = bits)).size(12), widget::tooltip::Position::Bottom).into()
 }
 
@@ -1803,15 +1821,17 @@ fn who_and_when<'a>(note: &'a Note, context: &RowContext<'a>) -> Element<'a, Mes
     let name = display_name(profiles, &note.author);
     let picture = profiles.get(&note.author).and_then(|profile| profile.picture.as_deref());
     let author_picture = opening_profile(avatar(images, picture, &note.author, &name, NOTE_AVATAR_SIZE), note.author);
-    // After the name, smaller than it: the line is no taller for it, and
-    // it is what is cut first when the two don't fit.
+    // After the name, each a small label of its own, shorter than the
+    // name: the line is no taller for them, and they are what is cut
+    // first when it all doesn't fit. What it was written with, and the
+    // work that was done for it, if any.
     let via = note.client.as_ref().map(|client| via(note, client, context));
-    // And after that, as small: the work that was done for it, if any.
     let work = note.work.map(|bits| work(bits, context));
+    let labels = (via.is_some() || work.is_some())
+        .then(|| widget::Row::new().push_maybe(via).push_maybe(work).spacing(LABEL_GAP).align_y(Alignment::Center));
     let who = widget::Row::new()
         .push(opening_profile(emoji_text::name(profiles, images, &note.author, sizes.name(), cosmic::font::bold()), note.author))
-        .push_maybe(via)
-        .push_maybe(work)
+        .push_maybe(labels)
         .spacing(NOTE_AVATAR_GAP)
         .align_y(Alignment::Center);
 
