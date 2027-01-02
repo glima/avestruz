@@ -31,61 +31,205 @@ It is pure Rust on libcosmic: no webview, no Tauri.
 
 ## Features
 
-- **Panel applet** — a button in the panel opens a popup that holds the whole client, as tall as the screen has room; Escape or a click outside closes it, and drafts and your place are kept. A setting keeps it open over other windows until you dismiss it.
-- **Signing in** — with an `nsec`, an `npub` (read-only) or a `bunker://` remote signer (NIP-46); secrets are stored only in the system keyring.
-- **The feed** — the notes, reposts and highlights of the people you follow, newest first, as **Notes**, with **+ Replies**, or only their **Articles**; older ones load as you scroll, at once where they were read before.
-- **From the keyboard** — every list is read and acted on with single keys (`j`/`k`, Enter, `r`, `R`, `l`, `z`, `b`, `a`, `c`, `s`, `n`, `p`…), every view pages with Page Down and Page Up, and Shift with an arrow to the side goes between **Notes**, **+ Replies** and **Articles**; `?` shows them all.
-- **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a desktop shortcut to open and close the popup from anywhere. With the popup kept open, the shortcut first brings the keyboard back to it.
-- **Nostr links** — a `nostr:` link opened anywhere on the desktop, in a browser or with `xdg-open`, opens in Avestruz: the person, note, article or listing it names.
-- **Stable scroll position** — the timeline never moves on its own: new notes wait behind a button, the note you are reading stays put when others turn up around it, and the popup reopens where you left it.
-- **Long notes** — cut after six hundred characters, with **Show more** and **Show less** where the note is.
-- **Relays** — Avestruz uses the relays your own relay list names (NIP-65), and fetches other people's notes from the relays they publish to (the outbox model).
-- **Threads** — a click on a note opens its conversation, each reply indented under the note it replies to. If your account names a trust provider (NIP-85), replies from people outside your network start folded to one line, to be clicked open, there and among your notifications.
-- **Profiles** — picture, banner, name and the short name beside it (`@name`) or else their website, a verified NIP-05 name, website and Lightning address each after its sign, bio, how many people they follow and how many relays they list, the apps they recommend (NIP-89), and their notes. Beside their picture: their key as a QR code for another device to scan (`nostr:npub1…`, NIP-21), with the key to copy; **Zap**, for whoever gives a Lightning address; and Follow. The bio is read as a note is: people it names show by name, and a note, an article, a website or an app it gives the address of shows as its card. A click on the picture shows it enlarged; one on how many they follow lists them; one on how many relays shows which, and what each is for; one on a recommended app shows its card. A banner that moves (a GIF, an animated WebP or PNG) moves, as the picture does.
-- **Following** — Follow and Unfollow, on a profile and among the people a search found; your contact list is never overwritten if it could not be loaded first.
-- **Settings** — the size of notes' text, whether the popup stays open when you click elsewhere, whether your notes say they were written with Avestruz (a `client` tag, NIP-89; off by default), which dictionary spelling is checked against, how long other people's notes are kept, whether to check for a newer release (once per start, asking GitHub; on by default), how much is logged, and signing out; with the version that is running and a link to the source.
-- **Your relays** — a page for the outbox, inbox, direct-message, search, indexer, trusted and blocked relays (NIP-65, NIP-51), with what each relay says of itself (NIP-11).
-- **Local store** — every event fetched from relays is kept in one local database, which is what lists are read from first; other people's notes are deleted from it after a month, or after the time you set.
-- **Built-in relay** — a relay inside Avestruz, over that same store, that nothing else can connect to; your drafts are saved through it, encrypted (NIP-37).
-- **Search** — people, notes and articles, through the account's search relays (NIP-50); an address, a NIP-05 name or a relay typed there is opened.
-- **Writing** — notes, replies and quotes, with a **Preview** of what is written, drafts that outlast a restart, and a **Cancel** that keeps nothing. Text pasted from a web page can go out as a highlight of that page (NIP-84), with what you write as your comment. Spelling is checked against the Hunspell dictionary the system has for its language, if it has one: misspelt words are marked, and Ctrl+. or a right click on one offers corrections. A colon and the start of an emoji's name (`:ta`) offers the emoji, and an at sign and the start of a person's (`@fi`) offers who to mention, those you follow first. An address pasted bare (`naddr1…`, `nevent1…`, `npub1…`) goes out as what it names.
-- **Attaching** — pictures, videos and sounds, from the file chooser or the clipboard, sent to the account's media servers (Blossom). A picture goes with its blurhash, for whoever reads the note to show while it loads.
-- **Metadata stripped** — location, date and camera details (EXIF, GPS, XMP) are removed from a picture before it is uploaded; and location, camera and title are wiped from an MP4 or QuickTime video (its date, and a location kept as a track of its own, are not).
-- **Media servers** — a page for the account's Blossom server list (BUD-03); none is built in.
+- **Panel applet** — a button in the panel opens a popup that holds
+  the whole client, as tall as the screen has room; Escape or a click
+  outside closes it.
+- **Signing in** — with an `nsec`, an `npub` (read-only) or a
+  `bunker://` remote signer (NIP-46); secrets are stored only in the
+  system keyring.
+- **The feed** — the notes, reposts and highlights of the people you
+  follow, newest first, as **Notes**, with **+ Replies**, or only
+  their **Articles**; older ones load as you scroll, at once where
+  they were read before.
+- **From the keyboard** — every list is read and acted on with single
+  keys (`j`/`k`, Enter, `r`, `R`, `l`, `z`, `b`, `a`, `c`, `s`, `n`,
+  `p`…), every view pages with Page Down and Page Up, and Shift with
+  an arrow to the side goes between **Notes**, **+ Replies** and
+  **Articles**; `?` shows a navigation cheat sheet.
+- **Global shortcut** — bind `cosmic-applet-avestruz --toggle` to a
+  desktop shortcut to open and close the popup from anywhere. With the
+  popup kept open, the shortcut first brings the keyboard focus back to it.
+- **Nostr links** — a `nostr:` link opened anywhere on the desktop, in
+  a browser or with `xdg-open`, opens in Avestruz: the person, note,
+  article or listing it names.
+- **Stable scroll position** — the timeline never moves on its own:
+  new notes wait behind a button, the note you are reading stays put
+  when others turn up around it, and the popup reopens where you left
+  it.
+- **Relays** — Avestruz uses the relays your own relay list names
+  (NIP-65), and fetches other people's notes from the relays they
+  publish to (the outbox model).
+- **Threads** — a click on a note opens its conversation, each reply
+  indented under the note it replies to. If your account names a trust
+  provider (NIP-85), replies from people outside your network start
+  folded to one line, to be clicked open, there and among your
+  notifications.
+- **Profiles** — picture, banner, name and the short name beside it
+  (`@name`) or else their website, a verified NIP-05 name, website and
+  Lightning address each after its sign, bio, how many people they
+  follow and how many relays they list, the apps they recommend
+  (NIP-89), and their notes.
+- **Following** — Follow and Unfollow, on a profile and among the
+  people a search found; your contact list is never overwritten if it
+  could not be loaded first.
+- **Settings** — the size of notes' text, whether the popup stays open
+  when you click elsewhere, whether your notes say they were written
+  with Avestruz (a `client` tag, NIP-89; off by default), which
+  dictionary spelling is checked against, how long other people's
+  notes are kept, whether to check for a newer release, how much is logged,
+  etc.
+- **Your relays** — a page for the outbox, inbox, direct-message,
+  search, indexer, trusted and blocked relays (NIP-65, NIP-51), with
+  what each relay says of itself (NIP-11).
+- **Local store** — every event fetched from relays is kept in one
+  *local database*, which is what lists are read from first; other
+  people's notes are deleted from it after a month, or after the time
+  you set.
+- **Built-in relay** — a relay inside Avestruz, over that same store,
+  that nothing else can connect to; your drafts are saved through it,
+  encrypted (NIP-37).
+- **Search** — people, notes and articles, through the account's
+  search relays (NIP-50); an address, a NIP-05 name or a relay typed
+  there is opened.
+- **Writing** — notes, replies and quotes, with a **Preview** of what
+  is written, drafts that outlast a restart. Text pasted from a web page
+  can go out as a highlight of that page (NIP-84), with what you write
+  as your comment. Spelling is checked against the Hunspell dictionary
+  the system has for its language, if it has one: misspelt words are marked,
+  and Ctrl+. or a right click on one offers corrections. A colon and
+  the start of an emoji's name (`:ta`) offers the emoji, and an at sign and
+  the start of a person's (`@fi`) offers who to mention, those you follow
+  first. An address pasted bare (`naddr1…`, `nevent1…`, `npub1…`) goes
+  out as what it names.
+- **Attaching** — pictures, videos and sounds, from the file chooser
+  or the clipboard, sent to the account's media servers (Blossom). A
+  picture goes with its blurhash, for whoever reads the note to show
+  while it loads.
+- **Metadata stripped** — location, date and camera details (EXIF,
+  GPS, XMP) are removed from a picture before it is uploaded; and
+  location, camera and title are wiped from an MP4 or QuickTime video
+  (its date, and a location kept as a track of its own, are not).
+- **Media servers** — a page for the account's Blossom server list
+  (BUD-03); none is built in.
 - **Replies, reposts, reactions and zaps** — counted under every note.
-- **Who reacted** — right-click a count to see who reposted, reacted or zapped.
-- **Reacting** — with a like or any emoji (NIP-25), the ones used most offered first.
+- **Who reacted** — right-click a count to see who reposted, reacted
+  or zapped.
+- **Reacting** — with a like or any emoji (NIP-25), the ones used most
+  offered first.
 - **Emoji** — drawn in colour.
-- **Reposting and quoting** — from the two arrows under a note (NIP-18).
-- **Reposts in the feed** — reposts by people you follow, each note shown once, at the time it was reposted, naming everyone you follow who reposted it; a repost is only trusted if the original author's signature checks out.
-- **Highlights** — passages highlighted by people you follow (NIP-84), with their source; and your own, of what you paste from the web.
-- **Classified listings** — things offered for sale or hire (NIP-99) by people you follow, and listings a note links to, shown as a card with what is asked and where; opened, the whole listing with its pictures and the comments under it. Nothing is bought here.
-- **Magazines and ebooks** — a magazine, an issue of one and an ebook ([NIP-PS](https://github.com/nostr-protocol/nips/pull/2581), a draft that Ditto reads) published by people you follow, and those a note links to, shown as a card that says which it is, who wrote it and what its file is; opened, with its cover, what its event says, and a line that opens the PDF or EPUB in the browser.
-- **Websites on Nostr** — a static site kept on Nostr (NIP-5A), or a snapshot of one, shows as a card: in the feed when someone you follow publishes it, and under a note that names it. Pressing the card, or Space on the marked note, opens the site in your browser, on the first of the hosts that serve such sites that has it.
-- **Live streams** — a live stream a note names by its address (NIP-53) shows as a card: its picture, what it is called and about, and whether it is on, with how many are watching and how long ago it started, or yet to start, or over. Pressing the card of one that is on, or Space on the marked note, plays the stream where the card is, in the player videos have, with no seeking: there is nowhere else in a live stream to be. One that is over plays what was kept of it, if its event says where that is. Streams sent out as HLS playlists are played; one whose pictures and sound come as separate playlists that don't line up in time says it is not starting.
-- **Apps** — an app a note names by the address in which it says what it is (NIP-89) shows where it was named, as a card laid out like a profile: its banner and picture, its name, who speaks for it, what it says it is, and its categories, the kinds of event it handles, the NIPs it implements and where it runs as rounded labels. A NIP's label opens that NIP; the label that counts what didn't fit shows the rest in place; the card itself opens the app's website.
-- **Articles** — long-form writing (NIP-23) by people you follow, in the feed and in a list of its own, and articles a note links to, shown as a card with picture, title and summary; opened, the whole article with its comments under it.
-- **Quoted notes** — shown as cards where the note that quotes them names them, two deep.
-- **Written with** — a note that names its client (the `client` tag, NIP-89) says so after its author's name: "via …". Where the client also says where it describes itself, a click on that shows its name, picture, website and what it is.
-- **Notifications** — replies, mentions, quotes, reactions, reposts and verified zaps, with how many are new and a dot on the panel button. Notes from people outside your network (see Threads) are folded there too, and don't count as new.
-- **Bookmarks** — private ones only (NIP-51, encrypted to the account), and a page that lists them.
-- **Copying a picture** — a right click on a picture in a note puts it on the clipboard.
-- **Sharing** — the chain link under a note offers a web link to it that anyone can open in a browser, to copy or to open, and its Nostr address (`nostr:nevent1…`) to paste into a note of your own.
-- **Seen on** — which relays a note was seen on, listed with a click on the count; a click on one of them browses the notes that relay has.
-- **Zapping** — a Lightning invoice as a QR code, to scan or copy (NIP-57); Avestruz holds no money.
-- **Being zapped** — a bolt of lightning across the whole screen, from the panel button, when a verified zap comes in (`cosmic-applet-avestruz --strike` to see one).
-- **Authors** — names and pictures from profiles, and a disc with an initial for whoever has no picture. A picture that moves (a GIF, an animated WebP or PNG) moves wherever it shows, while it is in view. Pictures are kept on disk, with their frames if they move, so they are not fetched again at every start.
-- **Note content** — links and hashtags picked out, a site named without `https://` (`example.com`) a link all the same, previewed as one is, and text again if no host goes by that name, people mentioned shown each as a pill with their picture and name, there and in the line that stands for a note among the notifications, in the composer and under a person a search found, and pictures as wide as the row, drawings (SVG) among them, each with what the note says it looks like (its blurhash) in its place while it loads; GIFs and other animated pictures move, long ones too: those are read from their file as they play. Pictures and videos stand where they were linked, between the text before them and the text after.
-- **Custom emoji** — the emoji a note, a reaction or a profile brings with it (NIP-30) show as their pictures, in the line, moving if they move: in notes, names and bios. Read only.
-- **Markdown** — bold, slanted, struck out, code, headings, quotes, lists, tables and labelled links, applied only where the text is unambiguously Markdown.
-- **Link previews** — a card with the picture, the title and a few words of the page a note links to, under the line that links to it; of the last two, if it links to more. A page with no picture to be shared with shows the icon of its site.
-- **Posts on X** — a link to one is a card with who wrote it and how it starts; pressed, it shows all of the post where it is: what it says, its pictures, its video and the post it quotes.
-- **Stacker News** — a link to an item there is a card with the sats put into it, its territory, its title, who posted it, how many comments it has and what it links to; pressed, it shows all of the item where it is: the link it is about, which opens that page, what it says, its poll, and its first comments. Read only.
-- **Videos** — played where they are, in the note's row, through GStreamer, with sound, seeking, ten seconds back and thirty on, and speed. One that comes without a picture of its own shows its first before it plays, or one a little way in if that is blank, taken when it comes into view and kept on disk; a spinner turns where the play button will be while a video's picture is on its way. One that was not played to its end plays on from where it was left the next time, after a restart too; that is kept for as long as notes are.
-- **YouTube videos** — played in the same player, through yt-dlp.
-- **Video events** — videos posted as a thing of their own (NIP-71) by people you follow, and those a note quotes, shown where a note would be: the title, what is said of it, and the video, which plays in its row; opened, with the comments under it.
-- **Sound** — audio files linked in a note play in its row, with the same controls as a video, and go on from where they were left as a video does.
-- **A picture of the popup** — Ctrl+Shift+S saves one to the pictures folder.
+- **Reposting and quoting** — from the two arrows under a note
+  (NIP-18).
+- **Reposts in the feed** — reposts by people you follow, each note
+  shown once, at the time it was reposted, naming everyone you follow
+  who reposted it; a repost is only trusted if the original author's
+  signature checks out.
+- **Highlights** — passages highlighted by people you follow (NIP-84),
+  with their source; and your own, of what you paste from the web.
+- **Classified listings** — things offered for sale or hire (NIP-99)
+  by people you follow, and listings a note links to, shown as a card
+  with what is asked and where; opened, the whole listing with its
+  pictures and the comments under it. Nothing is bought here.
+- **Magazines and ebooks** — a magazine, an issue of one and an ebook
+  ([NIP-PS](https://github.com/nostr-protocol/nips/pull/2581), a draft
+  that Ditto reads) published by people you follow, and those a note
+  links to, shown as a card that says which it is, who wrote it and
+  what its file is; opened, with its cover, what its event says, and a
+  line that opens the PDF or EPUB in the browser.
+- **Websites on Nostr** — a static site kept on Nostr (NIP-5A), or a
+  snapshot of one, shows as a card: in the feed when someone you
+  follow publishes it, and under a note that names it. Pressing the
+  card, or Space on the marked note, opens the site in your browser,
+  on the first of the hosts that serve such sites that has it.
+- **Live streams** — a live stream a note names by its address
+  (NIP-53) shows as a card: its picture, what it is called and about,
+  and whether it is on, with how many are watching and how long ago it
+  started, or yet to start, or over. Pressing the card of one that is
+  on, or Space on the marked note, plays the stream where the card is.
+- **Apps** — a (Nostr) app a note names by the address in which it says what
+  it is (NIP-89) shows where it was named, as a card laid out like a
+  profile: its banner and picture, its name, who speaks for it, what
+  it says it is, and its categories, the kinds of event it handles,
+  the NIPs it implements and where it runs as rounded labels. A NIP's
+  label opens that NIP.
+- **Articles** — long-form writing (NIP-23) by people you follow, in
+  the feed and in a list of its own, and articles a note links to,
+  shown as a card with picture, title and summary; opened, the whole
+  article with its comments under it.
+- **Quoted notes** — shown as cards where the note that quotes them
+  names them, two deep.
+- **Written with** — a note that names its client (the `client` tag,
+  NIP-89) says so after its author's name: "via …". Where the client
+  also says where it describes itself, a click on that shows its name,
+  picture, website and what it is.
+- **Notifications** — replies, mentions, quotes, reactions, reposts
+  and verified zaps, with how many are new and a dot on the panel
+  button. Notes from people outside your network (see Threads) are
+  folded there too, and don't count as new.
+- **Bookmarks** — private ones only (NIP-51, encrypted to the
+  account), and a page that lists them.
+- **Copying a picture** — a right click on a picture in a note puts it
+  on the clipboard.
+- **Sharing** — the chain link under a note offers a web link to it
+  that anyone can open in a browser, to copy or to open, and its Nostr
+  address (`nostr:nevent1…`) to paste into a note of your own.
+- **Seen on** — which relays a note was seen on, listed with a click
+  on the count; a click on one of them browses the notes that relay
+  has.
+- **Zapping** — a Lightning invoice as a QR code, to scan or copy
+  (NIP-57); Avestruz holds no money.
+- **Being zapped** — a bolt of lightning across the whole screen, from
+  the panel button, when a verified zap comes in
+  (`cosmic-applet-avestruz --strike` to see one).
+- **Authors** — names and pictures from profiles, and a disc with an
+  initial for whoever has no picture. A picture that moves (a GIF, an
+  animated WebP or PNG) moves wherever it shows, while it is in
+  view. Pictures are kept on disk, with their frames if they move, so
+  they are not fetched again at every start.
+- **Note content** — links and hashtags picked out, a site named
+  without `https://` (`example.com`) a link all the same, previewed as
+  one is, people mentioned shown each as a pill with their picture and name, there
+  and in the line that stands for a note among the notifications, in
+  the composer and under a person a search found, and pictures as wide
+  as the row, drawings (SVG) among them, each with what the note says
+  it looks like (its blurhash) in its place while it loads; GIFs and
+  other animated pictures move, long ones too: those are read from
+  their file as they play. Pictures and videos stand where they were
+  linked, between the text before them and the text after.
+- **Custom emoji** — the emoji a note, a reaction or a profile brings
+  with it (NIP-30) show as their pictures, in the line, moving if they
+  move: in notes, names and bios. Read only.
+- **Markdown** — bold, slanted, struck out, code, headings, quotes,
+  lists, tables and labelled links, applied only where the text is
+  unambiguously Markdown.
+- **Link previews** — a card with the picture, the title and a few
+  words of the page a note links to, under the line that links to it;
+  of the last two, if it links to more. A page with no picture to be
+  shared with shows the icon of its site.
+- **Posts on X** — a link to one is a card with who wrote it and how
+  it starts; pressed, it shows all of the post where it is: what it
+  says, its pictures, its video and the post it quotes.
+- **Stacker News** — a link to an item there is a card with the sats
+  put into it, its territory, its title, who posted it, how many
+  comments it has and what it links to; pressed, it shows all of the
+  item where it is: the link it is about, which opens that page, what
+  it says, its poll, and its first comments. Read only.
+- **Videos** — played where they are, in the note's row, through
+  GStreamer, with sound, seeking, ten seconds back and thirty on, and
+  speed. One that comes without a picture of its own shows its first
+  before it plays, or one a little way in if that is blank, taken when
+  it comes into view and kept on disk. One that was
+  not played to its end plays on from where it was left the next time,
+  after a restart too; that is kept for as long as notes are.
+- **YouTube videos** — played in the same player, *through yt-dlp*.
+- **Video events** — videos posted as a thing of their own (NIP-71) by
+  people you follow, and those a note quotes, shown where a note would
+  be: the title, what is said of it, and the video, which plays in its
+  row; opened, with the comments under it.
+- **Sound** — audio files linked in a note play in its row, with the
+  same controls as a video, and go on from where they were left as a
+  video does.
+- **A picture of the popup** — Ctrl+Shift+S saves one to the pictures
+  folder.
 
 Each feature is described in detail, with its limits, which servers it
 contacts and where its code lives, in the guide's
