@@ -1535,8 +1535,12 @@
 //! has, and the post it quotes in a card of its own; under those,
 //! **Open in the browser** and **Show less**. The row grows only then,
 //! at its reader's asking, in the list it was asked in. X documents none
-//! of this: if it stops answering, a post is a page again, shown by what
-//! its page says. Of a long post X sends the first 280 characters or so;
+//! of this, and answers only what is asked as its embed asks: as from
+//! the embed's page, and with a handful of words made of the post's
+//! number, the way the embed's script makes them. That script is written
+//! so as not to be read, and X has changed what it asks for before: when
+//! it does again, X stops answering, and a post is a page again, shown by
+//! what its page says. Of a long post X sends the first 280 characters or so;
 //! links in what a post says are text, and polls, and the pages a post
 //! shows a card for, are not drawn.
 //!

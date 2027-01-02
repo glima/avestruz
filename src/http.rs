@@ -124,6 +124,14 @@ pub async fn get_or_why(http: &reqwest::Client, url: &str, max_bytes: usize) -> 
     read_or_why(response, max_bytes).await
 }
 
+/// As [`get_or_why`], asked as a page at `origin` asks: of a host that
+/// answers only what is asked from there, and tells by the `Origin` the
+/// question comes with.
+pub async fn get_from_or_why(http: &reqwest::Client, url: &str, origin: &str, max_bytes: usize) -> Result<Vec<u8>, Unfetched> {
+    let response = http.get(url).header(reqwest::header::ORIGIN, origin).send().await.map_err(|e| unfetched(&e))?;
+    read_or_why(response, max_bytes).await
+}
+
 /// What `url` answers when it is sent `asked`, which is JSON, if it
 /// answers with success and with no more than `max_bytes`: what is asked
 /// of an interface that is asked so, and not by its address alone.

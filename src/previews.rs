@@ -310,7 +310,7 @@ pub async fn fetch(http: reqwest::Client, url: String) -> Result<Linked, Unfetch
     }
     if let Some(post) = x_post::post_at(&url) {
         // What can't be had this way may yet be had as a page.
-        let answer = http::get_or_why(&http, &post.about(), MAX_POST_BYTES).await;
+        let answer = http::get_from_or_why(&http, &post.about(), x_post::ASKED_FROM, MAX_POST_BYTES).await;
         if let Some(post) = answer.ok().and_then(|answer| x_post::read(&answer)) {
             return Ok(Linked::Post(post));
         }

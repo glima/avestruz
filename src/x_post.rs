@@ -13,9 +13,12 @@
 //! post it quotes.
 //!
 //! The address is the one X's embed asks, and X documents none of it: it
-//! may answer otherwise, or not at all, from one day to the next. A post
-//! that can't be read this way is shown as any linked page is, by what
-//! its page says of itself.
+//! may answer otherwise, or not at all, from one day to the next. It
+//! answers only what is asked as the embed asks: from the embed's own
+//! page ([`ASKED_FROM`]), and with words made of the post's number by
+//! what the embed's script does ([`words`]), which X wrote so as not to
+//! be read and has changed before. A post that can't be read this way is
+//! shown as any linked page is, by what its page says of itself.
 //!
 //! Not all of a post is there: of a long one X sends the first 280
 //! characters or so, and of a conversation only who is answered.
@@ -59,21 +62,28 @@ impl PostId {
         (!id.is_empty() && id.len() <= 20 && id.bytes().all(|byte| byte.is_ascii_digit())).then(|| Self(id.to_string()))
     }
 
-    /// Where X says what the post is, as its own embed asks.
+    /// Where X says what the post is, as its own embed asks: with the
+    /// [`token`] and the [`words`] that go with the post's number. It
+    /// answers only what is asked from its embed (see [`ASKED_FROM`]).
     pub fn about(&self) -> String {
-        format!("https://cdn.syndication.twimg.com/tweet-result?id={}&token={}", self.0, token(&self.0))
+        let mut about = format!("https://cdn.syndication.twimg.com/tweet-result?id={}&token={}", self.0, token(&self.0));
+        for (name, word) in words(&self.0) {
+            about.push_str(&format!("&{name}={word}"));
+        }
+        about
     }
 }
 
-/// What X's embed sends along with the number of the post it asks about:
-/// that number over 10^15, times pi, written in base 36 as JavaScript
-/// writes a number, without its zeros and its point.
-fn token(id: &str) -> String {
+/// Where X's embed is, which is where X is to take the question to come
+/// from: it says so in the `Origin` it is sent with, and is refused
+/// without.
+pub const ASKED_FROM: &str = "https://platform.twitter.com";
+
+/// The figures of `value`, which is no less than nothing, in base 36, as
+/// JavaScript writes a number: those before the point and those after it,
+/// of which there are as many as tell the number from the next.
+fn in_base_36(value: f64) -> (Vec<u8>, Vec<u8>) {
     const RADIX: f64 = 36.0;
-    let value = id.parse::<f64>().unwrap_or_default() / 1e15 * std::f64::consts::PI;
-    if !value.is_finite() || value <= 0.0 {
-        return "0".to_string();
-    }
     let mut whole = value.floor();
     let mut fraction = value - whole;
     // As many figures after the point as tell the number from the next.
@@ -117,14 +127,133 @@ fn token(id: &str) -> String {
             break;
         }
     }
-    // Each is less than 36: a figure of the number in that base.
-    before
-        .iter()
-        .rev()
-        .chain(&after)
-        .filter(|&&figure| figure != 0)
-        .filter_map(|&figure| char::from_digit(u32::from(figure), 36))
-        .collect()
+    before.reverse();
+    (before, after)
+}
+
+/// `figures`, each of which is less than 36, as they are written.
+fn written(figures: &[u8]) -> String {
+    figures.iter().filter_map(|&figure| char::from_digit(u32::from(figure), 36)).collect()
+}
+
+/// What X's embed sends along with the number of the post it asks about:
+/// that number over 10^15, times pi, written in base 36 as JavaScript
+/// writes a number, without its zeros and its point.
+fn token(id: &str) -> String {
+    let value = id.parse::<f64>().unwrap_or_default() / 1e15 * std::f64::consts::PI;
+    if !value.is_finite() || value <= 0.0 {
+        return "0".to_string();
+    }
+    let (before, after) = in_base_36(value);
+    let figures: Vec<u8> = before.into_iter().chain(after).filter(|&figure| figure != 0).collect();
+    written(&figures)
+}
+
+/// The numbers X's embed draws by chance for a post, which are the same
+/// every time for the same post: the chance is made of the post's number,
+/// as the embed makes it.
+struct Chance(u32);
+
+impl Chance {
+    /// The chance there is for the post whose number is `id`.
+    fn of(id: &str) -> Self {
+        let mut made: u32 = 9;
+        for unit in id.encode_utf16() {
+            made = (made ^ u32::from(unit)).wrapping_mul(387_420_489);
+        }
+        Self(made ^ (made >> 9))
+    }
+
+    /// The next number: at least nothing, and less than one.
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6D2B_79F5);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 15)).wrapping_mul(mixed | 1);
+        mixed ^= mixed.wrapping_add((mixed ^ (mixed >> 7)).wrapping_mul(mixed | 61));
+        f64::from(mixed ^ (mixed >> 14)) / 4_294_967_296.0
+    }
+
+    /// The next number as one of the 256 a byte can be.
+    fn byte(&mut self) -> u64 {
+        (self.next() * 256.0) as u64
+    }
+
+    /// The next number as one between `from` and `to`, in hundredths:
+    /// the embed rounds it to two places.
+    fn hundredths(&mut self, from: u64, to: u64) -> u64 {
+        from * 100 + (200 * self.byte() * (to - from) + 255) / 510
+    }
+}
+
+/// `number`, which is a whole one and no less than nothing, as JavaScript
+/// writes it: in full up to twenty-one figures, and past that as its first
+/// figures and a power of ten.
+fn as_javascript_writes(number: f64) -> String {
+    if number == 0.0 {
+        return "0".to_string();
+    }
+    // The fewest figures that tell it from the next, and the power of ten
+    // of the first of them.
+    let shortest = format!("{number:e}");
+    let (figures, power) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let figures = figures.replace('.', "");
+    let power = power.parse::<usize>().unwrap_or_default();
+    if power >= 21 {
+        let (first, rest) = figures.split_at(1.min(figures.len()));
+        let point = if rest.is_empty() { "" } else { "." };
+        return format!("{first}{point}{rest}e+{power}");
+    }
+    format!("{figures:0<width$}", width = power + 1)
+}
+
+/// One of the words the embed sends: the post's number times a byte drawn
+/// by chance, as it is written; of that its last figures, as many as are
+/// drawn next, backwards and without their zeros, read as a number again;
+/// and that times pi, in base 36, with an `8` where its point is.
+fn word(number: f64, chance: &mut Chance) -> String {
+    let product = as_javascript_writes(number * chance.byte() as f64);
+    let kept = usize::try_from(chance.hundredths(7, 15) / 100).unwrap_or(usize::MAX);
+    let last = product.get(product.len().saturating_sub(kept)..).unwrap_or(&product);
+    // One written with a power of ten is cut at the power.
+    let last = last.split('e').next().filter(|last| !last.is_empty()).unwrap_or("-1");
+    let backwards: String = last.chars().rev().filter(|figure| *figure != '0').collect();
+    let read = if backwards.is_empty() { Some(0.0) } else { backwards.parse::<f64>().ok() };
+    let Some(value) = read.map(|read| read * std::f64::consts::PI).filter(|value| value.is_finite() && *value >= 0.0) else {
+        return "NaN".to_string();
+    };
+    let (before, after) = in_base_36(value);
+    let point = if after.is_empty() { "" } else { "8" };
+    format!("{}{point}{}", written(&before), written(&after))
+}
+
+/// What X's embed sends along with the [`token`]: between four and ten
+/// words, each under a name, both of which look like chance and are made
+/// of the post's number (see [`Chance`]). X answers nobody who does not
+/// send them.
+///
+/// This is what the embed's script does, which X wrote so as not to be
+/// read, and changes when it likes: when it does, X refuses what is asked
+/// with these, and the post is shown as any linked page is.
+fn words(id: &str) -> Vec<(String, String)> {
+    let number = id.parse::<f64>().unwrap_or_default();
+    let mut chance = Chance::of(id);
+    let mut words: Vec<(String, String)> = Vec::new();
+    // How many there are is drawn again before each: another, while there
+    // are fewer than what was drawn.
+    let mut count = 0;
+    while count * 100 < chance.hundredths(4, 10) {
+        // Six figures of a number less than one, in base 36.
+        let (_, after) = in_base_36(chance.next());
+        let name = written(after.get(..6).unwrap_or(&after));
+        let word = word(number, &mut chance);
+        // A name drawn twice has the word drawn for it last.
+        match words.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, known)) => *known = word,
+            None => words.push((name, word)),
+        }
+        count += 1;
+    }
+    words
 }
 
 /// The post on X `url` links to, if it links to one: on `x.com` or under
@@ -397,7 +526,7 @@ pub fn read(answer: &[u8]) -> Option<Post> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PostVideo, post_at, read, token};
+    use super::{PostVideo, post_at, read, token, words};
 
     #[test]
     fn a_link_to_a_post_is_told_from_any_other() {
@@ -440,9 +569,78 @@ mod tests {
         ] {
             assert_eq!(token(id), said, "{id}");
         }
+    }
+
+    /// As the script of X's embed says in a JavaScript engine, run there
+    /// for these: a post of long ago and one of now, and two with numbers
+    /// past those there are, which JavaScript writes with a power of ten.
+    #[test]
+    fn the_words_are_the_ones_the_embed_sends() {
+        let said: [(&str, &[(&str, &str)]); 4] = [
+            (
+                "20",
+                &[
+                    ("ze8mfk", "k88uky2gg23"),
+                    ("j1ghe1", "l489jzjbkh2l"),
+                    ("pyx60j", "68a70akmheav"),
+                    ("cs3zr6", "p84s16ahxl7f"),
+                    ("fakayn", "21k8d1xsh8oz"),
+                    ("04bfdv", "268jflo5t1gs"),
+                    ("vntql1", "2f8yq440qrk8"),
+                ]
+                .as_slice(),
+            ),
+            (
+                "2139133385515889065",
+                &[
+                    ("hxys0n", "1168bgqk10xm"),
+                    ("ka21jf", "1t38mm1joy96"),
+                    ("lgj93o", "4isd8nkffobk"),
+                    ("y90fy8", "5ufri86mgq4o"),
+                    ("wo3h0k", "s08g8t4y8k9d"),
+                    ("pqzobz", "c18zs8kej0y7"),
+                    ("ef1slv", "4foe8zop15ok"),
+                    ("md5uqo", "13lmqg8m8ath"),
+                ]
+                .as_slice(),
+            ),
+            (
+                "9000000000000000000",
+                &[
+                    ("qgxoz2", "4j8zoigr3m2j"),
+                    ("a9ldin", "28185ke2ls3i"),
+                    ("uagavx", "bp8acp3b9whg"),
+                    ("h9fsy9", "2z8fxftlh9hs"),
+                    ("2hn7x2", "0"),
+                    ("31a2z5", "0"),
+                ]
+                .as_slice(),
+            ),
+            (
+                "99999999999999999999",
+                &[
+                    ("4v4j8o", "4w88rdmyx1zt"),
+                    ("a0ish5", "608rps4rjo7f"),
+                    ("8wyzlt", "48pn97xgv1q5"),
+                    ("l6rxm6", "728s6zb4q3gh"),
+                    ("crpehs", "48pn97xgv1q5"),
+                    ("g6apx1", "i8j9vgsfxble"),
+                    ("x6u1m8", "s8l6oqi8p5o"),
+                    ("s7dugs", "2z84maeo1qmh"),
+                ]
+                .as_slice(),
+            ),
+        ];
+        for (id, said) in said {
+            let ours = words(id);
+            let ours: Vec<(&str, &str)> = ours.iter().map(|(name, word)| (name.as_str(), word.as_str())).collect();
+            assert_eq!(ours, said, "{id}");
+        }
         assert_eq!(
             post_at("https://x.com/jack/status/20").unwrap().about(),
-            "https://cdn.syndication.twimg.com/tweet-result?id=20&token=6dq1a2xwd93"
+            "https://cdn.syndication.twimg.com/tweet-result?id=20&token=6dq1a2xwd93\
+             &ze8mfk=k88uky2gg23&j1ghe1=l489jzjbkh2l&pyx60j=68a70akmheav&cs3zr6=p84s16ahxl7f\
+             &fakayn=21k8d1xsh8oz&04bfdv=268jflo5t1gs&vntql1=2f8yq440qrk8"
         );
     }
 
